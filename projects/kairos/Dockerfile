@@ -18,7 +18,7 @@ RUN set -eu; \
     apt-get install -y --no-install-recommends ca-certificates curl lvm2 wireguard-tools; \
     curl --fail --silent --show-error --location --retry 3 "https://github.com/k3s-io/k3s/releases/download/$K3S_VERSION/$asset" -o /tmp/k3s; \
     echo "$hash  /tmp/k3s" | sha256sum --check; \
-    install -m 0755 /tmp/k3s /usr/local/bin/k3s; \
+    install -m 0755 /tmp/k3s /usr/bin/k3s; \
     rm -rf /tmp/k3s /var/lib/apt/lists/*
 RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176be66d40c21ab58200c62c84d42907cec2f5bbf53a774ddd702421,src=/kairos-init,dst=/kairos-init \
     /kairos-init validate
