@@ -20,7 +20,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@54324268bd7c849457d2c94f8aee3100aaa4afe8
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@18233fbd89e151e6567efc6b57c570d433aec9fd
     with:
       directory: projects/forge
       target: ./cmd/forge
