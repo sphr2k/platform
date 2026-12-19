@@ -21,11 +21,11 @@ jobs:
   cli:
     permissions:
       actions: read
-      contents: read
+      contents: write
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@8c310a87052c9888cd61cb680bcf0c2878de3a92
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@52193161570c99a328870453b89c190f5b342097
     with:
       binary: homelabctl
       directory: projects/homelabctl
