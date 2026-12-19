@@ -25,7 +25,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@18233fbd89e151e6567efc6b57c570d433aec9fd
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@c331cd7d5b1bac2daaefc50b3c43752c74159cbd
     with:
       binary: homelabctl
       directory: projects/homelabctl
