@@ -60,10 +60,6 @@ func ClassifyPod(pod corev1.Pod) ClassifiedPod {
 	return classified
 }
 
-func isStaticPod(pod corev1.Pod) bool {
-	return pod.Annotations[mirrorPodAnnotation] != ""
-}
-
 func ownedByDaemonSet(pod corev1.Pod) bool {
 	for _, ref := range pod.OwnerReferences {
 		if ref.Controller != nil && *ref.Controller && ref.Kind == daemonSetKind {

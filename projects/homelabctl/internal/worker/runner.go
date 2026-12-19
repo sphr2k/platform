@@ -52,7 +52,6 @@ type Inspection struct {
 	Files     []string          `json:"files"`
 }
 
-func quote(s string) string { return "'" + strings.ReplaceAll(s, "'", "'\"'\"'") + "'" }
 func (r *Runner) run(ctx context.Context, n config.Node, host, command string, input []byte) (string, error) {
 	t := r.Timeout
 	if t <= 0 {

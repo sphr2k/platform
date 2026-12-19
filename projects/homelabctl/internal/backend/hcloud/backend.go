@@ -163,7 +163,7 @@ func (b *Backend) Create(ctx context.Context, node config.Node, userData string)
 		publicNet.IPv6 = primaryIP
 	}
 	start := true
-	result, _, err := b.api.CreateServer(ctx, hcloudapi.ServerCreateOpts{
+	_, _, err = b.api.CreateServer(ctx, hcloudapi.ServerCreateOpts{
 		Name:             node.Name,
 		ServerType:       serverType,
 		Image:            image,
@@ -178,7 +178,7 @@ func (b *Backend) Create(ctx context.Context, node config.Node, userData string)
 	if err != nil {
 		return backend.CreateResult{}, fmt.Errorf("create server: %w", err)
 	}
-	server := result.Server
+	var server *hcloudapi.Server
 	deadline := time.Now().Add(3 * time.Minute)
 	for {
 		server, _, err = b.api.GetServer(ctx, node.Name)

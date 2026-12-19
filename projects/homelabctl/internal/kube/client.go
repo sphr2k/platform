@@ -302,13 +302,6 @@ func NodeInfoOf(node *corev1.Node) NodeInfo {
 	return info
 }
 
-func nodeLabel(node *corev1.Node, key string) string {
-	if node.Labels == nil {
-		return ""
-	}
-	return node.Labels[key]
-}
-
 func firstAnnotation(node *corev1.Node, keys ...string) string {
 	if node.Annotations == nil {
 		return ""

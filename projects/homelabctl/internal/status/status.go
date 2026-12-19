@@ -681,17 +681,6 @@ func labelCol(header, actual, declared string, match bool) tableCol {
 	return factCol(header, actual, declared)
 }
 
-func formatSSH(layer Layer) view {
-	switch layer.State {
-	case StateOK:
-		return view{cols: []tableCol{col("login", "reachable")}}
-	case StateSkipped:
-		return noteView("skipped")
-	default:
-		return noteView(humanErr(layer))
-	}
-}
-
 func formatHost(layer Layer) view {
 	data, _ := layer.Data.(hostData)
 	switch layer.State {
@@ -930,13 +919,6 @@ func humanErr(layer Layer) string {
 	default:
 		return layer.State + "  " + msg
 	}
-}
-
-func orDash(value string) string {
-	if value == "" {
-		return "-"
-	}
-	return value
 }
 
 func nonEmpty(values []string) []string {
