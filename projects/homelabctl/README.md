@@ -377,3 +377,14 @@ private. An unreachable API or unknown cluster state fails the audit.
 A successful inventory never authorizes a migration. Check storage capacity,
 cluster membership, service continuity, external restore and OEM recovery
 separately. Normal bootstrap continues to reject Incus hosts.
+
+### Kairos deployment approval
+
+Only dispatch **Approve Kairos OS update** from protected main when the
+selected digest is authorized for deployment. Supply the original build
+commit, run ID and attempt. Select generic for the generic image or rpi4 for
+the board image. A fresh dispatch creates a new approval sequence. Never
+dispatch to test connectivity. Check the registry readback step succeeded.
+An approval is separate from installation media creation and host maintenance.
+The host-side policy currently checks the relationship between verified
+claims. Registry verification and timer activation are separate integration steps.
