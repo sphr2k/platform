@@ -1,0 +1,25 @@
+name: Kairos k3s image
+on:
+  pull_request:
+    paths:
+      - projects/kairos/**
+      - .github/workflows/kairos-k3s.yml
+  push:
+    branches: [main]
+    paths:
+      - projects/kairos/**
+      - .github/workflows/kairos-k3s.yml
+  workflow_dispatch:
+permissions: {}
+jobs:
+  image:
+    permissions:
+      contents: read
+      packages: write
+    uses: sphr2k/ci/.github/workflows/docker-oci.yml@24d8a7b7a12dfab261b9ec3f9261ff061e8d7be0
+    with:
+      bake-file: projects/kairos/docker-bake.hcl
+      image-name: kairos-k3s
+      smoke-entrypoint: /usr/local/bin/k3s
+      build-timeout-minutes: 60
+      publish-on-dispatch: true
