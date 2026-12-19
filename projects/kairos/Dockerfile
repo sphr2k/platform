@@ -1,8 +1,13 @@
 FROM debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 ARG TARGETARCH
+ARG KAIROS_MODEL=generic
 ARG K3S_VERSION=v1.34.3+k3s1
+RUN set -eu; if [ "$KAIROS_MODEL" = rpi4 ]; then \
+      test "$TARGETARCH" = arm64; \
+      sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
+    else test "$KAIROS_MODEL" = generic; fi
 RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176be66d40c21ab58200c62c84d42907cec2f5bbf53a774ddd702421,src=/kairos-init,dst=/kairos-init \
-    /kairos-init --version v0.1.0
+    /kairos-init --model "$KAIROS_MODEL" --version v0.1.0
 RUN set -eu; \
     case "$TARGETARCH" in \
       amd64) asset=k3s; hash=f95350e3997165974d1d1406f01aabaf869aed7ca790cc2d83a92a82f26a06c5 ;; \
@@ -17,3 +22,9 @@ RUN set -eu; \
     rm -rf /tmp/k3s /var/lib/apt/lists/*
 RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176be66d40c21ab58200c62c84d42907cec2f5bbf53a774ddd702421,src=/kairos-init,dst=/kairos-init \
     /kairos-init validate
+RUN set -eu; if [ "$KAIROS_MODEL" = rpi4 ]; then \
+      . /etc/kairos-release; \
+      test "$KAIROS_MODEL" = rpi4; \
+      dpkg-query -W linux-image-arm64 raspi-firmware; \
+      test -e /boot/vmlinuz; \
+    fi
