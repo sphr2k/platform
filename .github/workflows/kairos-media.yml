@@ -1,0 +1,37 @@
+name: Kairos installation media
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        options: [generic, rpi4]
+        required: true
+      digest:
+        description: Signed OCI digest including sha256 prefix
+        type: string
+        required: true
+      source:
+        description: Full source commit of the Kairos build
+        type: string
+        required: true
+      run-id:
+        description: Producer workflow run ID
+        type: string
+        required: true
+      attempt:
+        description: Attested run attempt
+        type: string
+        required: true
+permissions: {}
+jobs:
+  media:
+    permissions:
+      contents: read
+      packages: read
+    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@0b520cc4c83c690b902405b83d5eddfce1df944f
+    with:
+      variant: ${{ inputs.variant }}
+      digest: ${{ inputs.digest }}
+      source: ${{ inputs.source }}
+      run-id: ${{ inputs.run-id }}
+      attempt: ${{ inputs.attempt }}
