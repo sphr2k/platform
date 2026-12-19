@@ -1,0 +1,26 @@
+# Synthetic only. Grant one workload access to one read-only config.
+apiVersion: forge/v1
+doppler:
+  tokenBudget: 6
+  ttl: 3m
+issuers:
+  - id: actions
+    issuer: https://token.actions.githubusercontent.com
+    usages: [github-actions]
+    audiences: [forge-doppler]
+principals:
+  - id: preview
+    issuer: actions
+    actions:
+      ownerId: "123"
+      repositoryId: "456"
+      repository: example/infra
+      event: push
+      ref: refs/heads/main
+      workflow: deploy.yml
+      environment: production
+      runnerEnvironments: [github-hosted]
+    condition: 'true'
+grants:
+  - principal: preview
+    doppler: {project: sample, config: dev}

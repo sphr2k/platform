@@ -1,0 +1,22 @@
+name: Forge source checks
+on:
+  pull_request:
+    paths:
+      - projects/forge/**
+      - .github/workflows/forge.yml
+  push:
+    branches: [main]
+    paths:
+      - projects/forge/**
+      - .github/workflows/forge.yml
+concurrency:
+  group: forge-caller-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  check:
+    permissions:
+      contents: read
+    uses: sphr2k/ci/.github/workflows/go-check.yml@328338ac247ba34651012fcd11cf3506497eda05
+    with:
+      directory: projects/forge

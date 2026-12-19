@@ -1,0 +1,333 @@
+package forge
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"io"
+	"mime"
+	"net/http"
+	"os"
+	"regexp"
+	"sync"
+	"time"
+
+	"github.com/sphr2k/forge/internal/forge/cloudflare"
+)
+
+const (
+	apiPath = "/v1/sts/cloudflare/token"
+	r2Path  = "/v1/sts/cloudflare/r2"
+)
+
+type CloudflareConfig struct {
+	Account    string        `yaml:"account"`
+	DefaultTTL time.Duration `yaml:"defaultTTL"`
+	MaxTTL     time.Duration `yaml:"maxTTL"`
+	// R2DefaultTTL is the lifetime of an R2 session without ttl_seconds (default five minutes).
+	// R2MaxTTL is the longest ordinary R2 session (default 24 hours, at most Cloudflare's seven days).
+	R2DefaultTTL    time.Duration `yaml:"r2DefaultTTL"`
+	R2MaxTTL        time.Duration `yaml:"r2MaxTTL"`
+	CleanupInterval time.Duration `yaml:"cleanupInterval"`
+	TokenBudget     int           `yaml:"tokenBudget"`
+	Concurrent      int           `yaml:"concurrent"`
+	PerMinute       int           `yaml:"perMinute"`
+}
+
+func (c *CloudflareConfig) validate() error {
+	if c.DefaultTTL == 0 {
+		c.DefaultTTL = 15 * time.Minute
+	}
+	if c.MaxTTL == 0 {
+		c.MaxTTL = time.Hour
+	}
+	if c.R2MaxTTL == 0 {
+		c.R2MaxTTL = cloudflare.R2DefaultMaxTTL
+	}
+	if c.R2DefaultTTL == 0 {
+		c.R2DefaultTTL = min(cloudflare.R2DefaultTTL, c.R2MaxTTL)
+	}
+	if c.CleanupInterval == 0 {
+		c.CleanupInterval = 5 * time.Minute
+	}
+	if c.TokenBudget == 0 {
+		c.TokenBudget = 100
+	}
+	if c.Concurrent == 0 {
+		c.Concurrent = 8
+	}
+	if c.PerMinute == 0 {
+		c.PerMinute = 20
+	}
+	if !regexp.MustCompile("^[0-9a-f]{32}$").MatchString(c.Account) ||
+		c.DefaultTTL < time.Second || c.DefaultTTL > c.MaxTTL || c.DefaultTTL%time.Second != 0 ||
+		c.MaxTTL > 24*time.Hour || c.CleanupInterval < time.Second || c.TokenBudget < 1 ||
+		c.R2DefaultTTL < time.Second || c.R2DefaultTTL > c.R2MaxTTL || c.R2DefaultTTL%time.Second != 0 ||
+		c.R2MaxTTL > cloudflare.R2Limit || c.R2MaxTTL%time.Second != 0 ||
+		c.Concurrent < 1 || c.Concurrent > 1024 || c.PerMinute < 1 {
+		return errors.New("invalid Cloudflare account or limits")
+	}
+	return nil
+}
+
+// r2StateThreshold is the lifetime above which an R2 request needs a state grant opt-in.
+func (c *CloudflareConfig) r2StateThreshold() time.Duration {
+	return max(c.R2MaxTTL, cloudflare.R2DefaultTTL)
+}
+
+type CloudflareGrant struct {
+	API           *cloudflare.APIGrant `yaml:"api,omitempty"`
+	R2            *cloudflare.R2Policy `yaml:"r2,omitempty"`
+	R2StateMaxTTL *time.Duration       `yaml:"r2StateMaxTTL,omitempty"`
+}
+
+func (g CloudflareGrant) validR2State() bool {
+	return g.R2 != nil && g.R2StateMaxTTL != nil &&
+		*g.R2StateMaxTTL > cloudflare.R2DefaultTTL && *g.R2StateMaxTTL <= cloudflare.R2StateMaxTTL &&
+		*g.R2StateMaxTTL%time.Second == 0 && g.R2.ValidateState() == nil
+}
+
+func (g GrantConfig) validateDomain(issuer IssuerConfig, cfg *CloudflareConfig) error {
+	if issuer.ID == "" || g.Cloudflare != nil && (g.GitHub != nil || g.OCI != nil) {
+		return errors.New("grant requires declared principal and exactly one typed resource domain")
+	}
+	if cf := g.Cloudflare; cf != nil {
+		if cfg == nil || (cf.API == nil) == (cf.R2 == nil) {
+			return errors.New("expected configured Cloudflare account and one credential type")
+		}
+		if cf.R2StateMaxTTL != nil && !cf.validR2State() {
+			return errors.New("expected a state-only R2 grant with a lifetime above five minutes and at most one hour")
+		}
+		if cf.API != nil && issuer.allows(apiUsage) {
+			return cf.API.Validate()
+		}
+		if cf.R2 != nil && issuer.allows(r2Usage) {
+			if (cf.R2.AnyBucket() || cf.R2.AnyKey()) && (issuer.actions() || issuer.JWKSURI != "") {
+				return errors.New("an R2 wildcard or bucket-wide grant requires an identity issuer for people with OIDC discovery")
+			}
+			return cf.R2.Validate()
+		}
+	} else if (g.OCI != nil) != (g.GitHub != nil) && (g.OCI != nil && issuer.allows("oci") || g.GitHub != nil && issuer.allows(githubUsage)) {
+		return nil
+	}
+	return errors.New("grant and principal issuer usage mismatch")
+}
+
+type apiIssuer interface {
+	Issue(context.Context, []cloudflare.APIGrant, time.Duration) (any, error)
+}
+type cloudflareBroker struct {
+	api      apiIssuer
+	r2       *cloudflare.R2
+	capacity chan struct{}
+	mu       sync.Mutex
+	reset    time.Time
+	counts   map[string]int
+}
+
+// ConfigureCloudflare runs before the public listener starts. An enabled
+// Cloudflare account must have a verified root even before the first grant.
+func (h *STSHandler) ConfigureCloudflare(ctx context.Context) error {
+	cfg := h.auth.cloudflare
+	if cfg == nil {
+		return nil
+	}
+	token := os.Getenv("CLOUDFLARE_API_TOKEN")
+	r2, err := cloudflare.R2FromToken(ctx, cfg.Account, token)
+	if err != nil {
+		return err
+	}
+	b := &cloudflareBroker{r2: r2, capacity: make(chan struct{}, cfg.Concurrent)}
+	for _, g := range h.auth.grants {
+		if g.Cloudflare != nil && g.Cloudflare.API != nil {
+			b.api, err = cloudflare.NewAPI(ctx, cfg.Account, token, cfg.TokenBudget, cfg.CleanupInterval, h.log)
+			if err != nil {
+				return err
+			}
+			break
+		}
+	}
+	h.cf = b
+	return nil
+}
+
+func (b *cloudflareBroker) allow(ids []string, limit int) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if now := time.Now(); !now.Before(b.reset) {
+		b.reset = now.Add(time.Minute)
+		b.counts = make(map[string]int)
+	}
+	for _, id := range ids {
+		if b.counts[id] >= limit {
+			return false
+		}
+	}
+	for _, id := range ids {
+		b.counts[id]++
+	}
+	return true
+}
+
+type exchangeRequest struct {
+	Account string                `json:"account"`
+	TTL     *int64                `json:"ttl_seconds"`
+	API     []cloudflare.APIGrant `json:"api"`
+	R2      *cloudflare.R2Grant   `json:"r2"`
+}
+
+func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *CloudflareConfig, usage string) (time.Duration, bool) {
+	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
+		return 0, false
+	}
+	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
+	d.DisallowUnknownFields()
+	if d.Decode(q) != nil || d.Decode(new(any)) != io.EOF || q.Account != cfg.Account {
+		return 0, false
+	}
+	ttl, maxTTL := cfg.DefaultTTL, cfg.MaxTTL
+	if usage == r2Usage {
+		ttl = cfg.R2DefaultTTL
+		maxTTL = max(cfg.R2MaxTTL, cloudflare.R2StateMaxTTL)
+	}
+	if q.TTL != nil {
+		if *q.TTL <= 0 || *q.TTL > int64(maxTTL/time.Second) {
+			return 0, false
+		}
+		ttl = time.Duration(*q.TTL) * time.Second
+	}
+	if usage == r2Usage {
+		return ttl, q.API == nil && q.R2 != nil && q.R2.Validate() == nil
+	}
+	if q.R2 != nil || len(q.API) == 0 {
+		return 0, false
+	}
+	for _, g := range q.API {
+		if g.Validate() != nil {
+			return 0, false
+		}
+	}
+	return ttl, true
+}
+
+func (a *Auth) coversCloudflare(ids []string, q exchangeRequest, ttl time.Duration) bool {
+	var api []cloudflare.APIGrant
+	var r2 []cloudflare.R2Grant
+	for _, g := range a.grants {
+		if g.Cloudflare == nil || !contains(ids, g.Principal) {
+			continue
+		}
+		if g.Cloudflare.API != nil {
+			api = append(api, *g.Cloudflare.API)
+		}
+		if cf := g.Cloudflare; cf.R2 != nil {
+			if q.R2 != nil && ttl > a.cloudflare.r2StateThreshold() {
+				if cf.validR2State() && ttl <= *cf.R2StateMaxTTL && cf.R2.Prefix == q.R2.Prefix &&
+					cloudflare.CoversR2(cf.R2.Grants(), *q.R2) {
+					return true
+				}
+			} else {
+				r2 = append(r2, cf.R2.Grants()...)
+			}
+		}
+	}
+	if q.R2 != nil {
+		return ttl <= a.cloudflare.R2MaxTTL && cloudflare.CoversR2(r2, *q.R2)
+	}
+	return cloudflare.CoversAPI(api, q.API)
+}
+
+func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) {
+	b := h.cf
+	usage := apiUsage
+	if r.URL.Path == r2Path {
+		usage = r2Usage
+	}
+	if r.Method != http.MethodPost || b == nil || usage == apiUsage && b.api == nil || usage == r2Usage && b.r2 == nil {
+		errorJSON(w, 404, "invalid_request")
+		return
+	}
+	started := time.Now()
+	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
+	defer cancel()
+	var ids []string
+	var authorized *exchangeRequest
+	outcome := "delivery_failed"
+	defer func() {
+		h.log.Info("audit", "event", "forge.cloudflare.exchange", "request_id", requestID(), "domain", usage, "principals", ids, "authorized", authorized, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
+	}()
+	fail := func(status int, code string) {
+		outcome = code
+		if status == 429 {
+			w.Header().Set("Retry-After", "60")
+		}
+		errorJSON(w, status, code)
+	}
+	raw, access, ok := credentialsFromHeader(r.Header)
+	if !ok {
+		fail(401, "invalid_identity")
+		return
+	}
+	deadline := started.Add(20 * time.Second)
+	controller := http.NewResponseController(w)
+	if err := controller.SetReadDeadline(deadline); err == nil {
+		defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
+	}
+	var q exchangeRequest
+	ttl, valid := q.decode(w, r, h.auth.cloudflare, usage)
+	if !valid {
+		fail(400, "invalid_request")
+		return
+	}
+	ident, err := h.auth.VerifyPair(ctx, raw, access, usage)
+	if err != nil {
+		fail(401, "invalid_identity")
+		return
+	}
+	ids = h.auth.PrincipalIDs(ctx, ident)
+	ctx, expire := context.WithDeadline(ctx, ident.Expires)
+	defer expire()
+	if !h.auth.coversCloudflare(ids, q, ttl) {
+		fail(403, "permission_denied")
+		return
+	}
+	effectiveSeconds := int64(ttl / time.Second)
+	q.TTL = &effectiveSeconds
+	authorized = &q
+	select {
+	case b.capacity <- struct{}{}:
+		defer func() { <-b.capacity }()
+	default:
+		fail(429, "rate_limited")
+		return
+	}
+	if !b.allow(ids, h.auth.cloudflare.PerMinute) {
+		fail(429, "rate_limited")
+		return
+	}
+	if ctx.Err() != nil {
+		fail(401, "invalid_identity")
+		return
+	}
+	var issued any
+	if usage == apiUsage {
+		issued, err = b.api.Issue(ctx, q.API, ttl)
+	} else if ttl > h.auth.cloudflare.r2StateThreshold() {
+		issued, err = b.r2.IssueState(*q.R2, ttl)
+	} else {
+		issued, err = b.r2.Issue(*q.R2, ttl)
+	}
+	if errors.Is(err, cloudflare.ErrLimited) {
+		fail(429, "rate_limited")
+		return
+	}
+	if err != nil || issued == nil {
+		fail(502, "cloudflare_upstream_error")
+		return
+	}
+	w.Header().Set("Content-Type", "application/json")
+	if json.NewEncoder(w).Encode(issued) == nil {
+		outcome = "allowed"
+	}
+}
