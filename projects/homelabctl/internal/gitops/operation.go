@@ -145,7 +145,7 @@ func (operation Operation) Prepare(ctx context.Context) (*PreparedPlan, error) {
 		return nil, err
 	}
 	if operation.SyncLocalCheckout {
-		baseline, err := SyncCheckout(ctx, operation.GitOpsCheckout)
+		baseline, err := SyncCheckout(ctx, operation.GitOpsCheckout, operation.GitOpsRevision)
 		if err != nil {
 			return nil, err
 		}

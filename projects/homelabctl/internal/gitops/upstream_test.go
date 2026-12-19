@@ -42,14 +42,14 @@ func TestSyncCheckoutFastForwardAndUnchanged(t *testing.T) {
 	writeUpstreamFile(t, producer, "rendered.yaml", "updated by CI\n")
 	gitTestAt(t, producer, "push", "origin", "main")
 	next, _ := gitOutput(context.Background(), producer, "rev-parse", "HEAD")
-	first, err := SyncCheckout(context.Background(), local)
+	first, err := SyncCheckout(context.Background(), local, "")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if first.Before != old || first.Remote != next || first.After != next || !first.Updated {
 		t.Fatalf("bad baseline: %+v", first)
 	}
-	second, err := SyncCheckout(context.Background(), local)
+	second, err := SyncCheckout(context.Background(), local, "")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,7 +88,7 @@ func TestSyncCheckoutFailsClosed(t *testing.T) {
 			remote, local, producer := upstreamFixture(t)
 			tc.modify(t, remote, local, producer)
 			before, _ := gitOutput(context.Background(), local, "rev-parse", "HEAD")
-			_, err := SyncCheckout(context.Background(), local)
+			_, err := SyncCheckout(context.Background(), local, "")
 			if err == nil {
 				t.Fatal("unexpected successful sync")
 			}
@@ -141,5 +141,25 @@ func TestPrepareStopsBeforeRenderIfCheckoutCannotFastForward(t *testing.T) {
 	}
 	if renderer.calls != 0 {
 		t.Fatalf("rendered %d times against stale checkout", renderer.calls)
+	}
+}
+
+func TestSyncCheckoutUsesConfiguredBranch(t *testing.T) {
+	_, local, producer := upstreamFixture(t)
+	ctx := context.Background()
+	gitTestAt(t, producer, "switch", "-c", "k3s")
+	writeUpstreamFile(t, producer, "cluster.yaml", "isolated target")
+	gitTestAt(t, producer, "push", "origin", "k3s")
+	if _, err := SyncCheckout(ctx, local, "k3s"); err == nil {
+		t.Fatal("accepted main for a k3s target")
+	}
+	gitTestAt(t, local, "switch", "-c", "k3s")
+	baseline, err := SyncCheckout(ctx, local, "k3s")
+	if err != nil {
+		t.Fatal(err)
+	}
+	want, err := gitOutput(ctx, producer, "rev-parse", "HEAD")
+	if err != nil || !baseline.Updated || baseline.After != want {
+		t.Fatalf("unexpected k3s baseline %+v, want %s: %v", baseline, want, err)
 	}
 }
