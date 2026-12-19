@@ -1,0 +1,33 @@
+name: homelabctl
+
+on:
+  pull_request:
+    paths:
+      - .github/workflows/homelabctl.yml
+      - projects/homelabctl/**
+  push:
+    branches: [main]
+    paths:
+      - .github/workflows/homelabctl.yml
+      - projects/homelabctl/**
+
+concurrency:
+  group: homelabctl-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions: {}
+
+jobs:
+  cli:
+    permissions:
+      actions: read
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@8c310a87052c9888cd61cb680bcf0c2878de3a92
+    with:
+      binary: homelabctl
+      directory: projects/homelabctl
+      target: ./cmd/homelabctl
+      publish-candidate: ${{ github.ref == 'refs/heads/main' }}
