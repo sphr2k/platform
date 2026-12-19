@@ -1,0 +1,71 @@
+package host
+
+import (
+	"context"
+	"errors"
+	"github.com/spf13/cobra"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/secretref"
+	"os"
+	"path/filepath"
+	"time"
+)
+
+func Command(root, config *string, timeout *time.Duration) *cobra.Command {
+	var known string
+	h := &cobra.Command{Use: "host", Short: "Manage Kairos bootstrap and OEM configuration"}
+	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
+	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
+	h.AddCommand(oem)
+	for _, op := range []string{"validate", "seed", "bootstrap", "diff", "apply"} {
+		parent := h
+		if op == "diff" || op == "apply" {
+			parent = oem
+		}
+		c := &cobra.Command{Use: op + " HOST", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+			path := *config
+			if !filepath.IsAbs(path) {
+				path = filepath.Join(*root, path)
+			}
+			i, err := Load(path)
+			if err != nil {
+				return err
+			}
+			id := args[0]
+			n, ok := i.Hosts.Nodes[id]
+			if !ok {
+				return errors.New("unknown host")
+			}
+			desired, err := files(*root, id)
+			if err != nil {
+				return err
+			}
+			if op == "validate" {
+				return nil
+			}
+			if op == "seed" {
+				data, err := i.seed(id)
+				if err != nil {
+					return err
+				}
+				_, err = cmd.OutOrStdout().Write(data)
+				return err
+			}
+			if known == "" {
+				home, err := os.UserHomeDir()
+				if err != nil {
+					return err
+				}
+				known = filepath.Join(home, ".ssh", "known_hosts")
+			}
+			ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
+			defer cancel()
+			run, err := connect(ctx, n, i.Hosts.Defaults.SSH, known)
+			if err != nil {
+				return err
+			}
+			return i.reconcile(ctx, id, op, desired, run, secretref.Doppler, cmd.OutOrStdout())
+		}}
+		parent.AddCommand(c)
+	}
+	return h
+}

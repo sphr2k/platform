@@ -67,6 +67,12 @@ func (c *Client) rigConfig(host, user string) (rigssh.Config, func(), error) {
 func (c *Client) authMethods() ([]cryptossh.AuthMethod, func(), error) {
 	cleanup := func() {}
 	agentSigners, closeFn, err := agentAuth()
+	if c.AgentOnly {
+		if err != nil || agentSigners == nil {
+			return nil, cleanup, fmt.Errorf("SSH agent required")
+		}
+		return []cryptossh.AuthMethod{cryptossh.PublicKeysCallback(agentSigners)}, closeFn, nil
+	}
 	if err == nil && agentSigners != nil {
 		cleanup = closeFn
 	}
