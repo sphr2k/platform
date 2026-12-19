@@ -1,0 +1,18 @@
+[Unit]
+Description=Verify approved Kairos update evidence
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/etc/platform-update.env
+ConditionPathExists=!/var/lib/incus
+
+[Service]
+Type=oneshot
+EnvironmentFile=/etc/platform-update.env
+Environment=PATH=/usr/lib/platform-update:/usr/bin:/bin
+ExecStart=/usr/lib/platform-update/platformctl host verify-update ${KAIROS_IMAGE}
+TimeoutStartSec=150
+DynamicUser=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+NoNewPrivileges=yes
