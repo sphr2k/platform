@@ -2,10 +2,11 @@
 
 Source imported with history from `sphr2k/forge` at
 `e7f6bac455c54aef6272f5bb66ce55fd508f3ddc`. The Go module path remains
-unchanged during the source transition. Platform CI checks this source but
-does not yet publish a replacement production image. GitLab remains the
-independent production release and policy authority; the existing Forge
-source and release path remain in place until the new release is verified.
+unchanged during the source transition. Platform CI builds a separate Forge
+candidate; publication and evidence on protected main must be verified before
+adoption. GitLab remains the independent production release and policy
+authority; the existing Forge source and release path remain in place until
+the new release and rollback are verified.
 
 Forge authorizes OCI proxy operations and exchanges verified OIDC workload
 identities for scoped GitHub installation tokens, Cloudflare account tokens,
