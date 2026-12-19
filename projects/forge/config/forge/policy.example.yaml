@@ -1,0 +1,33 @@
+# Illustrative only. Never deploy a policy containing these placeholder issuers.
+apiVersion: forge/v1
+issuers:
+  - id: example-oci
+    issuer: https://example.invalid/oci
+    audiences: [registry-audience]
+    usages: [oci]
+  - id: example-sts
+    issuer: https://example.invalid/sts
+    audiences: [sts-audience]
+    usages: [sts]
+principals:
+  - id: ci-read
+    issuer: example-oci
+    condition: "claims.sub == 'ci-pipeline'"
+  - id: admin-sts
+    issuer: example-sts
+    condition: "has(claims.groups) && 'example-admins' in claims.groups"
+grants:
+  - principal: ci-read
+    oci:
+      repositories: ["sphr2k/*"]
+      actions: [pull]
+  - principal: admin-sts
+    github:
+      scope:
+        owner: sphr2k
+        repositories:
+          selection: all
+      permissions:
+        repository:
+          contents: write
+          administration: write

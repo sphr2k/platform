@@ -1,0 +1,40 @@
+# Synthetic fixture only. Replace IDs and grants under independent review.
+apiVersion: forge/v1
+cloudflare:
+  account: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  defaultTTL: 15m
+  maxTTL: 1h
+  cleanupInterval: 5m
+  tokenBudget: 100
+  concurrent: 8
+  perMinute: 20
+issuers:
+  - id: actions
+    issuer: https://token.actions.githubusercontent.com
+    usages: [github-actions]
+    audiences: [forge-github, forge-oci, forge-cloudflare-api, forge-cloudflare-r2]
+principals:
+  - id: deploy
+    issuer: actions
+    actions:
+      ownerId: "123"
+      repositoryId: "456"
+      repository: example/infra
+      event: push
+      ref: refs/heads/main
+      workflow: deploy.yml
+      environment: production
+    condition: 'claims.runner_environment == "github-hosted"'
+grants:
+  - principal: deploy
+    github:
+      scope: {owner: example, repositories: {selection: selected, names: [target]}}
+      permissions: {repository: {contents: read}}
+  - principal: deploy
+    oci: {repositories: [example/target], actions: [pull]}
+  - principal: deploy
+    cloudflare:
+      api: {permissions: [Account Settings Read]}
+  - principal: deploy
+    cloudflare:
+      r2: {buckets: [example-state], prefix: production/, actions: [GetObject]}

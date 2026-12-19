@@ -1,0 +1,19 @@
+{
+  "repository": {
+    "actions":["read","write"],"administration":["read","write"],"attestations":["read","write"],
+    "checks":["read","write"],"codespaces":["read","write"],"contents":["read","write"],
+    "dependabot_secrets":["read","write"],"deployments":["read","write"],"discussions":["read","write"],
+    "environments":["read","write"],"issues":["read","write"],"metadata":["read"],
+    "pages":["read","write"],"pull_requests":["read","write"],"repository_advisories":["read","write"],
+    "repository_hooks":["read","write"],"repository_projects":["read","write"],"secret_scanning_alerts":["read","write"],
+    "secrets":["read","write"],"security_events":["read","write"],"statuses":["read","write"],
+    "vulnerability_alerts":["read","write"],"workflows":["write"]
+  },
+  "organization": {
+    "members":["read","write"],"organization_administration":["read","write"],"organization_hooks":["read","write"],
+    "organization_secrets":["read","write"],"organization_actions_variables":["read","write"],
+    "organization_projects":["read","write"],"organization_packages":["read","write"],
+    "organization_self_hosted_runners":["read","write"],"organization_custom_properties":["read","write"],
+    "organization_personal_access_tokens":["read","write"]
+  }
+}
