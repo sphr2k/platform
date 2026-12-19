@@ -1,0 +1,5 @@
+appName: demo
+appPath: rendered/platform/10-demo
+appProject: platform
+appWave: 10
+component: 10-demo

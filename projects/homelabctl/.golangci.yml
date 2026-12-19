@@ -1,0 +1,9 @@
+version: "2"
+linters:
+  # Keep the initial import focused on compiler-adjacent checks. Adopt the
+  # remaining rules as the legacy backends are reduced, not during the move.
+  default: none
+  enable:
+    - govet
+    - ineffassign
+    - unused
