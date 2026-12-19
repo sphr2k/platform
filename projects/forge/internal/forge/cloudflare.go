@@ -21,9 +21,10 @@ const (
 )
 
 type CloudflareConfig struct {
-	Account    string        `yaml:"account"`
-	DefaultTTL time.Duration `yaml:"defaultTTL"`
-	MaxTTL     time.Duration `yaml:"maxTTL"`
+	APIBoundary cloudflare.APIBoundary `yaml:"apiBoundary"`
+	Account     string                 `yaml:"account"`
+	DefaultTTL  time.Duration          `yaml:"defaultTTL"`
+	MaxTTL      time.Duration          `yaml:"maxTTL"`
 	// R2DefaultTTL is the lifetime of an R2 session without ttl_seconds (default five minutes).
 	// R2MaxTTL is the longest ordinary R2 session (default 24 hours, at most Cloudflare's seven days).
 	R2DefaultTTL    time.Duration `yaml:"r2DefaultTTL"`
@@ -35,6 +36,9 @@ type CloudflareConfig struct {
 }
 
 func (c *CloudflareConfig) validate() error {
+	if err := c.APIBoundary.Validate(); err != nil {
+		return err
+	}
 	if c.DefaultTTL == 0 {
 		c.DefaultTTL = 15 * time.Minute
 	}
@@ -99,7 +103,7 @@ func (g GrantConfig) validateDomain(issuer IssuerConfig, cfg *CloudflareConfig) 
 			return errors.New("expected a state-only R2 grant with a lifetime above five minutes and at most one hour")
 		}
 		if cf.API != nil && issuer.allows(apiUsage) {
-			return cf.API.Validate()
+			return cfg.APIBoundary.Check(*cf.API)
 		}
 		if cf.R2 != nil && issuer.allows(r2Usage) {
 			if (cf.R2.AnyBucket() || cf.R2.AnyKey()) && (issuer.actions() || issuer.JWKSURI != "") {
@@ -140,7 +144,7 @@ func (h *STSHandler) ConfigureCloudflare(ctx context.Context) error {
 	b := &cloudflareBroker{r2: r2, capacity: make(chan struct{}, cfg.Concurrent)}
 	for _, g := range h.auth.grants {
 		if g.Cloudflare != nil && g.Cloudflare.API != nil {
-			b.api, err = cloudflare.NewAPI(ctx, cfg.Account, token, cfg.TokenBudget, cfg.CleanupInterval, h.log)
+			b.api, err = cloudflare.NewAPI(ctx, cfg.APIBoundary, cfg.Account, token, cfg.TokenBudget, cfg.CleanupInterval, h.log)
 			if err != nil {
 				return err
 			}
@@ -204,7 +208,7 @@ func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *Cl
 		return 0, false
 	}
 	for _, g := range q.API {
-		if g.Validate() != nil {
+		if cfg.APIBoundary.Check(g) != nil {
 			return 0, false
 		}
 	}

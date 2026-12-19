@@ -28,7 +28,7 @@ const (
 
 func actionsGitHubPolicy(event, options string) string {
 	return fmt.Sprintf(`apiVersion: forge/v1
-cloudflare: {account: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa}
+cloudflare: {account: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, apiBoundary: {account: [Account Settings Read]}}
 issuers:
   - id: actions
     usages: [github-actions]
