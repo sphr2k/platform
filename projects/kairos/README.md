@@ -13,3 +13,13 @@ The separate `kairos-k3s-rpi4` image targets arm64 and configures Kairos for
 the Pi 4, including its kernel and firmware. It is not interchangeable with
 the generic arm64 image. The image is the input to a device-media build; neither
 the image build nor its container smoke test demonstrates a bootable disk.
+
+## Installation media
+
+Dispatch Kairos installation media on protected main with the original build
+commit, run ID, attempt and signed OCI digest. Select generic for the amd64
+ISO or rpi4 for the arm64 RAW disk. The reusable workflow pins the trusted
+producer revision. Review that trust pin when upgrading the producer.
+Download the matching artifact within seven days, verify SHA256SUMS and
+compare OCI_IMAGE to the inventory before writing any device. Keep private
+configuration separate. Boot and restore require independent acceptance.
