@@ -17,6 +17,11 @@ jobs:
   check:
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-check.yml@328338ac247ba34651012fcd11cf3506497eda05
+      packages: write
+      id-token: write
+      attestations: write
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@54324268bd7c849457d2c94f8aee3100aaa4afe8
     with:
       directory: projects/forge
+      target: ./cmd/forge
+      image-name: forge
