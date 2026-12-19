@@ -16,10 +16,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: sphr2k/ci/.github/workflows/docker-oci.yml@24d8a7b7a12dfab261b9ec3f9261ff061e8d7be0
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@6cb7aab24ea3315227292527f102932b284f2961
     with:
-      bake-file: projects/kairos/docker-bake.hcl
-      image-name: kairos-k3s
-      smoke-entrypoint: /usr/local/bin/k3s
-      build-timeout-minutes: 60
-      publish-on-dispatch: true
+      variant: generic

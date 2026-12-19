@@ -1,0 +1,25 @@
+name: Kairos Raspberry Pi 4 image
+on:
+  pull_request:
+    paths:
+      - projects/kairos/**
+      - .github/workflows/kairos-rpi4.yml
+  push:
+    branches: [main]
+    paths:
+      - projects/kairos/**
+      - .github/workflows/kairos-rpi4.yml
+  workflow_dispatch:
+concurrency:
+  group: ${{ github.workflow }}-caller-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+permissions: {}
+jobs:
+  image:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@6cb7aab24ea3315227292527f102932b284f2961
+    with:
+      variant: rpi4
