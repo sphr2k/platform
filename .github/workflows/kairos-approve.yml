@@ -1,0 +1,38 @@
+name: Approve Kairos OS update
+on:
+  workflow_dispatch:
+    inputs:
+      variant:
+        type: choice
+        options: [generic, rpi4]
+        required: true
+      digest:
+        description: Signed OCI digest including sha256 prefix
+        type: string
+        required: true
+      source:
+        description: Full source commit of the Kairos build
+        type: string
+        required: true
+      run-id:
+        description: Producer workflow run ID
+        type: string
+        required: true
+      attempt:
+        description: Attested run attempt
+        type: string
+        required: true
+permissions: {}
+jobs:
+  approve:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@0010d55d94889d21cd67844c72f537513688aa07
+    with:
+      variant: ${{ inputs.variant }}
+      digest: ${{ inputs.digest }}
+      source: ${{ inputs.source }}
+      run-id: ${{ inputs.run-id }}
+      attempt: ${{ inputs.attempt }}
