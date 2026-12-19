@@ -67,6 +67,7 @@ hosts:
     address: 192.168.10.1
     image: ghcr.io/example/pi@sha256:` + strings.Repeat("a", 64) + `
     k3s:
+      agentToken: {secretRef: {provider: lab, key: JOIN}}
       serverToken: {secretRef: {provider: lab, key: TOKEN}}
       oidcIssuer: {secretRef: {provider: lab, key: ISSUER}}
       oidcClientID: {secretRef: {provider: lab, key: CLIENT}}

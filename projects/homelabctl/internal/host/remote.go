@@ -96,7 +96,18 @@ func (i Inventory) private(ctx context.Context, n Node, get secretref.Lookup) ([
 	if err != nil {
 		return nil, err
 	}
-	return []file{{n.Role + "-token", []byte(value)}, {"90-private.yaml", data}}, nil
+	result := []file{{n.Role + "-token", []byte(value)}, {"90-private.yaml", data}}
+	if n.Role == "server" {
+		join, err := resolve(n.K3s.AgentToken)
+		if err != nil {
+			return nil, err
+		}
+		if !safeToken.MatchString(join) || join == value {
+			return nil, errors.New("expected distinct agent credential")
+		}
+		result = append(result, file{"agent-token", []byte(join)})
+	}
+	return result, nil
 }
 func connect(ctx context.Context, n Node, s Settings, known string) (remote, error) {
 	info, err := os.Stat(known)
@@ -143,7 +154,7 @@ cat >"$tmp"
 chmod 600 "$tmp"
 `
 	if stage {
-		command += `kairos-agent run-stage boot --strict --override-cloud-init-paths "$tmp" >/dev/null 2>&1
+		command += `kairos-agent run-stage --strict=true --override-cloud-init-paths "$tmp" boot >/dev/null 2>&1
 `
 	} else {
 		command += `if test -e "$dst"; then cmp -s "$tmp" "$dst" || exit 1; fi

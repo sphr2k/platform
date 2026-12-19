@@ -86,10 +86,10 @@ func (i Inventory) validate() error {
 		switch n.Role {
 		case "server":
 			servers++
-			if n.Address != i.Targets["k3s"].API || n.K3s.AgentToken != (secretref.Value{}) {
+			if n.Address != i.Targets["k3s"].API || n.K3s.AgentToken == n.K3s.ServerToken {
 				return bad
 			}
-			refs = []secretref.Value{n.K3s.ServerToken, n.K3s.Issuer, n.K3s.Client}
+			refs = []secretref.Value{n.K3s.ServerToken, n.K3s.AgentToken, n.K3s.Issuer, n.K3s.Client}
 		case "agent":
 			if n.K3s.ServerToken != (secretref.Value{}) || n.K3s.Issuer != (secretref.Value{}) || n.K3s.Client != (secretref.Value{}) {
 				return bad
