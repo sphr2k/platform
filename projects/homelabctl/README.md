@@ -386,5 +386,9 @@ commit, run ID and attempt. Select generic for the generic image or rpi4 for
 the board image. A fresh dispatch creates a new approval sequence. Never
 dispatch to test connectivity. Check the registry readback step succeeded.
 An approval is separate from installation media creation and host maintenance.
-The host-side policy currently checks the relationship between verified
-claims. Registry verification and timer activation are separate integration steps.
+
+Use `platformctl host verify-update IMAGE@sha256:DIGEST` with trusted gh
+and oras executables on PATH. The command anonymously downloads GHCR
+evidence and checks both signatures and the linked build identity. It prints
+the highest matching sequence. It does not check local maintenance state,
+advance the journal, install software or reboot.
