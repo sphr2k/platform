@@ -27,7 +27,7 @@ jobs:
       attestations: write
     uses: sphr2k/ci/.github/workflows/go-cli.yml@19a79ba53f6f88cbb4dadeb8f00a5fad97d89c38
     with:
-      binary: homelabctl
+      binary: platformctl
       directory: projects/homelabctl
       target: ./cmd/homelabctl
       publish-candidate: ${{ github.ref == 'refs/heads/main' }}

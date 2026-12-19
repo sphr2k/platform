@@ -343,3 +343,26 @@ never takes a grant or bypasses fencing. No permanent host kubeconfig is install
 
 The former `--imageguard-only` option and GitHub archive inputs are rejected;
 there is no compatibility installer.
+
+## Kairos hosts
+
+The shared CLI is now packaged as `platformctl`. Its existing GitOps commands
+remain available. Run from the private environment checkout. The Go module
+and command directory keep their existing paths during migration.
+
+- `platformctl host validate NAME` validates inventory and OEM file selection offline.
+- `platformctl host seed NAME` writes public Kairos cloud-config to stdout.
+- `platformctl host oem diff NAME` compares managed file hashes over Rig.
+- `platformctl host bootstrap NAME` resolves typed Doppler references after host
+  preflight, installs credentials via stdin and starts the declared k3s service.
+- `platformctl host oem apply NAME` activates changed boot stages and saves
+  each successful file independently. No deletion, credential rotation or
+  automatic restart of running services. Review the diff before applying.
+
+Use an SSH agent and independently verified known_hosts file. The seed
+identifies the intended machine. Never apply unreviewed OEM files: the boot
+stage executes as root. The CLI requires a trusted local configuration.
+Provider definitions live in secrets.providers. Each secret input accepts
+only a secretRef with provider and key. Missing references fail validation.
+Only bootstrap reads Doppler. An installed value that differs requires a
+separate rotation procedure. Host readiness and restore still need live proof.

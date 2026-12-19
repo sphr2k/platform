@@ -28,6 +28,7 @@ import (
 	"github.com/sphr2k/platform/projects/homelabctl/internal/cluster"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/config"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/gitops"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/host"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/kube"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/node"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/redact"
@@ -120,8 +121,11 @@ func newRootCommand(runtime *charmcli.Runtime) *cobra.Command {
 	}
 
 	root.AddCommand(newGetCommand(state), newDescribeCommand(state), newApplyCommand(state), newDoctorCommand(state), newGitOpsCommand(state), newUpdateCommand(state), newSecretsCommand(state), newCodexCommand(state), newAuthCommand(state))
-	root.AddCommand(newObserveCommand(state))
+	root.AddCommand(newObserveCommand(state), host.Command(&state.repoRoot, &state.platformFile, &state.timeout))
 	configureUnifiedCommands(root, state)
+	if filepath.Base(os.Args[0]) == "platformctl" {
+		root.Use = "platformctl"
+	}
 	return root
 }
 

@@ -26,6 +26,7 @@ type Client struct {
 	PublicKey     string
 	KnownHosts    string
 	IgnoreHostKey bool
+	AgentOnly     bool
 	DialTimeout   time.Duration
 	// open is a test seam for the Rig connection, not a second transport.
 	open func(context.Context, string, string) (*rig.Client, func(), error)
