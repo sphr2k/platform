@@ -11,12 +11,12 @@ import (
 )
 
 func Command(root, config *string, timeout *time.Duration) *cobra.Command {
-	var known string
+	var known, source, user string
 	h := &cobra.Command{Use: "host", Short: "Manage Kairos bootstrap and OEM configuration"}
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
 	h.AddCommand(oem)
-	for _, op := range []string{"validate", "seed", "bootstrap", "diff", "apply"} {
+	for _, op := range []string{"validate", "seed", "bootstrap", "migration-audit", "diff", "apply"} {
 		parent := h
 		if op == "diff" || op == "apply" {
 			parent = oem
@@ -59,12 +59,27 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			}
 			ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
 			defer cancel()
-			run, err := connect(ctx, n, i.Hosts.Defaults.SSH, known)
+			settings := i.Hosts.Defaults.SSH
+			if op == "migration-audit" {
+				n, settings, err = migrationSource(n, source, user, settings)
+				if err != nil {
+					return err
+				}
+			}
+			run, err := connect(ctx, n, settings, known)
 			if err != nil {
 				return err
 			}
+			if op == "migration-audit" {
+				return auditMigration(run, cmd.OutOrStdout())
+			}
 			return i.reconcile(ctx, id, op, desired, run, secretref.Doppler, cmd.OutOrStdout())
 		}}
+		if op == "migration-audit" {
+			c.Short = "Inspect an existing Incus source without changing it"
+			c.Flags().StringVar(&source, "source-address", "", "Existing private IPv4 address")
+			c.Flags().StringVar(&user, "source-user", "", "Existing SSH user")
+		}
 		parent.AddCommand(c)
 	}
 	return h
