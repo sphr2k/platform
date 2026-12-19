@@ -20,6 +20,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@22e2808dd8d553340986f38d70a15faa36deacab
+    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@947c53d6b8c46ef661e4745a40fcefda6eb80f0a
     with:
       variant: rpi4
