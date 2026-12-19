@@ -19,12 +19,7 @@ jobs:
     permissions:
       contents: read
       packages: write
-    uses: sphr2k/ci/.github/workflows/docker-oci.yml@88f54387adca3047f13275767f0a80cf17c0b429
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@9ecea9405668b326fcfc994ef03c3831dda1cfb7
     with:
-      bake-file: projects/kairos/docker-bake.hcl
-      target: rpi4
-      image-name: kairos-k3s-rpi4
-      platforms: linux/arm64
-      smoke-entrypoint: /usr/local/bin/k3s
-      build-timeout-minutes: 60
-      publish-on-dispatch: true
+      variant: rpi4
