@@ -1,6 +1,8 @@
 # Synthetic fixture only. Replace IDs and grants under independent review.
 apiVersion: forge/v1
 cloudflare:
+  apiBoundary:
+    account: [Account Settings Read, Workers Scripts Write]
   account: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   defaultTTL: 15m
   maxTTL: 1h

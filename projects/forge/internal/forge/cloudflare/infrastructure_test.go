@@ -26,6 +26,17 @@ func TestInfrastructureAPIPermissionMatrix(t *testing.T) {
 		{"KV namespace metadata", accountScope, "Workers KV Storage Metadata Read", "", fmt.Sprintf("%032x", 15), ""},
 		{"R2 bucket metadata", accountScope, "Workers R2 Storage Metadata Read", "", fmt.Sprintf("%032x", 16), ""},
 	}
+	var boundary APIBoundary
+	for _, row := range matrix {
+		names := &boundary.Account
+		if row.scope == zoneScope {
+			names = &boundary.Zone
+		}
+		*names = append(*names, row.read)
+		if row.write != "" {
+			*names = append(*names, row.write)
+		}
+	}
 	var discovery []apiPermissionGroup
 	for _, row := range matrix {
 		discovery = append(discovery, apiPermissionGroup{Name: row.read, ID: row.readID, Selectable: true, Scopes: []string{row.scope}})
@@ -64,7 +75,7 @@ func TestInfrastructureAPIPermissionMatrix(t *testing.T) {
 		}
 		return apiCreated(apiZone, created)
 	})
-	a, err := newAPI(t.Context(), apiAccount, apiRoot, 100, time.Hour, nil, transport)
+	a, err := newAPI(t.Context(), boundary, apiAccount, apiRoot, 100, time.Hour, nil, transport)
 	if err != nil {
 		t.Fatal(err)
 	}

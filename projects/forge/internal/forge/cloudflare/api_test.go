@@ -77,7 +77,7 @@ func apiList(tokens ...apiToken) (*http.Response, error) {
 func TestAPIIssue(t *testing.T) {
 	var posts int
 	var token apiToken
-	a, err := newAPI(t.Context(), apiAccount, apiRoot, 1, time.Hour, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
+	a, err := newAPI(t.Context(), testBoundary, apiAccount, apiRoot, 1, time.Hour, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
 		if r.Method == http.MethodGet {
 			if token.ID != "" {
 				return apiList(token)
@@ -119,7 +119,7 @@ func TestAPIUncertainCreation(t *testing.T) {
 	for _, mode := range []string{"timeout", "malformed", "429", "wrong-name"} {
 		t.Run(mode, func(t *testing.T) {
 			lists, posts := 0, 0
-			a, err := newAPI(t.Context(), apiAccount, apiRoot, 1, time.Hour, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
+			a, err := newAPI(t.Context(), testBoundary, apiAccount, apiRoot, 1, time.Hour, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
 				if r.Method == http.MethodGet {
 					lists++
 					return apiList()
@@ -176,7 +176,7 @@ func TestAPICleanup(t *testing.T) {
 		deleted := make(chan string, 4)
 		var startupDone bool
 		var page int
-		_, err := newAPI(ctx, apiAccount, apiRoot, 2, time.Minute, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
+		_, err := newAPI(ctx, testBoundary, apiAccount, apiRoot, 2, time.Minute, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
 			if r.Method == http.MethodGet {
 				page++
 				if r.URL.Query().Get("page") != fmt.Sprint(page) {
@@ -232,7 +232,7 @@ func TestAPIPermissionPages(t *testing.T) {
 			return apiReply(200, fmt.Sprintf(`{"success":true,"result_info":{"page":%d,"per_page":1,"total_count":2},"result":[{"id":%q,"name":%q,"is_selectable":true,"scopes":["com.cloudflare.api.account"]}]}`, page, id, name))
 		})
 		a := API{account: apiAccount, token: apiRoot, client: &http.Client{Transport: transport}}
-		err := a.loadGroups(t.Context())
+		err := a.loadGroups(t.Context(), testBoundary)
 		if ignored && err == nil || !ignored && (err != nil || a.groups[apiGroupKey{metadataRead, accountScope}] != apiOther) {
 			t.Fatalf("ignored=%v, error=%v", ignored, err)
 		}
@@ -250,7 +250,7 @@ func TestAPIRejectAndDelete(t *testing.T) {
 			deletes := 0
 			ctx, cancel := context.WithCancel(t.Context())
 			defer cancel()
-			a, err := newAPI(t.Context(), apiAccount, apiRoot, 1, time.Hour, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
+			a, err := newAPI(t.Context(), testBoundary, apiAccount, apiRoot, 1, time.Hour, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
 				switch r.Method {
 				case http.MethodGet:
 					return apiList()
@@ -296,5 +296,24 @@ func TestAPIRejectAndDelete(t *testing.T) {
 				t.Fatal("bad rejection or cleanup", err, deletes)
 			}
 		})
+	}
+}
+
+var testBoundary = APIBoundary{Account: []string{accountRead, metadataRead}, Zone: []string{dnsRead, dnsWrite, zoneRead}}
+
+func TestConfiguredBoundaryDoesNotGrantAccess(t *testing.T) {
+	const write = "Workers Containers Write"
+	g := APIGrant{Permissions: []string{write}}
+	b := APIBoundary{Account: []string{write}}
+	if b.Check(g) != nil || (APIBoundary{}).Check(g) == nil || b.Check(APIGrant{Zone: apiZone, Permissions: g.Permissions}) == nil {
+		t.Fatal("incorrect account boundary")
+	}
+	if CoversAPI([]APIGrant{{Permissions: []string{accountRead}}}, []APIGrant{g}) {
+		t.Fatal("boundary substituted for grant")
+	}
+	for _, bad := range [][]string{{"*"}, {write, write}, {" "}, {"DNS *"}} {
+		if (APIBoundary{Account: bad}).Validate() == nil {
+			t.Fatal("invalid boundary accepted")
+		}
 	}
 }

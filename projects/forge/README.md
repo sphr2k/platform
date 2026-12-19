@@ -21,3 +21,17 @@ approval remains independent of image publication.
 
 After building `bin/forge`, run `uv run --with cryptography python test/forge/smoke.py`
 for isolated HTTP tests against a local registry fixture.
+
+### Cloudflare API delegation
+
+The release authority sets `cloudflare.apiBoundary.account` and
+`cloudflare.apiBoundary.zone` to lists of exact native permission group names.
+An omitted list allows nothing at that scope. Keep token administration and
+membership management outside the boundary. Adding a group requires review of
+the boundary and the intended principal grants. Neither one alone authorizes
+issuance. Forge only resolves selectable groups matching the configured scope.
+Discovery does not prove that the parent can delegate the group.
+
+Deploy the first policy containing this field together with its compatible
+validator image. Roll back the policy and image together. R2 grants remain
+separate. See [the example policy](config/forge/actions.example.yaml).

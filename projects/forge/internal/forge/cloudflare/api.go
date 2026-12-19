@@ -27,32 +27,37 @@ const (
 
 type apiGroupKey struct{ name, scope string }
 
-// Explicit native names and scopes only. Cloudflare API-token and account
-// member administration are reserved for the broker's own bootstrap.
-var apiScopes = map[string][]string{
-	"Account Settings Read":            {accountScope},
-	"Workers Metadata Read-Only":       {accountScope},
-	"Workers Scripts Read":             {accountScope},
-	"Workers Scripts Write":            {accountScope},
-	"Workers KV Storage Metadata Read": {accountScope},
-	"Workers KV Storage Read":          {accountScope},
-	"Workers KV Storage Write":         {accountScope},
-	"Workers R2 Storage Metadata Read": {accountScope},
-	"Workers R2 Storage Read":          {accountScope},
-	"Workers R2 Storage Write":         {accountScope},
-	"Access: Apps Read":                {accountScope},
-	"Access: Apps Write":               {accountScope},
-	"Access: Policies Read":            {accountScope},
-	"Access: Policies Write":           {accountScope},
-	"Access: Apps and Policies Read":   {accountScope, zoneScope},
-	"Access: Apps and Policies Write":  {accountScope, zoneScope},
-	"Access: Service Tokens Read":      {accountScope},
-	"Access: Service Tokens Write":     {accountScope},
-	"MCP Portals Read":                 {accountScope},
-	"MCP Portals Write":                {accountScope},
-	"Zone Read":                        {zoneScope},
-	"DNS Read":                         {zoneScope},
-	"DNS Write":                        {zoneScope},
+// APIBoundary limits the native groups available for delegation. It never grants access.
+type APIBoundary struct {
+	Account []string `yaml:"account"`
+	Zone    []string `yaml:"zone"`
+}
+
+func (b APIBoundary) Validate() error {
+	for _, names := range [][]string{b.Account, b.Zone} {
+		for i, name := range names {
+			if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "*\r\n\t") || slices.Contains(names[:i], name) {
+				return errAPIGrant
+			}
+		}
+	}
+	return nil
+}
+
+func (b APIBoundary) allows(name, scope string) bool {
+	return scope == accountScope && slices.Contains(b.Account, name) || scope == zoneScope && slices.Contains(b.Zone, name)
+}
+
+func (b APIBoundary) Check(g APIGrant) error {
+	if err := g.Validate(); err != nil {
+		return err
+	}
+	for _, name := range g.Permissions {
+		if !b.allows(name, g.scope()) {
+			return errAPIGrant
+		}
+	}
+	return nil
 }
 
 type APIGrant struct {
@@ -72,7 +77,7 @@ func (g APIGrant) Validate() error {
 		return errAPIGrant
 	}
 	for i, p := range g.Permissions {
-		if !slices.Contains(apiScopes[p], g.scope()) || slices.Contains(g.Permissions[:i], p) {
+		if p == "" || strings.Contains(p, "*") || slices.Contains(g.Permissions[:i], p) {
 			return errAPIGrant
 		}
 	}
@@ -113,11 +118,11 @@ type API struct {
 	pending map[string]time.Time
 }
 
-func NewAPI(ctx context.Context, account, token string, budget int, interval time.Duration, logger *slog.Logger) (*API, error) {
-	return newAPI(ctx, account, token, budget, interval, logger, http.DefaultTransport)
+func NewAPI(ctx context.Context, boundary APIBoundary, account, token string, budget int, interval time.Duration, logger *slog.Logger) (*API, error) {
+	return newAPI(ctx, boundary, account, token, budget, interval, logger, http.DefaultTransport)
 }
 
-func newAPI(ctx context.Context, account, token string, budget int, interval time.Duration, logger *slog.Logger, transport http.RoundTripper) (*API, error) {
+func newAPI(ctx context.Context, boundary APIBoundary, account, token string, budget int, interval time.Duration, logger *slog.Logger, transport http.RoundTripper) (*API, error) {
 	if !apiID.MatchString(account) || token == "" || strings.ContainsAny(token, " \r\n\t") || budget < 1 || interval <= 0 {
 		return nil, errors.New("invalid Cloudflare account token configuration")
 	}
@@ -125,7 +130,7 @@ func newAPI(ctx context.Context, account, token string, budget int, interval tim
 		logger = slog.Default()
 	}
 	a := &API{logger: logger, account: account, token: token, budget: budget, client: accountClient(transport), gate: make(chan struct{}, 1), pending: make(map[string]time.Time)}
-	if err := a.loadGroups(ctx); err != nil {
+	if err := a.loadGroups(ctx, boundary); err != nil {
 		return nil, err
 	}
 	if _, err := a.reconcile(ctx); err != nil {

@@ -79,7 +79,10 @@ type apiPermissionGroup struct {
 	Scopes     []string `json:"scopes"`
 }
 
-func (a *API) loadGroups(ctx context.Context) error {
+func (a *API) loadGroups(ctx context.Context, boundary APIBoundary) error {
+	if err := boundary.Validate(); err != nil {
+		return err
+	}
 	groups, err := apiPages[apiPermissionGroup](a, ctx, "/permission_groups", func(g apiPermissionGroup) string { return g.ID })
 	if err != nil {
 		return err
@@ -89,8 +92,8 @@ func (a *API) loadGroups(ctx context.Context) error {
 		if !g.Selectable {
 			continue
 		}
-		for _, scope := range apiScopes[g.Name] {
-			if !slices.Contains(g.Scopes, scope) {
+		for _, scope := range []string{accountScope, zoneScope} {
+			if !boundary.allows(g.Name, scope) || !slices.Contains(g.Scopes, scope) {
 				continue
 			}
 			key := apiGroupKey{g.Name, scope}
