@@ -321,8 +321,7 @@ func (b *Backend) ReplaceInstance(ctx context.Context, node config.Node, userDat
 	if err := b.ensureNetwork(ctx, node, resources, true); err != nil {
 		return backend.CreateResult{}, err
 	}
-	resources, err = b.discover(ctx, node)
-	if err != nil {
+	if _, err := b.discover(ctx, node); err != nil {
 		return backend.CreateResult{}, err
 	}
 	if err := b.api.TerminateInstance(ctx, instance.ID, false); err != nil {
