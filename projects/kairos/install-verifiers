@@ -1,0 +1,36 @@
+#!/usr/bin/env bash
+set -euo pipefail
+arch=$1
+dest=$2
+case "$arch" in
+    amd64)
+        gh_sha=1bbab1a7006c882dcfb729ea48dd592958b0a681b38da26692018f941955266d
+        oras_sha=d8e1dce2fd8ce996f1d901845b688eb0cf505a6082897606f053825bb47935d1 ;;
+    arm64)
+        gh_sha=b661012cb007e5bb27ddc95946c1a4280d266f93af0c99cae7623b7480b72024
+        oras_sha=0791fc200831563e498638d30e8ee8aac20ad1da2610760120fe3f770e12a8a4 ;;
+    *) exit 2 ;;
+esac
+work=$(mktemp -d)
+trap 'rm -rf -- "$work"' EXIT
+download() {
+    curl -fsSL --connect-timeout 10 --max-time 180 "https://github.com/$1" -o "$work/archive"
+    printf '%s  %s\n' "$2" "$work/archive" | sha256sum -c - >/dev/null
+    tar -xzOf "$work/archive" "$3" > "$work/$4"
+    test -s "$work/$4"
+}
+download "cli/cli/releases/download/v2.106.1/gh_2.106.1_linux_$arch.tar.gz" "$gh_sha" "gh_2.106.1_linux_$arch/bin/gh" gh
+download "oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_$arch.tar.gz" "$oras_sha" oras oras
+install -d -m 0755 "$dest"
+install -m 0755 "$work/gh" "$work/oras" "$dest/"
+# Linux layers from the verified platform-cli index
+# sha256:d9dedece5c1a391d54a432682de5852287d0e65da460979bf6c63d5f0c501321
+case "$arch" in
+    amd64) cli=fb10debd662fc038222f2987df698b4abbbe92a101215031de4dbde727f48824 ;;
+    arm64) cli=c409ecac9a3d8d49033ebe4d39a89cd536bcfea9780dc2281a81caec0113e605 ;;
+esac
+"$dest/oras" blob fetch --output "$work/cli.tar.gz" "ghcr.io/sphr2k/platform-cli@sha256:$cli"
+printf '%s  %s\n' "$cli" "$work/cli.tar.gz" | sha256sum -c -
+tar -xzOf "$work/cli.tar.gz" platformctl > "$work/platformctl"
+install -m 0755 "$work/platformctl" "$dest/"
+"$dest/platformctl" host verify-update --help >/dev/null

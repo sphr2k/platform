@@ -28,3 +28,7 @@ RUN set -eu; if [ "$KAIROS_MODEL" = rpi4 ]; then \
       dpkg-query -W linux-image-arm64 raspi-firmware; \
       test -e /boot/vmlinuz; \
     fi
+RUN --mount=type=bind,source=.,target=/update-src \
+    bash /update-src/install-verifiers "$TARGETARCH" /usr/lib/platform-update && \
+    install -m 0644 /update-src/platform-update-check.service /update-src/platform-update-check.timer /usr/lib/systemd/system/ && \
+    systemctl enable platform-update-check.timer

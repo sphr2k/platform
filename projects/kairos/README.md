@@ -23,3 +23,16 @@ producer revision. Review that trust pin when upgrading the producer.
 Download the matching artifact within seven days, verify SHA256SUMS and
 compare OCI_IMAGE to the inventory before writing any device. Keep private
 configuration separate. Boot and restore require independent acceptance.
+
+## Update evidence check
+
+The timer invokes a read-only verifier as a dynamic user. Without
+`/etc/platform-update.env` the service is skipped. A trusted OEM stage may
+set `KAIROS_IMAGE` to a full candidate reference with its sha256 digest.
+Check the service journal for the verified sequence or a failed check.
+The timer cannot install an image or reboot the host.
+
+To refresh platformctl, verify the platform-cli index provenance against
+the pinned go-cli workflow, main commit and run. Check each Linux child
+manifest against the index digest descriptors before updating the archive
+hashes and index reference in install-verifiers.
