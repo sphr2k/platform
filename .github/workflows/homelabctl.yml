@@ -21,19 +21,29 @@ jobs:
   changes:
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-affected.yml@1b8e44deaff37b50643caf69880d494f57f2cb6b
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
     with:
       directory: projects/platform
       products: >-
         [{"name":"platformctl","target":"./cmd/platformctl",
           "platforms":["linux/amd64","linux/arm64","darwin/amd64","darwin/arm64"],
-          "inputs":[".github/workflows/homelabctl.yml","projects/platform/.golangci.yml"]}]
+          "inputs":[".github/workflows/homelabctl.yml","projects/platform/.golangci.yml"]},
+         {"name":"platform-operator","kind":"image","target":"./cmd/platform-operator",
+          "platforms":["linux/amd64","linux/arm64"],
+          "inputs":[".github/workflows/homelabctl.yml"]},
+         {"name":"platform-agent","kind":"image","target":"./cmd/platform-agent",
+          "platforms":["linux/amd64","linux/arm64"],
+          "inputs":[".github/workflows/homelabctl.yml"]}]
   checks:
     needs: changes
-    if: contains(fromJSON(needs.changes.outputs.check), 'platformctl') && !contains(fromJSON(needs.changes.outputs.build), 'platformctl')
+    # CLI and main-branch OCI workflows already run the module checks.
+    if: >-
+      needs.changes.outputs.check != '[]' &&
+      !contains(fromJSON(needs.changes.outputs.build), 'platformctl') &&
+      (github.event_name == 'pull_request' || needs.changes.outputs.images == '[]')
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-check.yml@1b8e44deaff37b50643caf69880d494f57f2cb6b
+    uses: sphr2k/ci/.github/workflows/go-check.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
     with:
       directory: projects/platform
   cli:
@@ -45,9 +55,27 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@1b8e44deaff37b50643caf69880d494f57f2cb6b
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
     with:
       binary: platformctl
       directory: projects/platform
       target: ./cmd/platformctl
       publish-candidate: ${{ github.ref == 'refs/heads/main' }}
+
+  images:
+    needs: changes
+    if: github.event_name == 'push' && needs.changes.outputs.images != '[]'
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.images) }}
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+      attestations: write
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
+    with:
+      directory: projects/platform
+      target: ${{ matrix.target }}
+      image-name: ${{ matrix.name }}

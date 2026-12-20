@@ -8,6 +8,7 @@ import (
 	"os/signal"
 	"syscall"
 
+	"github.com/sphr2k/platform/projects/platform/internal/buildinfo"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/runtime"
 
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
@@ -15,6 +16,9 @@ import (
 )
 
 func main() {
+	if buildinfo.PrintVersion(os.Stdout, "platform-operator", os.Args[1:]) {
+		return
+	}
 	name := os.Getenv("NODE_NAME")
 	if name == "" {
 		log.Fatal("NODE_NAME is required")
