@@ -63,3 +63,27 @@ func TestVersionSteps(t *testing.T) {
 		}
 	}
 }
+
+func TestRoleSchedule(t *testing.T) {
+	var top Topology
+	top.Updates.Window.Timezone = "UTC"
+	top.Updates.Window.ControlPlane = "03:00"
+	top.Updates.Window.Worker = "04:00"
+	var n nodeInfo
+	for _, tt := range []struct {
+		role string
+		hour int
+		want string
+	}{
+		{"server", 3, "apply"}, {"agent", 3, ""}, {"server", 4, "coordinate"}, {"agent", 4, "request"}, {"server", 5, ""},
+	} {
+		top.Role = tt.role
+		if got := top.scheduledMode(time.Date(2026, 1, 1, tt.hour, 5, 0, 0, time.UTC), n); got != tt.want {
+			t.Errorf("%v got %s", tt, got)
+		}
+	}
+	n.Metadata.Annotations = map[string]string{prefix + "permit": "pending"}
+	if top.scheduledMode(time.Date(2026, 1, 1, 6, 0, 0, 0, time.UTC), n) != "coordinate" {
+		t.Fatal("outstanding permit ignored")
+	}
+}

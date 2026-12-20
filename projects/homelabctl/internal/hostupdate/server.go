@@ -156,6 +156,27 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	if !matchesModel(j.Installed.Image, t.Model) {
 		return blocked
 	}
+	if mode == "tick" {
+		if j.Pending != nil {
+			mode = "confirm"
+		} else {
+			if !t.Updates.Enabled {
+				return nil
+			}
+			local, e := t.node(ctx, t.Name)
+			if e != nil {
+				return e
+			}
+			if !local.confirmed(j.Installed) {
+				mode = "confirm"
+			} else {
+				mode = t.scheduledMode(time.Now(), local)
+				if mode == "" {
+					return nil
+				}
+			}
+		}
+	}
 	if mode == "confirm" {
 		boot, err := observeSlot()
 		if err != nil {
@@ -274,4 +295,26 @@ func RestoreRecord(data []byte, now time.Time, installed string) ([]byte, error)
 		return nil, blocked
 	}
 	return json.Marshal(p)
+}
+
+// scheduledMode runs under the journal lock. Keep settling outstanding
+// permits even when the window for starting new work has closed.
+func (t Topology) scheduledMode(now time.Time, local nodeInfo) string {
+	if t.Role == "server" {
+		if local.Metadata.Annotations[prefix+"permit"] != "" || t.Updates.Window.Contains(now, false) {
+			return "coordinate"
+		}
+		if t.Updates.Window.Contains(now, true) {
+			return "apply"
+		}
+	} else if t.Updates.Window.Contains(now, false) {
+		if local.Spec.Unschedulable {
+			if local.Metadata.Labels[ownerKey] == local.Status.NodeInfo.BootID && local.Status.NodeInfo.BootID != "" {
+				return "apply"
+			}
+			return ""
+		}
+		return "request"
+	}
+	return ""
 }
