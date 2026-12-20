@@ -2,7 +2,7 @@
 
 Öffentliches Producer-Repository für gemeinsame Plattform-Werkzeuge und Base-Images (gebaut und signiert über `sphr2k/ci`):
 
-- **`homelabctl` / `cloudctl`:** Delivery- und GitOps-CLIs (installierbar über `mise-oci`)
+- [**`platformctl`**](docs/platformctl.md) für Bootstrap, Node-Verwaltung und GitOps. Die Referenz beschreibt die Zielschnittstelle.
 - **`forge`:** OIDC/STS Credential Broker
 - **`kairos`:** Immutable OS-Images (`kairos-k3s` für `amd64`/`arm64`, `kairos-ingress` für `amd64`)
 
