@@ -15,7 +15,7 @@ RUN set -eu; \
       *) exit 1 ;; \
     esac; \
     apt-get update; \
-    apt-get install -y --no-install-recommends ca-certificates curl lvm2 wireguard-tools; \
+    apt-get install -y --no-install-recommends ca-certificates curl lvm2 thin-provisioning-tools wireguard-tools; \
     curl --fail --silent --show-error --location --retry 3 "https://github.com/k3s-io/k3s/releases/download/$K3S_VERSION/$asset" -o /tmp/k3s; \
     echo "$hash  /tmp/k3s" | sha256sum --check; \
     install -m 0755 /tmp/k3s /usr/bin/k3s; \

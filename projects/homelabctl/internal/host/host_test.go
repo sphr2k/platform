@@ -103,6 +103,7 @@ hosts:
 	}
 	checkKubeconfig(t, i)
 	for _, invalid := range []string{
+		strings.Replace(text, "role: control-plane", "role: control-plane\n    persistentGiB: 256", 1),
 		strings.Replace(text, "enabled: true", "enabled: true\n    enabled: false", 1),
 		strings.Replace(text, "version: \"4.7\"", "version: 4.7", 1),
 		strings.Replace(text, "      serverToken: {secretRef: {provider: lab, key: TOKEN}}\n", "", 1),
