@@ -13,8 +13,9 @@ import (
 )
 
 type Release struct {
-	Image    string
-	Sequence uint64
+	Image               string
+	Sequence            uint64
+	Source, ApprovalRun string
 }
 
 type Attempt struct {

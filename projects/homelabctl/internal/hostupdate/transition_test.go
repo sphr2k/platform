@@ -11,8 +11,8 @@ import (
 func TestPrepareTransition(t *testing.T) {
 	const repo = "ghcr.io/sphr2k/platform/kairos-k3s-rpi4@sha256:"
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
-	old := Journal{Installed: Release{repo + a, 3}, SlotHash: a}
-	next := Release{repo + b, 4}
+	old := Journal{Installed: Release{Image: repo + a, Sequence: 3}, SlotHash: a}
+	next := Release{Image: repo + b, Sequence: 4}
 	for _, fail := range []string{"", "dry", "begin", "stage", "prepared", "window", "boot"} {
 		t.Run("fail-"+fail, func(t *testing.T) {
 			state := old

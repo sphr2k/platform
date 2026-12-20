@@ -83,10 +83,12 @@ func (p restoreProof) permits(now time.Time, installed, target string) bool {
 	return p.Installed == installed && p.Target == target && hash.MatchString(p.ArchiveSHA256) && !p.Snapshot.After(p.Verified) && !p.Verified.After(now) && now.Sub(p.Snapshot) <= 24*time.Hour
 }
 
-func eligibleServer(now time.Time, installed, target string) error {
-	zone, err := time.LoadLocation("Europe/Berlin")
-	if err != nil || now.In(zone).Hour() != 3 {
-		return errors.New("outside the 03:00 Europe/Berlin maintenance hour")
+func (t Topology) eligibleServer(now time.Time, installed, target string, setup bool) error {
+	if !t.Updates.Window.Contains(now, true) {
+		return errors.New("outside control plane maintenance hour")
+	}
+	if setup {
+		return nil
 	}
 	var proof restoreProof
 	if json.Unmarshal([]byte(readValue(stateDir+"/restore.json")), &proof) != nil || !proof.permits(now, installed, target) {
@@ -95,10 +97,13 @@ func eligibleServer(now time.Time, installed, target string) error {
 	return nil
 }
 
-// ServerUpdate is restricted to the local Pi. There is deliberately no
-// implicit initialization and no worker reboot path.
+// ServerUpdate retains the original command name for existing server units.
 func ServerUpdate(ctx context.Context, mode, baseline string) error {
-	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || os.Geteuid() != 0 || !strings.Contains("\n"+readValue("/etc/kairos-release")+"\n", "\nKAIROS_MODEL=\"rpi4\"\n") {
+	var t Topology
+	if json.Unmarshal([]byte(readValue("/etc/platform-update.json")), &t) != nil || !t.valid() || t.Name != readValue("/etc/platform-host") {
+		return blocked
+	}
+	if runtime.GOOS != "linux" || (runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64") || os.Geteuid() != 0 || !strings.Contains("\n"+readValue("/etc/kairos-release")+"\n", "\nKAIROS_MODEL=\""+t.Model+"\"\n") {
 		return blocked
 	}
 	for _, p := range []string{"/run/cos/live_mode", "/run/cos/recovery_mode", "/var/lib/incus"} {
@@ -128,7 +133,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	}
 	path := filepath.Join(stateDir, "state.json")
 	if mode == "initialize" {
-		if _, err = os.Lstat(path); !os.IsNotExist(err) || !strings.Contains(baseline, "-rpi4@") {
+		if _, err = os.Lstat(path); !os.IsNotExist(err) || !matchesModel(baseline, t.Model) {
 			return blocked
 		}
 		current, err := Verify(ctx, baseline)
@@ -139,7 +144,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 		if err != nil {
 			return err
 		}
-		if err = healthyServer(ctx, boot.ID); err != nil {
+		if err = t.healthy(ctx, boot.ID); err != nil {
 			return err
 		}
 		return (Journal{Installed: current, SlotHash: boot.SlotHash}).Save(path)
@@ -148,45 +153,104 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	if err != nil {
 		return err
 	}
-	if !strings.Contains(j.Installed.Image, "-rpi4@") {
+	if !matchesModel(j.Installed.Image, t.Model) {
 		return blocked
 	}
 	if mode == "confirm" {
-		if j.Pending == nil {
-			return nil
-		}
 		boot, err := observeSlot()
 		if err != nil {
 			return err
 		}
-		if err = healthyServer(ctx, boot.ID); err != nil {
+		if err = t.healthy(ctx, boot.ID); err != nil {
 			return err
 		}
-		boot.NodeReady, boot.ServiceReady, boot.APIReady = true, true, true
-		done, err := j.Confirm("server", boot)
-		if err != nil {
-			return err
+		if j.Pending != nil {
+			node, e := t.node(ctx, t.Name)
+			expected := readValue("/usr/lib/platform-update/k3s-version")
+			if e != nil || !k3sVersion.MatchString(expected) || node.Status.NodeInfo.KubeletVersion != expected {
+				return blocked
+			}
+			if t.Role == "server" && t.network(ctx) != nil {
+				return blocked
+			}
+			boot.NodeReady, boot.ServiceReady, boot.APIReady = true, true, true
+			done, err := j.Confirm(t.Role, boot)
+			if err != nil {
+				return err
+			}
+			if err = done.Save(path); err != nil {
+				return err
+			}
+			j = done
 		}
-		return done.Save(path)
+		if !boot.Active || boot.SlotHash != j.SlotHash {
+			return blocked
+		}
+		return t.publish(ctx, j.Installed)
 	}
-	if mode != "apply" || j.Pending != nil {
+	if j.Pending != nil {
 		return blocked
 	}
-	target, err := Discover(ctx, "rpi4")
+	if !t.Updates.Enabled {
+		return nil
+	}
+	if mode == "coordinate" && t.Role != "server" || mode == "request" && t.Role != "agent" {
+		return nil
+	}
+	if mode != "coordinate" && mode != "request" && mode != "apply" {
+		return blocked
+	}
+	if mode == "apply" && (t.Role == "server" && !t.Updates.Window.Contains(time.Now(), true) || t.Role == "agent" && !t.Updates.Window.Contains(time.Now(), false)) {
+		return nil
+	}
+	if err = t.healthy(ctx, readValue("/proc/sys/kernel/random/boot_id")); err != nil {
+		return err
+	}
+	targets, err := pair(ctx)
 	if err != nil {
 		return err
 	}
+	target := targets[t.Model]
+	if mode == "coordinate" {
+		return t.coordinate(ctx, j.Installed, targets)
+	}
 	if target.Sequence <= j.Installed.Sequence || target.Image == j.Installed.Image {
 		return nil
+	}
+	version, e := targetVersion(ctx, target, t.KairosMinor)
+	local, e2 := t.node(ctx, t.Name)
+	if e != nil || e2 != nil || !strings.HasPrefix(version, "v"+t.Minor+".") || !allowedVersion(local.Status.NodeInfo.KubeletVersion, version) {
+		return blocked
+	}
+	if t.Role == "server" {
+		if local.Metadata.Annotations[prefix+"permit"] != "" || t.network(ctx) != nil {
+			return blocked
+		}
+		for id := range t.Workers {
+			w, e := t.node(ctx, id)
+			if e != nil || !w.ready() || w.Spec.Unschedulable || !allowedVersion(w.Status.NodeInfo.KubeletVersion, version) {
+				return blocked
+			}
+		}
+	}
+	if mode == "request" {
+		if !t.Updates.Window.Contains(time.Now(), false) {
+			return blocked
+		}
+		return t.request(ctx, targets[t.ServerModel], target)
 	}
 	fmt.Printf("Verified %s approval=%d\n", target.Image, target.Sequence)
 	step := transition{
 		observe: observeSlot,
 		eligible: func(r Release) error {
-			if err := eligibleServer(time.Now(), j.Installed.Image, r.Image); err != nil {
+			if t.Role == "agent" {
+				if err := t.workerGate(ctx, targets[t.ServerModel], r); err != nil {
+					return err
+				}
+			} else if err := t.eligibleServer(time.Now(), j.Installed.Image, r.Image, t.SetupWithoutRestore); err != nil {
 				return err
 			}
-			return healthyServer(ctx, readValue("/proc/sys/kernel/random/boot_id"))
+			return t.healthy(ctx, readValue("/proc/sys/kernel/random/boot_id"))
 		},
 		save: func(next Journal) error { return next.Save(path) },
 		dryRun: func(ctx context.Context, ref string) error {
@@ -205,7 +269,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 func RestoreRecord(data []byte, now time.Time, installed string) ([]byte, error) {
 	var p restoreProof
 	if json.Unmarshal(data, &p) != nil || !image.MatchString(installed) || !image.MatchString(p.Target) ||
-		!strings.Contains(installed, "-rpi4@") || !strings.Contains(p.Target, "-rpi4@") ||
+		strings.Contains(installed, "-rpi4@") != strings.Contains(p.Target, "-rpi4@") ||
 		installed == p.Target || !p.permits(now, installed, p.Target) {
 		return nil, blocked
 	}

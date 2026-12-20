@@ -10,10 +10,10 @@ import (
 func TestSlotTransition(t *testing.T) {
 	a, b := strings.Repeat("a", 64), strings.Repeat("b", 64)
 	const repo = "ghcr.io/sphr2k/platform/kairos-k3s"
-	old := Journal{Installed: Release{repo + "@sha256:" + a, 8}, SlotHash: a}
-	target := Release{repo + "@sha256:" + b, 9}
+	old := Journal{Installed: Release{Image: repo + "@sha256:" + a, Sequence: 8}, SlotHash: a}
+	target := Release{Image: repo + "@sha256:" + b, Sequence: 9}
 	before := Boot{ID: "aaaaaaaa-1111-2222-3333-444444444444", Active: true, SlotHash: a}
-	for _, bad := range []Release{old.Installed, {target.Image, 8}, {repo + "-rpi4@sha256:" + b, 9}, {repo + ":latest", 9}} {
+	for _, bad := range []Release{old.Installed, {Image: target.Image, Sequence: 8}, {Image: repo + "-rpi4@sha256:" + b, Sequence: 9}, {Image: repo + ":latest", Sequence: 9}} {
 		if _, err := old.Begin(bad, before); err == nil {
 			t.Fatal(bad)
 		}

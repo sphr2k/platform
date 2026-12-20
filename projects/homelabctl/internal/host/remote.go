@@ -28,10 +28,19 @@ var filename = regexp.MustCompile("^[0-9]{2}-[a-z0-9-]+[.]yaml$")
 var safeToken = regexp.MustCompile("^[!-~]+$")
 var secure = regexp.MustCompile("^K10[[:xdigit:]]{64}::[^[:space:]]+$")
 
-func files(root, id string) ([]file, error) {
+func (i Inventory) files(root, id string) ([]file, error) {
+	role := "worker"
+	switch i.Hosts.Nodes[id].Role {
+	case "server":
+		role = "control-plane"
+	case "agent":
+	default:
+		return nil, bad
+	}
+
 	var result []file
 	seen := map[string]bool{}
-	for _, dir := range []string{"common", id} {
+	for _, dir := range []string{"common", role} {
 		path := filepath.Join(root, "infrastructure", "hosts", dir, "oem")
 		entries, err := os.ReadDir(path)
 		if dir == "common" && os.IsNotExist(err) {
@@ -53,6 +62,10 @@ func files(root, id string) ([]file, error) {
 			if !strings.HasPrefix(string(b), "#cloud-config\n") {
 				return nil, errors.New("expected Kairos cloud-config")
 			}
+			b = []byte(strings.ReplaceAll(string(b), "{{ cluster.apiServerHost }}", i.Cluster.API))
+			if strings.Contains(string(b), "{{ cluster.") {
+				return nil, bad
+			}
 			result = append(result, file{name, b})
 		}
 	}
@@ -68,7 +81,7 @@ func (i Inventory) private(ctx context.Context, n Node, get secretref.Lookup) ([
 		return string(b), err
 	}
 	token := n.K3s.AgentToken
-	cfg := map[string]any{"server": "https://" + i.Targets["k3s"].API + ":6443"}
+	cfg := map[string]any{"server": "https://" + i.Cluster.API + ":6443"}
 	if n.Role == "server" {
 		token = n.K3s.ServerToken
 		issuer, client, err := i.oidc(ctx, n, get)

@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/inventory"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/secretref"
+	"go.yaml.in/yaml/v3"
 	"os"
 	"strings"
 	"testing"
@@ -12,6 +14,7 @@ import (
 
 func TestBootstrapIsolation(t *testing.T) {
 	var i Inventory
+	i.Cluster = &inventory.Cluster{API: "192.0.2.17"}
 	i.Secrets.Providers = secretref.Providers{"p": {Type: "doppler", Project: "example", Config: "test"}}
 	n := Node{Role: "agent"}
 	n.K3s.AgentToken.Ref = secretref.Ref{Provider: "p", Key: "TOKEN"}
@@ -20,10 +23,13 @@ func TestBootstrapIsolation(t *testing.T) {
 	calls := 0
 	get := func(context.Context, secretref.Provider, string) ([]byte, error) { calls++; return []byte(value), nil }
 	var log bytes.Buffer
-	transmitted := false
+	transmitted, configured := false, false
 	run := func(command string, input []byte) (string, error) {
 		if strings.Contains(command, value) {
 			t.Fatal("secret on command line")
+		}
+		if string(input) == `{"server":"https://192.0.2.17:6443"}` {
+			configured = true
 		}
 		if string(input) == value {
 			transmitted = true
@@ -39,6 +45,9 @@ func TestBootstrapIsolation(t *testing.T) {
 			t.Fatal("eager resolution")
 		}
 	}
+	if !configured {
+		t.Fatal("missing worker API endpoint")
+	}
 	if calls != 1 || !transmitted || strings.Contains(log.String(), value) {
 		t.Fatal("unsafe bootstrap")
 	}
@@ -49,8 +58,17 @@ func TestBootstrapIsolation(t *testing.T) {
 }
 
 func TestInventoryAndSeed(t *testing.T) {
-	text := `targets:
-  k3s: {apiServerHost: 192.168.10.1, context: test}
+	text := `platform:
+  os: {distribution: kairos, version: "4.7"}
+  kubernetes: {distribution: k3s, version: "1.34"}
+  updates:
+    enabled: true
+    maintenanceWindow: {timezone: Europe/Berlin, controlPlane: "03:00", worker: "04:00"}
+cluster:
+  name: lab
+  apiServerHost: 192.168.10.1
+  context: test
+  gitops: {repository: "https://example.org/repo", revision: main}
 secrets:
   providers:
     lab: {type: doppler, project: example, config: dev}
@@ -61,7 +79,7 @@ hosts:
       port: 22
       authorizedKeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
   pi:
-    role: server
+    role: control-plane
     model: rpi4
     architecture: arm64
     address: 192.168.10.1
@@ -91,7 +109,7 @@ hosts:
 	if bytes.Contains(seed, []byte(".network")) {
 		t.Fatal("unexpected static network")
 	}
-	static := strings.Replace(text, "    role: server", "    network: {mac: '02:00:00:00:00:01', prefix: 24, gateway: 192.168.10.254, dns: 192.168.10.254}\n    role: server", 1)
+	static := strings.Replace(text, "    role: control-plane", "    network: {mac: '02:00:00:00:00:01', prefix: 24, gateway: 192.168.10.254, dns: 192.168.10.254}\n    role: control-plane", 1)
 	inv, err := load(static)
 	if err != nil {
 		t.Fatal(err)
@@ -118,6 +136,46 @@ hosts:
 	for _, bad := range []string{strings.Replace(text, "provider: lab", "provider: unknown", 1), strings.Replace(text, "serverToken:", "typo:", 1), strings.Replace(text, "address: 192.168.10.1", "address: 192.168.10.2", 1)} {
 		if _, err := load(bad); err == nil {
 			t.Fatal("accepted invalid inventory")
+		}
+	}
+}
+
+func TestUpdateConfigFromRoles(t *testing.T) {
+	var i Inventory
+	if err := yaml.Unmarshal([]byte("platform: {kubernetes: {version: '1.34'}}"), &i); err != nil {
+		t.Fatal(err)
+	}
+	i.Hosts.Nodes = map[string]Node{"central": {Role: "server", Model: "generic"}, "east": {Role: "agent", Model: "generic"}, "west": {Role: "agent", Model: "rpi4"}}
+	s, err := i.updateConfig("central")
+	if err != nil || !strings.Contains(string(s), `"east":"generic"`) || !strings.Contains(string(s), `"west":"rpi4"`) {
+		t.Fatal(string(s), err)
+	}
+	w, err := i.updateConfig("west")
+	if err != nil || !strings.Contains(string(w), `"Server":"central"`) || strings.Contains(string(w), "east") {
+		t.Fatal(string(w), err)
+	}
+}
+
+func TestRoleTemplates(t *testing.T) {
+	var i Inventory
+	if err := yaml.Unmarshal([]byte("cluster: {apiServerHost: 192.168.10.1}"), &i); err != nil {
+		t.Fatal(err)
+	}
+	i.Hosts.Nodes = map[string]Node{"central": {Role: "server"}, "east": {Role: "agent"}, "west": {Role: "agent"}}
+	root := t.TempDir()
+	for _, role := range []string{"control-plane", "worker"} {
+		dir := root + "/infrastructure/hosts/" + role + "/oem"
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/90-k3s.yaml", []byte("#cloud-config\n# "+role+" {{ cluster.apiServerHost }}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, role := range map[string]string{"central": "control-plane", "east": "worker", "west": "worker"} {
+		files, err := i.files(root, name)
+		if err != nil || len(files) != 1 || string(files[0].data) != "#cloud-config\n# "+role+" 192.168.10.1" {
+			t.Fatal(name, err)
 		}
 	}
 }

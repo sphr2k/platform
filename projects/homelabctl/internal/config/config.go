@@ -2,6 +2,7 @@ package config
 
 import (
 	"fmt"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/inventory"
 	"io"
 	"net/netip"
 	"os"
@@ -210,8 +211,9 @@ type Debug struct {
 }
 
 type rawPlatform struct {
-	Nodes   map[string][]Node       `yaml:"nodes"`
-	Targets map[string]TargetConfig `yaml:"targets"`
+	inventory.Spec `yaml:",inline"`
+	Nodes          map[string][]Node       `yaml:"nodes"`
+	Targets        map[string]TargetConfig `yaml:"targets"`
 }
 
 func Load(r io.Reader) (Platform, error) {
@@ -222,6 +224,16 @@ func Load(r io.Reader) (Platform, error) {
 		return Platform{}, fmt.Errorf("decode platform config: %w", err)
 	}
 
+	if raw.Platform != nil || raw.Cluster != nil {
+		if err := raw.Spec.Validate(); err != nil {
+			return Platform{}, err
+		}
+		if raw.Targets != nil {
+			return Platform{}, fmt.Errorf("cannot combine cluster and targets")
+		}
+		c := raw.Cluster
+		raw.Targets = map[string]TargetConfig{raw.Platform.Kubernetes.Distribution: {Context: c.Context, KubernetesVersion: raw.Platform.Kubernetes.Version, Gitops: GitopsTarget{Repository: c.GitOps.Repository, Revision: c.GitOps.Revision}}}
+	}
 	groups := []string{"cloud", "local"}
 	seen := make(map[string]struct{})
 	var ciliumIPv6PodCIDRs []netip.Prefix
