@@ -29,10 +29,12 @@ type GitOps struct {
 	Repository, Revision string
 	Credentials          secretref.Value
 }
+type ExternalSecrets struct{ Token secretref.Value }
 type Cluster struct {
-	Name, Context string
-	API           string `yaml:"apiServerHost"`
-	GitOps        GitOps `yaml:"gitops"`
+	ExternalSecrets *ExternalSecrets `yaml:"externalSecrets,omitempty"`
+	Name, Context   string
+	API             string `yaml:"apiServerHost"`
+	GitOps          GitOps `yaml:"gitops"`
 }
 type Spec struct {
 	Platform *Platform

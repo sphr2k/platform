@@ -54,6 +54,13 @@ func TestReviewPreparedGitOpsStagesBeforeOpeningTemporaryWorkspace(t *testing.T)
 	if !opened {
 		t.Fatal("VS Code opener was not called")
 	}
+	var patch strings.Builder
+	if err := reviewPatch(t.Context(), []string{"cat"}, &patch, workspace); err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(patch.String(), "+rendered") {
+		t.Fatal("missing staged addition in editor diff")
+	}
 	if err := prepared.Close(); err != nil {
 		t.Fatal(err)
 	}
@@ -84,4 +91,31 @@ func (reviewRenderer) Render(_ context.Context, options gitopsdomain.RenderOptio
 		return gitopsdomain.RenderResult{}, err
 	}
 	return gitopsdomain.RenderResult{Output: options.Output}, nil
+}
+
+func TestExportGitOpsOnlyManifests(t *testing.T) {
+	src := t.TempDir()
+	dest := filepath.Join(t.TempDir(), "output")
+	if err := os.Mkdir(filepath.Join(src, "rendered"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"rendered/example.yaml", "root-app.yaml", ".git"} {
+		if err := os.WriteFile(filepath.Join(src, name), []byte(name), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := exportGitOps(src, dest); err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range []string{"rendered/example.yaml", "root-app.yaml"} {
+		if b, err := os.ReadFile(filepath.Join(dest, name)); err != nil || string(b) != name {
+			t.Fatal(name, err)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(dest, ".git")); !os.IsNotExist(err) {
+		t.Fatal("export included git metadata")
+	}
+	if exportGitOps(src, dest) == nil {
+		t.Fatal("overwrote existing destination")
+	}
 }

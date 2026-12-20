@@ -15,6 +15,7 @@ import (
 func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 	var known, source, user, commit, checkout string
 	var activate bool
+	var recovery credentialRecovery
 	var toolsDir, slotSHA, receipt string
 	h := &cobra.Command{Use: "host", Short: "Manage Kairos bootstrap and OEM configuration"}
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
@@ -119,7 +120,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 				return recordRestore(run, id, n, data, time.Now())
 			}
 			if op == "seed-cluster" {
-				return i.seedCluster(ctx, id, n, checkout, commit, activate, run, secretref.Doppler, cmd.OutOrStdout())
+				return i.seedCluster(ctx, id, n, checkout, commit, activate, recovery, run, secretref.Doppler, cmd.OutOrStdout())
 			}
 			if op == "migration-audit" {
 				return auditMigration(run, cmd.OutOrStdout())
@@ -135,6 +136,8 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			c.Short = "Check the published k3s seeds or install them once before Argo takes ownership"
 			c.Flags().StringVar(&commit, "commit", "", "Reviewed GitOps branch HEAD (full SHA)")
 			c.Flags().StringVar(&checkout, "gitops-repo", os.Getenv("GITOPS_REPO"), "Local GitOps repository")
+			c.Flags().StringVar(&recovery.target, "recover-credential", "", "Recover only a missing doppler or repository credential after handoff")
+			c.Flags().StringVar(&recovery.version, "unusable-version", "", "Confirm the resourceVersion of an unusable credential for repair")
 			c.Flags().BoolVar(&activate, "apply", false, "Install the initial seeds on an unmanaged server")
 		}
 		if op == "bootstrap-updater" {

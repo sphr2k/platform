@@ -68,7 +68,7 @@ cluster:
   name: lab
   apiServerHost: 192.168.10.1
   context: test
-  gitops: {repository: "https://example.org/repo", revision: main}
+  gitops: {repository: "https://example.org/repo", revision: main, credentials: {secretRef: {provider: lab, key: REPO}}}
 secrets:
   providers:
     lab: {type: doppler, project: example, config: dev}
@@ -102,6 +102,16 @@ hosts:
 		t.Fatal(err)
 	}
 	checkKubeconfig(t, i)
+	for _, invalid := range []string{
+		strings.Replace(text, "enabled: true", "enabled: true\n    enabled: false", 1),
+		strings.Replace(text, "version: \"4.7\"", "version: 4.7", 1),
+		strings.Replace(text, "      serverToken: {secretRef: {provider: lab, key: TOKEN}}\n", "", 1),
+		strings.Replace(text, "  name: lab", "  externalSecrets: {token: {secretRef: {provider: unknown, key: ESO}}}\n  name: lab", 1),
+	} {
+		if _, err := load(invalid); err == nil {
+			t.Fatal("invalid inventory passed schema or provider checks")
+		}
+	}
 	seed, err := i.seed("pi")
 	if err != nil || !bytes.Contains(seed, []byte("ssh-ed25519")) || bytes.Contains(seed, []byte("TOKEN")) {
 		t.Fatal("unexpected seed")

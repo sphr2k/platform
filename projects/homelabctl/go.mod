@@ -16,6 +16,7 @@ require (
 	github.com/pulumi/pulumi-oci/sdk/v3 v3.10.0
 	github.com/pulumi/pulumi/sdk/v3 v3.205.0
 	github.com/rackspace-spot/spot-go-sdk v0.2.1
+	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1
 	github.com/spf13/cobra v1.10.2
 	github.com/sphr2k/charmcli v0.0.0-20261115162142-e37d8dc2a735
 	github.com/vmware/govmomi v0.55.1
@@ -161,7 +162,6 @@ require (
 	github.com/pulumi/esc v0.17.0 // indirect
 	github.com/rivo/uniseg v0.4.7 // indirect
 	github.com/rogpeppe/go-internal v1.14.1 // indirect
-	github.com/santhosh-tekuri/jsonschema/v5 v5.3.1 // indirect
 	github.com/segmentio/asm v1.2.1 // indirect
 	github.com/segmentio/encoding v0.5.4 // indirect
 	github.com/sergi/go-diff v1.3.2-0.20230802210424-5b0b94c5c0d3 // indirect
