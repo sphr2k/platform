@@ -21,8 +21,8 @@ func main() {
 	if buildinfo.PrintVersion(os.Stdout, "platform-agent", os.Args[1:]) {
 		return
 	}
-	if len(os.Args) == 3 && os.Args[1] == "inspect-identity" {
-		if err := inspectIdentity(os.Args[2]); err != nil {
+	if len(os.Args) == 3 && (os.Args[1] == "inspect-identity" || os.Args[1] == "audit-container") {
+		if err := inspectIdentity(os.Args[2], os.Args[1] == "audit-container"); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -54,7 +54,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, "/var/lib/platform-agent/imageguard.json"); err != nil {
+	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, "/var/lib/rancher/platform-agent/imageguard.json"); err != nil {
 		log.Fatal(err)
 	}
 }

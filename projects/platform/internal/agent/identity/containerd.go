@@ -15,6 +15,7 @@ import (
 	containers "github.com/containerd/containerd/api/services/containers/v1"
 	content "github.com/containerd/containerd/api/services/content/v1"
 	images "github.com/containerd/containerd/api/services/images/v1"
+	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
@@ -81,7 +82,12 @@ func record(c *containers.Container, id string) (registry.Reference, string, err
 		Version  string
 		Metadata struct {
 			ID, ImageRef string
-			Config       struct{ Image struct{ Image string } }
+			Config       struct {
+				Image struct {
+					Image     string
+					Requested string `json:"user_specified_image"`
+				}
+			}
 		}
 	}
 	ext := c.GetExtensions()[extension]
@@ -89,8 +95,20 @@ func record(c *containers.Container, id string) (registry.Reference, string, err
 	if err != nil || id == "" || c.GetID() != id || c.GetLabels()["io.cri-containerd.kind"] != "container" ||
 		ext.GetTypeUrl() != "github.com/containerd/cri/pkg/store/container/Metadata" ||
 		json.Unmarshal(ext.GetValue(), &raw) != nil || raw.Version != "v1" || raw.Metadata.ID != id ||
-		raw.Metadata.Config.Image.Image != c.GetImage() || !digestPattern.MatchString(raw.Metadata.ImageRef) {
+		!digestPattern.MatchString(raw.Metadata.ImageRef) {
 		return registry.Reference{}, "", mismatch
+	}
+	// kubelet sends the resolved config hash plus the original pull reference.
+	image := raw.Metadata.Config.Image
+	if image.Image != c.GetImage() && (image.Image != raw.Metadata.ImageRef || image.Requested == "") {
+		return registry.Reference{}, "", mismatch
+	}
+	if image.Requested != "" {
+		requested, e := name.ParseReference(image.Requested)
+		actual, a := name.ParseReference(c.GetImage())
+		if e != nil || a != nil || requested.Name() != actual.Name() {
+			return registry.Reference{}, "", mismatch
+		}
 	}
 	return ref, raw.Metadata.ImageRef, nil
 }

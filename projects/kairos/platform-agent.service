@@ -1,15 +1,17 @@
 [Unit]
 Description=Platform node observation agent
+RequiresMountsFor=/var/lib/rancher
 ConditionPathExists=!/run/cos/recovery_mode
 ConditionPathExists=!/run/cos/live_mode
 
 [Service]
 Type=exec
-StateDirectory=platform-agent
+StateDirectory=rancher/platform-agent
 StateDirectoryMode=0700
 RuntimeDirectory=platform-agent
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes
+ExecStartPre=/usr/bin/mountpoint -q /var/lib/rancher
 ExecStartPre=/usr/bin/rm -f /run/platform-agent/agent.sock
 UMask=0077
 ExecStart=/usr/lib/platform-agent --operator-uid=65532 --operator-gid=65532

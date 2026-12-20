@@ -1,0 +1,25 @@
+package verify
+
+import (
+	"strings"
+	"testing"
+
+	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
+)
+
+func TestUnsignedIsExactAndNeverFallback(t *testing.T) {
+	repo := "ghcr.io/example/image"
+	digest := "sha256:" + strings.Repeat("a", 64)
+	p := imageguard.Policy{Unsigned: map[string]bool{repo + "@" + digest: true}}
+	var v Verifier
+	if got, err := v.Check(t.Context(), p, repo, digest); err != nil || got != "exception" {
+		t.Fatal(got, err)
+	}
+	if _, err := v.Check(t.Context(), p, repo, "sha256:"+strings.Repeat("b", 64)); err == nil {
+		t.Fatal("unlisted digest accepted")
+	}
+	p.Rules = map[string]imageguard.Rule{repo: {}}
+	if _, err := v.Check(t.Context(), p, repo, digest); err == nil {
+		t.Fatal("failed signer fell back to exception")
+	}
+}

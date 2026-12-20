@@ -39,6 +39,10 @@ func TestCRIBinding(t *testing.T) {
 	if _, got, err := record(c, "abc"); err != nil || got != config {
 		t.Fatal(got, err)
 	}
+	c.Extensions[extension].Value = []byte(fmt.Sprintf(`{"Version":"v1","Metadata":{"ID":"abc","Config":{"image":{"image":%q,"user_specified_image":"busybox:1.37"}},"ImageRef":%q}}`, config, config))
+	if _, got, err := record(c, "abc"); err != nil || got != config {
+		t.Fatal("kubelet identity rejected", got, err)
+	}
 	c.Image = "docker.io/other/busybox:1.37"
 	if _, _, err := record(c, "abc"); err == nil {
 		t.Fatal("accepted alias")
