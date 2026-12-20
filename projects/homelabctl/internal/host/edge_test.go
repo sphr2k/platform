@@ -34,11 +34,11 @@ func TestEdgeConvergence(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	write("00-oci-ingress/envoy.yaml", "address: WORKER_IP\n")
-	for _, name := range []string{"70-edge", "80-network", "90-envoy"} {
+	write("00-oci-ingress/ingress.nft", "address: WORKER_IP\n")
+	for _, name := range []string{"70-edge", "80-network", "90-ingress"} {
 		write("hosts/edge/oem/"+name+".yaml", "#cloud-config\n# {{ edge.update }}\n")
 	}
-	files, envoy, err := i.edgeFiles(root, "/usr/bin/edge-envoy")
+	files, rules, err := i.edgeFiles(root, "/usr/sbin/nft")
 	if err != nil || len(files) != 3 || !strings.Contains(string(files[0].data), `"enabled":false`) {
 		t.Fatal("unapproved updater enabled or missing stages", err)
 	}
@@ -51,12 +51,17 @@ func TestEdgeConvergence(t *testing.T) {
 		}
 		switch {
 		case strings.Contains(command, "command -v"):
-			return "/usr/bin/edge-envoy", nil
-		case strings.Contains(command, "sha256sum /etc/edge-envoy.yaml"):
-			return fmt.Sprintf("%x  /etc/edge-envoy.yaml", sha256.Sum256(envoy)), nil
+			return "/usr/sbin/nft", nil
+		case strings.Contains(command, "sha256sum /etc/edge-ingress.nft"):
+			return fmt.Sprintf("%x  /etc/edge-ingress.nft", sha256.Sum256(rules)), nil
 		case strings.Contains(command, "echo present"):
 			return "present", nil
-		case strings.Contains(command, "--mode validate"), strings.Contains(command, "systemctl is-active"):
+		case strings.Contains(command, "--check -f -"):
+			if string(stdin) != "address: 10.0.0.2\n" {
+				t.Fatal("expected rendered worker address")
+			}
+			return "", nil
+		case strings.Contains(command, "systemctl disable --now edge-envoy.service"), strings.Contains(command, "systemctl is-active"):
 			return "", nil
 		case strings.HasPrefix(command, "cmp "):
 			if string(stdin) != key+"\n" {

@@ -138,20 +138,20 @@ func (i Inventory) edgeFiles(root, bin string) ([]file, []byte, error) {
 	if err != nil {
 		return nil, nil, err
 	}
-	data, err := os.ReadFile(filepath.Join(root, "infrastructure", "00-oci-ingress", "envoy.yaml"))
+	data, err := os.ReadFile(filepath.Join(root, "infrastructure", "00-oci-ingress", "ingress.nft"))
 	if err != nil {
 		return nil, nil, err
 	}
 	if !strings.Contains(string(data), "WORKER_IP") {
 		return nil, nil, bad
 	}
-	envoy := strings.ReplaceAll(string(data), "WORKER_IP", i.Gateway.Address)
-	update, err := json.Marshal(map[string]any{"name": e.Name, "model": e.Model, "architecture": e.Architecture, "image": e.Image, "kairosMinor": i.Platform.OS.Version, "timezone": e.Window.Timezone, "window": e.Window.Start, "enabled": e.Image != "" && i.Platform.Updates.Enabled, "wireguardInterface": "wg-ingress", "envoyService": "edge-envoy.service"})
+	rules := strings.ReplaceAll(string(data), "WORKER_IP", i.Gateway.Address)
+	update, err := json.Marshal(map[string]any{"name": e.Name, "model": e.Model, "architecture": e.Architecture, "image": e.Image, "kairosMinor": i.Platform.OS.Version, "timezone": e.Window.Timezone, "window": e.Window.Start, "enabled": e.Image != "" && i.Platform.Updates.Enabled, "wireguardInterface": "wg-ingress", "ingressService": "edge-ingress.service"})
 	if err != nil {
 		return nil, nil, err
 	}
-	repl := strings.NewReplacer("{{ edge.name }}", e.Name, "{{ edge.update }}", string(update), "{{ edge.address }}", e.OCI.Address, "{{ edge.peer }}", e.OCI.Peer, "{{ gateway.workerAddress }}", i.Gateway.Address, "{{ edge.binary }}", bin, "{{ edge.envoy }}", strings.ReplaceAll(strings.TrimSuffix(envoy, "\n"), "\n", "\n            "))
-	required := map[string]bool{"70-edge.yaml": true, "80-network.yaml": true, "90-envoy.yaml": true}
+	repl := strings.NewReplacer("{{ edge.name }}", e.Name, "{{ edge.update }}", string(update), "{{ edge.address }}", e.OCI.Address, "{{ edge.peer }}", e.OCI.Peer, "{{ gateway.workerAddress }}", i.Gateway.Address, "{{ edge.binary }}", bin, "{{ edge.rules }}", strings.ReplaceAll(strings.TrimSuffix(rules, "\n"), "\n", "\n            "))
+	required := map[string]bool{"70-edge.yaml": true, "80-network.yaml": true, "90-ingress.yaml": true}
 	for j, f := range files {
 		delete(required, f.name)
 		content := repl.Replace(string(f.data))
@@ -163,7 +163,7 @@ func (i Inventory) edgeFiles(root, bin string) ([]file, []byte, error) {
 	if len(required) > 0 {
 		return nil, nil, errors.New("missing edge OEM stage")
 	}
-	return files, []byte(envoy), nil
+	return files, []byte(rules), nil
 }
 
 func (i Inventory) reconcileEdge(ctx context.Context, root string, apply bool, run remote, get secretref.Lookup, w io.Writer) error {
@@ -177,22 +177,22 @@ test ! -e /usr/bin/k3s
 test ! -e /etc/platform-host || test "$(cat /etc/platform-host)" = "`+e.Name+`"
 mountpoint -q /oem
 mountpoint -q /usr/local
-PATH=/usr/bin:/usr/local/bin command -v edge-envoy`, nil)
+command -v /usr/sbin/nft`, nil)
 	if err != nil {
 		return err
 	}
-	if bin != "/usr/bin/edge-envoy" && bin != "/usr/local/bin/edge-envoy" {
-		return errors.New("missing edge Envoy binary")
+	if bin != "/usr/sbin/nft" {
+		return errors.New("missing edge nftables binary")
 	}
-	files, envoy, err := i.edgeFiles(root, bin)
+	files, rules, err := i.edgeFiles(root, bin)
 	if err != nil {
 		return err
 	}
-	live, err := run("if test -f /etc/edge-envoy.yaml; then sha256sum /etc/edge-envoy.yaml; fi", nil)
+	live, err := run("if test -f /etc/edge-ingress.nft; then sha256sum /etc/edge-ingress.nft; fi", nil)
 	if err != nil {
 		return err
 	}
-	drift := live != fmt.Sprintf("%x  /etc/edge-envoy.yaml", sha256.Sum256(envoy))
+	drift := live != fmt.Sprintf("%x  /etc/edge-ingress.nft", sha256.Sum256(rules))
 	var changes []file
 	for _, f := range files {
 		path := "/oem/" + f.name
@@ -200,7 +200,7 @@ PATH=/usr/bin:/usr/local/bin command -v edge-envoy`, nil)
 		if err != nil {
 			return err
 		}
-		if f.name == "90-envoy.yaml" && drift || out != fmt.Sprintf("%x  %s", sha256.Sum256(f.data), path) {
+		if f.name == "90-ingress.yaml" && drift || out != fmt.Sprintf("%x  %s", sha256.Sum256(f.data), path) {
 			changes = append(changes, f)
 			fmt.Fprintln(w, "reconcile", path)
 		}
@@ -208,8 +208,8 @@ PATH=/usr/bin:/usr/local/bin command -v edge-envoy`, nil)
 	if !apply {
 		return nil
 	}
-	if _, err = run(bin+` --mode validate --config-yaml "$(cat)"`, envoy); err != nil {
-		return errors.New("invalid edge Envoy configuration")
+	if _, err = run(bin+` --check -f -`, rules); err != nil {
+		return errors.New("invalid edge nftables configuration")
 	}
 	key, err := i.Secrets.Providers.Resolve(ctx, e.Key, get)
 	if err != nil {
@@ -244,11 +244,9 @@ PATH=/usr/bin:/usr/local/bin command -v edge-envoy`, nil)
 			return fmt.Errorf("edge stage %s: %w", f.name, err)
 		}
 	}
-	if drift && live != "" {
-		if _, err = run("systemctl restart edge-envoy.service", nil); err != nil {
-			return err
-		}
+	if _, err = run("if test -f /etc/systemd/system/edge-envoy.service; then systemctl disable --now edge-envoy.service; fi; rm -f /oem/90-envoy.yaml", nil); err != nil {
+		return err
 	}
-	_, err = run("systemctl is-active --quiet edge-envoy.service && systemctl is-active --quiet systemd-networkd.service && grep -Fx PublicKey="+e.OCI.Peer+" /etc/systemd/network/80-wg-ingress.netdev && ip -4 -o addr show dev wg-ingress | grep -F \" "+e.OCI.Address+"/30 \"", nil)
+	_, err = run("systemctl is-active --quiet edge-ingress.service && /usr/sbin/nft list table ip wg_ingress >/dev/null && systemctl is-active --quiet systemd-networkd.service && grep -Fx PublicKey="+e.OCI.Peer+" /etc/systemd/network/80-wg-ingress.netdev && ip -4 -o addr show dev wg-ingress | grep -F \" "+e.OCI.Address+"/30 \"", nil)
 	return err
 }

@@ -28,8 +28,8 @@ var edgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(edgeRepo) + "@sha256:[
 var legacyEdgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(legacyEdgeRepo) + "@sha256:[0-9a-f]{64}$")
 
 type edgeConfig struct {
-	Name, Model, Architecture, Image, KairosMinor, Timezone, Window, WireguardInterface, EnvoyService string
-	Enabled                                                                                           bool
+	Name, Model, Architecture, Image, KairosMinor, Timezone, Window, WireguardInterface, IngressService string
+	Enabled                                                                                             bool
 }
 
 func (c edgeConfig) inWindow(now time.Time) bool {
@@ -83,7 +83,7 @@ func (c edgeConfig) verify(ctx context.Context, ref string) (Release, error) {
 }
 
 func (c edgeConfig) healthy(run runner) error {
-	for _, unit := range []string{"ssh.service", c.EnvoyService} {
+	for _, unit := range []string{"ssh.service", c.IngressService} {
 		if _, e := run("systemctl", "is-active", "--quiet", unit); e != nil {
 			return blocked
 		}
@@ -224,7 +224,7 @@ func EdgeUpdate(ctx context.Context, mode string) error {
 		return blocked
 	}
 	if json.Unmarshal([]byte(readValue("/etc/platform-edge-update.json")), &c) != nil || !nodeName.MatchString(c.Name) || c.Name != readValue("/etc/platform-host") || c.Model != "generic" || c.Architecture != "amd64" || !edgeImage.MatchString(c.Image) ||
-		!regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`).MatchString(c.WireguardInterface) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*[.]service$`).MatchString(c.EnvoyService) {
+		!regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`).MatchString(c.WireguardInterface) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*[.]service$`).MatchString(c.IngressService) {
 		return blocked
 	}
 	run := func(tool string, args ...string) ([]byte, error) {
