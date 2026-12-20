@@ -7,11 +7,9 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
-	"github.com/sphr2k/platform/projects/platform/internal/operator/observer"
-	"github.com/sphr2k/platform/projects/platform/internal/protocol"
-	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"github.com/sphr2k/platform/projects/platform/internal/operator/runtime"
+
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 )
@@ -25,37 +23,14 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
-	cfg.Timeout = 10 * time.Second
+
 	client, err := core.NewForConfig(cfg)
 	if err != nil {
 		log.Fatal(err)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	ticker := time.NewTicker(time.Minute)
-	defer ticker.Stop()
-	previous := ""
-	for {
-		result := "boot identity confirmed"
-		host, err := protocol.Observe(ctx, protocol.Socket)
-		if err == nil {
-			node, getErr := client.Nodes().Get(ctx, name, metav1.GetOptions{})
-			err = getErr
-			if err == nil {
-				err = observer.CheckBoot(node, host)
-			}
-		}
-		if err != nil {
-			result = err.Error()
-		}
-		if previous != result {
-			log.Print(result)
-			previous = result
-		}
-		select {
-		case <-ctx.Done():
-			return
-		case <-ticker.C:
-		}
+	if err := runtime.Run(ctx, client.RESTClient(), name); err != nil && ctx.Err() == nil {
+		log.Fatal(err)
 	}
 }
