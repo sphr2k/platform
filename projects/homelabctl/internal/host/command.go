@@ -21,6 +21,11 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
 	h.AddCommand(oem)
+	h.AddCommand(&cobra.Command{Use: "edge-update scheduled|handoff", Short: "Check a standalone edge release or transfer timer ownership", ValidArgs: []string{"scheduled", "handoff"}, Args: cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs), RunE: func(cmd *cobra.Command, args []string) error {
+		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
+		defer cancel()
+		return hostupdate.EdgeUpdate(ctx, args[0])
+	}})
 	h.AddCommand(&cobra.Command{Use: "server-update initialize|apply|confirm|request|coordinate|tick [INSTALLED_IMAGE]", Short: "Run the local role-specific update journal under a host lock", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
 		var baseline string
 		if (args[0] == "initialize") != (len(args) == 2) {

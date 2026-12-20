@@ -33,6 +33,9 @@ func Discover(ctx context.Context, model string) (Release, error) {
 	default:
 		return Release{}, blocked
 	}
+	return discoverProfile(ctx, workflow, repo, Verify)
+}
+func discoverProfile(ctx context.Context, workflow, repo string, verify func(context.Context, string) (Release, error)) (Release, error) {
 	api := "https://api.github.com/repos/sphr2k/platform/actions/workflows/" + workflow + "/runs?branch=main&status=success&per_page=30"
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
 	if err != nil {
@@ -67,7 +70,7 @@ func Discover(ctx context.Context, model string) (Release, error) {
 		data, err := cmd.Output()
 		return strings.TrimSpace(string(data)), err
 	}
-	return choose(ctx, repo, listing.Runs, resolve, Verify)
+	return choose(ctx, repo, listing.Runs, resolve, verify)
 }
 
 func choose(ctx context.Context, repo string, runs []buildRun, resolve func(string) (string, error), verify func(context.Context, string) (Release, error)) (Release, error) {
@@ -86,7 +89,7 @@ func choose(ctx context.Context, repo string, runs []buildRun, resolve func(stri
 		}
 		digest, err := resolve(fmt.Sprintf("%s:candidate-%d-%d", repo, run.ID, run.Attempt))
 		ref := repo + "@" + digest
-		if err != nil || !image.MatchString(ref) || seen[ref] {
+		if err != nil || !(image.MatchString(ref) || edgeImage.MatchString(ref)) || seen[ref] {
 			continue
 		}
 		seen[ref] = true

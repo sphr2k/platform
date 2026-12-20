@@ -38,6 +38,9 @@ func (i Inventory) files(root, id string) ([]file, error) {
 		return nil, bad
 	}
 
+	return i.oemFiles(root, id, role)
+}
+func (i Inventory) oemFiles(root, id, role string) ([]file, error) {
 	var result []file
 	seen := map[string]bool{}
 	for _, dir := range []string{"common", role} {
@@ -69,13 +72,17 @@ func (i Inventory) files(root, id string) ([]file, error) {
 			if name == "95-wg-ingress.yaml" {
 				b = []byte(strings.NewReplacer("{{ gateway.publicIPv4 }}", i.Gateway.Public, "{{ gateway.workerAddress }}", i.Gateway.Address).Replace(string(b)))
 			}
+			if role == "edge" {
+				result = append(result, file{name, b})
+				continue
+			}
 			if strings.Contains(string(b), "{{ cluster.") || strings.Contains(string(b), "{{ gateway.") {
 				return nil, bad
 			}
 			result = append(result, file{name, b})
 		}
 	}
-	if !seen["90-k3s.yaml"] {
+	if role != "edge" && !seen["90-k3s.yaml"] {
 		return nil, errors.New("missing k3s OEM stage")
 	}
 	slices.SortFunc(result, func(a, b file) int { return strings.Compare(a.name, b.name) })

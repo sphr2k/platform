@@ -4,7 +4,7 @@ on:
     inputs:
       variant:
         type: choice
-        options: [generic, rpi4]
+        options: [generic, rpi4, edge]
         required: true
       digest:
         description: Signed OCI digest including sha256 prefix
@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@0b520cc4c83c690b902405b83d5eddfce1df944f
+    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@fb653969dc4dacdd498ad24dab98fd4aa064c7b9
     with:
       variant: ${{ inputs.variant }}
       digest: ${{ inputs.digest }}

@@ -5,7 +5,39 @@
   "additionalProperties": false,
   "required": ["platform", "cluster", "hosts", "secrets"],
   "properties": {
-    "edge": {"type": "object", "required": ["oci"], "properties": {"oci": {"type": "object"}}, "additionalProperties": false},
+    "edge": {
+      "type": "object", "additionalProperties": false, "required": ["oci"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "model": {"const": "generic"},
+        "architecture": {"const": "amd64"},
+        "image": {"type": "string", "pattern": "^ghcr[.]io/sphr2k/platform/kairos-edge@sha256:[a-f0-9]{64}$"},
+        "bootstrapCliSHA256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
+        "wireguardPrivateKey": {"$ref": "#/$defs/secret"},
+        "maintenanceWindow": {
+          "type": "object", "additionalProperties": false, "required": ["timezone", "start"],
+          "properties": {"timezone": {"$ref": "#/$defs/text"}, "start": {"$ref": "#/$defs/time"}}
+        },
+        "oci": {
+          "type": "object", "additionalProperties": false,
+          "properties": {
+            "instance_id": {"type": "string", "pattern": "^ocid1[.]instance[.][a-zA-Z0-9.-]+$"},
+            "image_id": {"$ref": "#/$defs/text"},
+            "region": {"type": "string", "pattern": "^[a-z][a-z0-9-]+$"},
+            "compartment_id": {"$ref": "#/$defs/text"},
+            "ssh_port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "ssh_host_key": {"$ref": "#/$defs/text"},
+            "wireguard_address": {"type": "string", "format": "ipv4"},
+            "wireguard_peer_public_key": {"$ref": "#/$defs/text"}
+          }
+        }
+      },
+      "if": {"minProperties": 2},
+      "then": {
+        "required": ["name", "model", "architecture", "wireguardPrivateKey", "maintenanceWindow"],
+        "properties": {"oci": {"required": ["instance_id", "region", "compartment_id", "ssh_port", "ssh_host_key", "wireguard_address", "wireguard_peer_public_key"]}}
+      }
+    },
     "gateway": {
       "type": "object", "additionalProperties": false,
       "required": ["worker", "workerAddress", "publicIPv4", "tls", "podCIDR"],
