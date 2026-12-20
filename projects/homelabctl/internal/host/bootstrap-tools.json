@@ -1,0 +1,12 @@
+{
+  "arm64": {
+    "gh": "0e0c50a8a5793ae2b65bde9bf55644f90da090dac8f94846f4f260b86093d8b9",
+    "oras": "17ecd52b18b3ebd3afb07e24229c3fd8b8ca0110f9c460878750a42e45f4241e",
+    "platformctl": "46d7f7d3a6d05798d3ecbbfc0d52f2850dc05a1706b56e80ebe242bc9d43f0b4"
+  },
+  "amd64": {
+    "gh": "d7c84653fee9e492ca7da25ba8619635e9d7b6d6d7ce3f1f0e0dea67bb61675c",
+    "oras": "d1aea546c0f929151358925ff7b9693ea9c5ec9c13881ce13bcc71484a561ecd",
+    "platformctl": "07c0cd539680dc28748d0522527d5b39782a57d375cefd8658f4be8b983353c4"
+  }
+}

@@ -1,9 +1,9 @@
 [Unit]
-Description=Install a signed Pi release after a verified restore drill
+Description=Coordinate signed updates using the node role and local maintenance window
 Wants=network-online.target
-After=network-online.target k3s.service
+After=network-online.target k3s.service k3s-agent.service
 ConditionPathExists=/usr/local/var/lib/platform-update/state.json
-ConditionPathExists=/usr/local/var/lib/platform-update/restore.json
+ConditionPathExists=/etc/platform-update.json
 ConditionPathExists=!/var/lib/incus
 ConditionPathExists=!/run/cos/recovery_mode
 ConditionPathExists=!/run/cos/live_mode
@@ -12,5 +12,5 @@ ConditionPathExists=!/run/cos/live_mode
 Type=oneshot
 UMask=0077
 Environment=PATH=/usr/lib/platform-update:/usr/sbin:/usr/bin:/sbin:/bin
-ExecStart=/usr/lib/platform-update/platformctl host server-update apply --timeout 50m
+ExecStart=/usr/lib/platform-update/platformctl host server-update tick --timeout 50m
 TimeoutStartSec=52min
