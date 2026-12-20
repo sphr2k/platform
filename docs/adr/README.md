@@ -1,3 +1,3 @@
-# Architecture Decision Records
+# Decision catalogue
 
-Architekturentscheidungen werden hier als fortlaufende ADRs (`NNN-titel.md`) dokumentiert, sobald sie getroffen und umgesetzt werden.
+[Read the maintained documentation](https://github.com/sphr2k/architecture/blob/main/docs/adr/README.md).
