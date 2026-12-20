@@ -152,26 +152,30 @@ func bundles(ctx context.Context, ref name.Digest, opts *cosign.CheckOpts, predi
 	}
 	problem := errors.New("no matching signed bundle")
 	for _, m := range index.Manifests {
-		if m.Annotations["dev.sigstore.bundle.predicateType"] != predicate {
-			continue
-		}
+		// GHCR can omit predicate annotations. Select on the DSSE payload
+		// and require verification of that same bundle against the image.
 		b, e := oci.Bundle(ref.Context().Digest(m.Digest.String()), opts.RegistryClientOpts...)
 		if e != nil {
 			problem = e
+			continue
+		}
+		if !matchesPredicate(b.GetDsseEnvelope().GetPayload(), predicate) {
 			continue
 		}
 		if _, e = cosign.VerifyNewBundle(ctx, opts, sg.WithArtifactDigest("sha256", raw), b); e != nil {
 			problem = e
 			continue
 		}
-		var statement struct {
-			PredicateType string `json:"predicateType"`
-		}
-		if json.Unmarshal(b.GetDsseEnvelope().GetPayload(), &statement) == nil && statement.PredicateType == predicate {
-			return nil
-		}
+		return nil
 	}
 	return problem
+}
+
+func matchesPredicate(payload []byte, expected string) bool {
+	var statement struct {
+		PredicateType string `json:"predicateType"`
+	}
+	return expected != "" && json.Unmarshal(payload, &statement) == nil && statement.PredicateType == expected
 }
 
 func (v Verifier) key(ctx context.Context, url, pin string) (signature.Verifier, error) {

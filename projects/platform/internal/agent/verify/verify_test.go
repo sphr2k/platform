@@ -23,3 +23,14 @@ func TestUnsignedIsExactAndNeverFallback(t *testing.T) {
 		t.Fatal("failed signer fell back to exception")
 	}
 }
+
+func TestBundlePredicateFromPayload(t *testing.T) {
+	if !matchesPredicate([]byte(`{"predicateType":"https://sigstore.dev/cosign/sign/v1"}`), sign) {
+		t.Fatal("missing registry annotations must not hide a Cosign statement")
+	}
+	for _, raw := range []string{`{"predicateType":"https://slsa.dev/provenance/v1"}`, `{}`, `null`, `{`} {
+		if matchesPredicate([]byte(raw), sign) {
+			t.Fatal("unrelated or malformed payload selected", raw)
+		}
+	}
+}
