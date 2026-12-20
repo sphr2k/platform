@@ -9,7 +9,7 @@ import (
 
 func TestMigrationIsolation(t *testing.T) {
 	target := Node{Address: "10.1.1.2", Role: "agent", Model: "generic", Architecture: "amd64"}
-	for _, address := range []string{"", "10.1.1.2", "8.8.8.8", "host;exit"} {
+	for _, address := range []string{"", "8.8.8.8", "host;exit"} {
 		if _, _, err := migrationSource(target, address, "legacy", Settings{}); err == nil {
 			t.Fatal(address)
 		}
@@ -17,6 +17,10 @@ func TestMigrationIsolation(t *testing.T) {
 	src, settings, err := migrationSource(target, "10.1.1.3", "legacy", Settings{Port: 22})
 	if err != nil || src.Address != "10.1.1.3" || settings.User != "legacy" || settings.Port != 22 {
 		t.Fatal(err)
+	}
+	same, legacy, err := migrationSource(target, target.Address, "legacy", Settings{User: "new", Port: 22})
+	if err != nil || same.Address != target.Address || same.Role != "" || legacy.User != "legacy" {
+		t.Fatal("in-place audit must use an isolated source")
 	}
 	target.Role = "server"
 	if _, _, err := migrationSource(target, src.Address, "legacy", settings); err == nil {

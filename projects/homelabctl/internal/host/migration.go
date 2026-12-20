@@ -12,8 +12,8 @@ import (
 func migrationSource(target Node, address, user string, settings Settings) (Node, Settings, error) {
 	a, err := netip.ParseAddr(address)
 	if target.Role != "agent" || target.Model != "generic" || target.Architecture != "amd64" ||
-		err != nil || !a.Is4() || !a.IsPrivate() || address == target.Address || !label.MatchString(user) {
-		return Node{}, Settings{}, errors.New("expected a generic amd64 agent and a distinct private source IPv4 address and user")
+		err != nil || !a.Is4() || !a.IsPrivate() || !label.MatchString(user) {
+		return Node{}, Settings{}, errors.New("expected a generic amd64 agent and an explicit private source IPv4 address and user")
 	}
 	settings.User = user
 	return Node{Address: address}, settings, nil
