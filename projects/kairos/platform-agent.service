@@ -5,6 +5,8 @@ ConditionPathExists=!/run/cos/live_mode
 
 [Service]
 Type=exec
+StateDirectory=platform-agent
+StateDirectoryMode=0700
 RuntimeDirectory=platform-agent
 RuntimeDirectoryMode=0755
 RuntimeDirectoryPreserve=yes

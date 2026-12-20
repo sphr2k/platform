@@ -2,9 +2,11 @@
 package protocol
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 	"io"
 	"net"
 	"net/http"
@@ -17,8 +19,11 @@ import (
 const Socket = "/run/platform-agent/agent.sock"
 const StatusPath = "/v1/status"
 
+const PolicyPath = "/v1/imageguard/audit"
+
 type Status struct {
-	BootID uuid.UUID `json:"bootID"`
+	Cached imageguard.Revision `json:"cachedImageGuard,omitzero"`
+	BootID uuid.UUID           `json:"bootID"`
 }
 
 func Peer(c net.Conn) (*syscall.Ucred, error) {
@@ -46,6 +51,16 @@ func Observe(ctx context.Context, socket string) (Status, error) {
 }
 
 func observe(ctx context.Context, socket string, uid uint32) (Status, error) {
+	return exchange(ctx, socket, uid, http.MethodGet, StatusPath, nil)
+}
+func CachePolicy(ctx context.Context, s imageguard.Snapshot) (Status, error) {
+	data, err := json.Marshal(s)
+	if err != nil {
+		return Status{}, err
+	}
+	return exchange(ctx, Socket, 0, http.MethodPut, PolicyPath, bytes.NewReader(data))
+}
+func exchange(ctx context.Context, socket string, uid uint32, method, path string, body io.Reader) (Status, error) {
 	var status Status
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
 		c, err := new(net.Dialer).DialContext(ctx, "unix", socket)
@@ -61,7 +76,7 @@ func observe(ctx context.Context, socket string, uid uint32) (Status, error) {
 	}}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://agent"+StatusPath, nil)
+	req, err := http.NewRequestWithContext(ctx, method, "http://agent"+path, body)
 	if err != nil {
 		return status, err
 	}
