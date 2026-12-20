@@ -51,7 +51,7 @@ func inspectWithPolicy(id string, snapshot imageguard.Snapshot, out io.Writer) e
 	if err != nil {
 		return err
 	}
-	decision, err := verifier.Check(auditCtx, policy, img.Repository, img.Digest)
+	decision, err := verifier.CheckCached(auditCtx, policy, img.Repository, img.Digest)
 	if err != nil {
 		return err
 	}
