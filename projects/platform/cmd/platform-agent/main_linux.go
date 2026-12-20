@@ -21,6 +21,12 @@ func main() {
 	if buildinfo.PrintVersion(os.Stdout, "platform-agent", os.Args[1:]) {
 		return
 	}
+	if len(os.Args) == 3 && os.Args[1] == "inspect-identity" {
+		if err := inspectIdentity(os.Args[2]); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	uid := flag.Uint64("operator-uid", 0, "non-root operator UID")
 	gid := flag.Uint64("operator-gid", 0, "non-root operator GID")
 	flag.Parse()
