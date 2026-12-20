@@ -171,6 +171,14 @@
       "required": ["role", "model", "architecture", "address", "image", "k3s"],
       "properties": {
         "role": {"enum": ["control-plane", "worker"]},
+        "lvm": {
+          "type": "object", "additionalProperties": false,
+          "required": ["volumeGroup", "partUUID"],
+          "properties": {
+            "volumeGroup": {"type": "string", "pattern": "^[a-zA-Z][a-zA-Z0-9_-]{0,62}$"},
+            "partUUID": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
+          }
+        },
         "persistentGiB": {"type": "integer", "minimum": 64, "maximum": 512},
         "model": {"enum": ["generic", "rpi4"]},
         "architecture": {"enum": ["amd64", "arm64"]},
@@ -198,7 +206,7 @@
         }
       },
       "if": {"properties": {"role": {"const": "control-plane"}}},
-      "then": {"properties": {"persistentGiB": false, "k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
+      "then": {"properties": {"lvm": false, "persistentGiB": false, "k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
       "else": {"properties": {"k3s": {"maxProperties": 1}}}
     }
   }
