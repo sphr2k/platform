@@ -20,7 +20,35 @@ type Settings struct {
 	Port           int
 	AuthorizedKeys []string `yaml:"authorizedKeys"`
 }
+type StaticNetwork struct {
+	MAC          string `yaml:"mac"`
+	Prefix       int
+	Gateway, DNS string
+}
+
+var ethernetMAC = regexp.MustCompile(`^[0-9a-fA-F][02468aAcCeE](:[0-9a-fA-F]{2}){5}$`)
+
+func (s StaticNetwork) validate(a netip.Addr) error {
+	gateway, err := netip.ParseAddr(s.Gateway)
+	dns, dnsErr := netip.ParseAddr(s.DNS)
+	if !ethernetMAC.MatchString(s.MAC) || s.MAC == "00:00:00:00:00:00" || s.Prefix < 1 || s.Prefix > 30 ||
+		err != nil || !gateway.Is4() || gateway == a || dnsErr != nil || !dns.Is4() || !dns.IsGlobalUnicast() {
+		return bad
+	}
+	subnet := netip.PrefixFrom(a, s.Prefix).Masked()
+	if !subnet.Contains(gateway) {
+		return bad
+	}
+	for _, addr := range []netip.Addr{a, gateway} {
+		if addr == subnet.Addr() || !subnet.Contains(addr.Next()) {
+			return bad
+		}
+	}
+	return nil
+}
+
 type Node struct {
+	Network                                   *StaticNetwork `yaml:"network,omitempty"`
 	Address, Model, Architecture, Role, Image string
 	K3s                                       struct {
 		ServerToken secretref.Value `yaml:"serverToken,omitempty"`
@@ -79,6 +107,13 @@ func (i Inventory) validate() error {
 			return fmt.Errorf("%w: address or image", bad)
 		}
 		seen[n.Address] = true
+		if n.Network != nil {
+			mac := strings.ToLower(n.Network.MAC)
+			if seen[mac] || n.Network.validate(a) != nil {
+				return fmt.Errorf("%w: static network for %s", bad, id)
+			}
+			seen[mac] = true
+		}
 		if !(n.Model == "rpi4" && n.Architecture == "arm64" || n.Model == "generic" && n.Architecture == "amd64") {
 			return bad
 		}
@@ -113,7 +148,14 @@ func (i Inventory) seed(id string) ([]byte, error) {
 	n := i.Hosts.Nodes[id]
 	files := []any{map[string]any{"path": "/etc/platform-host", "permissions": 384, "content": id}, map[string]any{"path": "/etc/ssh/sshd_config.d/00-platform.conf", "permissions": 420, "content": fmt.Sprintf("Port %d\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n", s.Port)}}
 	stage := map[string]any{"name": "Host access", "files": files, "users": map[string]any{s.User: map[string]any{"groups": []string{"admin"}, "ssh_authorized_keys": s.AuthorizedKeys}}}
-	doc := map[string]any{"hostname": id, "stages": map[string]any{"boot": []any{stage}}}
+	stages := map[string]any{"boot": []any{stage}}
+	if lan := n.Network; lan != nil {
+		content := fmt.Sprintf("[Match]\nMACAddress=%s\n\n[Network]\nDHCP=no\nAddress=%s/%d\nGateway=%s\nDNS=%s\nIPv6AcceptRA=yes\n", lan.MAC, n.Address, lan.Prefix, lan.Gateway, lan.DNS)
+		network := []any{map[string]any{"name": "Static wired LAN", "files": []any{map[string]any{"path": "/etc/systemd/network/01-" + id + ".network", "permissions": 420, "content": content}}}}
+		stages["rootfs.before"] = network
+		stages["initramfs"] = network
+	}
+	doc := map[string]any{"hostname": id, "stages": stages}
 	if n.Model == "generic" {
 		doc["install"] = map[string]any{"auto": false}
 	}
