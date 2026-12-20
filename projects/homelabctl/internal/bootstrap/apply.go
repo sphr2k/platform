@@ -43,7 +43,7 @@ type SeedSpec struct {
 // not move field ownership.
 var DataplaneSeed = []SeedSpec{
 	{Path: "rendered/platform/00-namespaces", Description: "namespaces"},
-	{Path: "rendered/platform/05-crds", Description: "bootstrap CRDs"},
+	{Path: "rendered/platform/10-cert-manager/customresourcedefinitions.yaml", Description: "cert-manager CRDs"},
 	{Path: "rendered/platform/10-external-secrets/customresourcedefinitions.yaml", Description: "external-secrets CRDs"},
 	{Path: "rendered/platform/10-external-secrets/clustersecretstores.yaml", Description: "doppler cluster secret store"},
 	{Path: "rendered/platform/10-cert-manager/externalsecrets.yaml", Description: "cert-manager prerequisites", Optional: true},
@@ -113,7 +113,7 @@ func WaitForCRDs(ctx context.Context, kube Kubectl, crds []string, timeout time.
 }
 
 // manifestFiles returns the sorted YAML files for a seed path. Directories are
-// walked recursively so split CRD subdirectories (05-crds/01-*) are included.
+// walked recursively so nested component directories are included.
 func manifestFiles(path string, info os.FileInfo) ([]string, error) {
 	if !info.IsDir() {
 		return []string{path}, nil

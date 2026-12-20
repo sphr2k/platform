@@ -223,7 +223,7 @@ apiVersion: v1
 kind: Namespace
 metadata: {name: argocd}
 `,
-	"rendered/platform/05-crds/01-cert-manager/customresourcedefinitions.yaml": `
+	"rendered/platform/10-cert-manager/customresourcedefinitions.yaml": `
 apiVersion: apiextensions.k8s.io/v1
 kind: CustomResourceDefinition
 metadata: {name: certificates.cert-manager.io}
