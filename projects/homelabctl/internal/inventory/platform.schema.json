@@ -5,6 +5,20 @@
   "additionalProperties": false,
   "required": ["platform", "cluster", "hosts", "secrets"],
   "properties": {
+    "edge": {"type": "object", "required": ["oci"], "properties": {"oci": {"type": "object"}}, "additionalProperties": false},
+    "gateway": {
+      "type": "object", "additionalProperties": false,
+      "required": ["worker", "workerAddress", "publicIPv4", "tls", "podCIDR"],
+      "properties": {
+        "worker": {"$ref": "#/$defs/text"},
+        "workerAddress": {"type": "string", "format": "ipv4"},
+        "publicIPv4": {"type": "string", "format": "ipv4"},
+        "podCIDR": {"$ref": "#/$defs/text"},
+        "tls": {"type": "object", "required": ["dnsNames"], "properties": {"dnsNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/text"}}}}
+      }
+    },
+    "auth": {"type": "object", "required": ["gateway", "providers", "groups", "services"]},
+    "externalDNS": {"type": "object", "required": ["txtOwnerId"], "properties": {"txtOwnerId": {"$ref": "#/$defs/text"}}},
     "platform": {
       "type": "object", "additionalProperties": false,
       "required": ["os", "kubernetes", "updates"],
@@ -36,6 +50,7 @@
       "properties": {
         "name": {"$ref": "#/$defs/text"},
         "context": {"$ref": "#/$defs/text"},
+        "domain": {"$ref": "#/$defs/text"},
         "apiServerHost": {"type": "string", "format": "ipv4"},
         "gitops": {
           "type": "object", "additionalProperties": false,
