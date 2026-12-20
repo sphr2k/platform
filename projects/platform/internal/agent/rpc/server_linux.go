@@ -18,7 +18,7 @@ import (
 
 type authorized struct{}
 
-func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol.Status, path string) error {
+func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol.Status, path string, connected func() bool) error {
 	defer l.Close()
 	if uid == 0 || gid == 0 {
 		return errors.New("operator identity must be non-root")
@@ -28,7 +28,15 @@ func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol
 		return err
 	}
 	status.Cached = cached.Revision
+	status.Mode = cached.Spec.Mode
 	var mu sync.Mutex
+	respond := func(w http.ResponseWriter) {
+		status.Connected = connected()
+		data, _ := os.ReadFile(protocol.LastFailure)
+		status.Failure = string(data)
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	}
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+protocol.StatusPath, func(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Value(authorized{}) != true {
@@ -37,8 +45,7 @@ func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(status)
+		respond(w)
 	})
 	mux.HandleFunc("PUT "+protocol.PolicyPath, func(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Value(authorized{}) != true {
@@ -59,8 +66,8 @@ func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol
 			return
 		}
 		status.Cached = s.Revision
-		w.Header().Set("Content-Type", "application/json")
-		_ = json.NewEncoder(w).Encode(status)
+		status.Mode = s.Spec.Mode
+		respond(w)
 	})
 	srv := &http.Server{Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {

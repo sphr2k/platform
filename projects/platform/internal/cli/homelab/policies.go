@@ -19,6 +19,7 @@ import (
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	"k8s.io/client-go/dynamic"
+	coreclient "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/tools/clientcmd"
 )
 
@@ -50,7 +51,15 @@ func describePlatform(s *commandState, load func() (host.Inventory, error), kind
 		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), s.timeout)
 		defer cancel()
-		return reportPlatform(ctx, client, cmd.OutOrStdout(), kind)
+		out := cmd.OutOrStdout()
+		if err := reportPlatform(ctx, client, out, kind); err != nil || kind != "imageguard" {
+			return err
+		}
+		core, err := coreclient.NewForConfig(cfg)
+		if err != nil {
+			return err
+		}
+		return reportAgentStatus(ctx, core, out)
 	}}
 }
 

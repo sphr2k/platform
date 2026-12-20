@@ -37,7 +37,7 @@ func (c *AuditSync) Run(ctx context.Context, rt controller.Runtime, log *zap.Log
 		case <-tick.C:
 		case <-rt.EventCh():
 		}
-		rev, err := c.sync(ctx, rt)
+		rev, err := c.sync(ctx, rt, log)
 		if state.IsNotFoundError(err) {
 			continue
 		}
@@ -51,7 +51,7 @@ func (c *AuditSync) Run(ctx context.Context, rt controller.Runtime, log *zap.Log
 		rt.ResetRestartBackoff()
 	}
 }
-func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime) (imageguard.Revision, error) {
+func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime, log *zap.Logger) (imageguard.Revision, error) {
 	var empty imageguard.Revision
 	boot, err := safe.ReaderGet[*resources.Boot](ctx, rt, resources.NewBoot(c.Node).Metadata())
 	if err != nil {
@@ -79,6 +79,7 @@ func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime) (imageguard
 	if host.BootID.String() != boot.TypedSpec().BootID {
 		return empty, errors.New("agent boot changed")
 	}
+	log.Info("imageguard observation", zap.String("node", c.Node), zap.String("mode", host.Mode), zap.Bool("connected", host.Connected), zap.Int64("generation", host.Cached.Generation), zap.String("digest", host.Cached.Digest), zap.String("failure", host.Failure))
 	if host.Cached != s.Revision {
 		ack, err := protocol.CachePolicy(ctx, s)
 		if err != nil {

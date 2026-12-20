@@ -9,6 +9,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/google/uuid"
@@ -51,12 +52,13 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	var connected atomic.Bool
 	if *enableNRI {
 		exe, e := os.Executable()
 		if e != nil {
 			log.Fatal(e)
 		}
-		go (nri.Plugin{Executable: exe}).Run(ctx)
+		go (nri.Plugin{Executable: exe, Connected: &connected}).Run(ctx)
 	}
 	// systemd owns the runtime directory and removes stale sockets on restart.
 	l, err := net.Listen("unix", protocol.Socket)
@@ -69,7 +71,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, policyPath); err != nil {
+	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, policyPath, connected.Load); err != nil {
 		log.Fatal(err)
 	}
 }
