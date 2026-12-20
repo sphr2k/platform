@@ -21,7 +21,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
 	h.AddCommand(oem)
-	h.AddCommand(&cobra.Command{Use: "server-update initialize|apply|confirm|request|coordinate [INSTALLED_IMAGE]", Short: "Run the local role-specific update journal under a host lock", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
+	h.AddCommand(&cobra.Command{Use: "server-update initialize|apply|confirm|request|coordinate|tick [INSTALLED_IMAGE]", Short: "Run the local role-specific update journal under a host lock", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
 		var baseline string
 		if (args[0] == "initialize") != (len(args) == 2) {
 			return errors.New("only initialize requires the installed approved image")
@@ -141,8 +141,8 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			c.Flags().BoolVar(&activate, "apply", false, "Install the initial seeds on an unmanaged server")
 		}
 		if op == "bootstrap-updater" {
-			c.Short = "Initialize an approved Pi baseline using transient, pinned tools"
-			c.Flags().StringVar(&toolsDir, "tools-dir", "", "Directory containing verified Linux ARM64 tools")
+			c.Short = "Initialize an approved node baseline using transient, pinned tools"
+			c.Flags().StringVar(&toolsDir, "tools-dir", "", "Directory containing verified Linux tools for the target architecture")
 			c.Flags().StringVar(&slotSHA, "slot-sha256", "", "Independent SHA256 of the installed active slot")
 		}
 		if op == "record-restore" {

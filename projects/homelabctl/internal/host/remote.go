@@ -165,7 +165,7 @@ chmod 600 "$tmp"
 		command += `kairos-agent run-stage --strict=true --override-cloud-init-paths "$tmp" boot >/dev/null 2>&1
 `
 	} else {
-		command += `if test -e "$dst"; then cmp -s "$tmp" "$dst" || exit 1; fi
+		command += `if test -e "$dst"; then cmp -s "$tmp" "$dst" || exit 1; exit 0; fi
 `
 	}
 	_, err := run(command+`mv -fT "$tmp" "$dst"`, data)
@@ -176,6 +176,20 @@ func (i Inventory) reconcile(ctx context.Context, id, op string, desired []file,
 	if _, err := run(preflight(id, n), nil); err != nil {
 		return err
 	}
+	service := "k3s.service"
+	if n.Role == "agent" {
+		service = "k3s-agent.service"
+	}
+	// An OEM file can already match while the original k3s process still uses old flags.
+	const marker = "/run/platformctl-k3s-restart"
+	status, err := run("if systemctl is-active --quiet "+service+"; then systemctl show -p InvocationID --value "+service+"; if test -f "+marker+"; then cat "+marker+"; fi; fi", nil)
+	if err != nil {
+		return err
+	}
+	invocation, pending, _ := strings.Cut(status, "\n")
+	if invocation != "" && pending == invocation {
+		fmt.Fprintln(w, "restart required", service, "(previous OEM change)")
+	}
 	var changes []file
 	for _, f := range desired {
 		path := "/oem/" + f.name
@@ -184,9 +198,17 @@ func (i Inventory) reconcile(ctx context.Context, id, op string, desired []file,
 			return err
 		}
 		if out == fmt.Sprintf("%x  %s", sha256.Sum256(f.data), path) {
+			fmt.Fprintln(w, "unchanged", path)
 			continue
 		}
-		fmt.Fprintln(w, "update", path)
+		state := "drifted"
+		if out == "absent" {
+			state = "missing"
+		}
+		fmt.Fprintln(w, state, path)
+		if f.name == "90-k3s.yaml" && invocation != "" {
+			fmt.Fprintln(w, "restart required", service, "after OEM change")
+		}
 		changes = append(changes, f)
 	}
 	if op == "diff" {
@@ -199,21 +221,22 @@ func (i Inventory) reconcile(ctx context.Context, id, op string, desired []file,
 		}
 		for _, f := range private {
 			if err := install(run, "/var/lib/rancher/k3s/"+f.name, f.data, false); err != nil {
-				return fmt.Errorf("install %s (existing credentials must match): %w", f.name, err)
+				return fmt.Errorf("install %s (differing credentials require explicit rotation): %w", f.name, err)
 			}
 		}
 	}
 	for _, f := range changes {
+		if f.name == "90-k3s.yaml" && invocation != "" {
+			if _, err := run("umask 077; cat >"+marker, []byte(invocation)); err != nil {
+				return err
+			}
+		}
 		if err := install(run, "/oem/"+f.name, f.data, true); err != nil {
 			return fmt.Errorf("activate %s: %w", f.name, err)
 		}
 	}
 	if op == "bootstrap" {
-		service := "k3s"
-		if n.Role == "agent" {
-			service = "k3s-agent"
-		}
-		_, err := run("install -D -m 0600 /var/lib/rancher/k3s/90-private.yaml /etc/rancher/k3s/config.yaml.d/90-private.yaml && systemctl start "+service+".service && systemctl is-active --quiet "+service+".service", nil)
+		_, err := run("systemctl start "+service+" && systemctl is-active --quiet "+service, nil)
 		return err
 	}
 	return nil
