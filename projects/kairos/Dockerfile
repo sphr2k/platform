@@ -22,6 +22,8 @@ RUN set -eu; \
     rm -rf /tmp/k3s /var/lib/apt/lists/*
 RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176be66d40c21ab58200c62c84d42907cec2f5bbf53a774ddd702421,src=/kairos-init,dst=/kairos-init \
     /kairos-init validate
+RUN --mount=type=bind,source=arm64-audit,target=/tmp/arm64-audit \
+    if [ "$TARGETARCH" = arm64 ]; then sh /tmp/arm64-audit; fi
 RUN set -eu; if [ "$KAIROS_MODEL" = rpi4 ]; then \
       . /etc/kairos-release; \
       test "$KAIROS_MODEL" = rpi4; \
