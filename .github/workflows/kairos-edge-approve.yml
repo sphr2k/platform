@@ -13,7 +13,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@fb653969dc4dacdd498ad24dab98fd4aa064c7b9
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@4a76a86b50c6473b9b832408f3effe7bd3a75c9a
     with:
       variant: edge
       digest: ${{ inputs.digest }}

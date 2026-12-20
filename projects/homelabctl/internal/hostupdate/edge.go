@@ -17,7 +17,7 @@ import (
 	"github.com/sphr2k/platform/projects/homelabctl/internal/inventory"
 )
 
-const edgePin = "fb653969dc4dacdd498ad24dab98fd4aa064c7b9"
+const edgePin = "4a76a86b50c6473b9b832408f3effe7bd3a75c9a"
 const edgeRepo = "ghcr.io/sphr2k/platform/kairos-edge"
 const legacyEdgeRepo = "ghcr.io/sphr2k/incus-ops/kairos-ingress"
 const oldDir = "/var/lib/kairos/upgrade"
@@ -28,8 +28,8 @@ var edgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(edgeRepo) + "@sha256:[
 var legacyEdgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(legacyEdgeRepo) + "@sha256:[0-9a-f]{64}$")
 
 type edgeConfig struct {
-	Name, Model, Architecture, Image, KairosMinor, Timezone, Window, WireguardInterface, EnvoyService string
-	Enabled                                                                                           bool
+	Name, Model, Architecture, Image, KairosMinor, Timezone, Window, WireguardInterface, IngressService string
+	Enabled                                                                                             bool
 }
 
 func (c edgeConfig) inWindow(now time.Time) bool {
@@ -83,7 +83,7 @@ func (c edgeConfig) verify(ctx context.Context, ref string) (Release, error) {
 }
 
 func (c edgeConfig) healthy(run runner) error {
-	for _, unit := range []string{"ssh.service", c.EnvoyService} {
+	for _, unit := range []string{"ssh.service", c.IngressService} {
 		if _, e := run("systemctl", "is-active", "--quiet", unit); e != nil {
 			return blocked
 		}
@@ -224,7 +224,7 @@ func EdgeUpdate(ctx context.Context, mode string) error {
 		return blocked
 	}
 	if json.Unmarshal([]byte(readValue("/etc/platform-edge-update.json")), &c) != nil || !nodeName.MatchString(c.Name) || c.Name != readValue("/etc/platform-host") || c.Model != "generic" || c.Architecture != "amd64" || !edgeImage.MatchString(c.Image) ||
-		!regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`).MatchString(c.WireguardInterface) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*[.]service$`).MatchString(c.EnvoyService) {
+		!regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`).MatchString(c.WireguardInterface) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*[.]service$`).MatchString(c.IngressService) {
 		return blocked
 	}
 	run := func(tool string, args ...string) ([]byte, error) {

@@ -28,7 +28,7 @@ jobs:
     permissions:
       contents: read
       packages: read
-    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@fb653969dc4dacdd498ad24dab98fd4aa064c7b9
+    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@4a76a86b50c6473b9b832408f3effe7bd3a75c9a
     with:
       variant: ${{ inputs.variant }}
       digest: ${{ inputs.digest }}

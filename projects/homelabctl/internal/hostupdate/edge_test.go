@@ -107,8 +107,8 @@ func TestEdgeTimerHandoff(t *testing.T) {
 }
 
 func TestEdgeHealthUsesLocalServicesOnly(t *testing.T) {
-	c := edgeConfig{EnvoyService: "edge-envoy.service", WireguardInterface: "wg-ingress"}
-	for _, broken := range []string{"", "ssh.service", "edge-envoy.service", "link", "route"} {
+	c := edgeConfig{IngressService: "edge-ingress.service", WireguardInterface: "wg-ingress"}
+	for _, broken := range []string{"", "ssh.service", "edge-ingress.service", "link", "route"} {
 		run := func(tool string, args ...string) ([]byte, error) {
 			if broken != "" && strings.Contains(strings.Join(args, " "), broken) {
 				return nil, blocked
