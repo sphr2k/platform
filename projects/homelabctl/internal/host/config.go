@@ -50,6 +50,7 @@ func (s StaticNetwork) validate(a netip.Addr) error {
 }
 
 type Node struct {
+	LVM                                       *VolumeGroup   `yaml:"lvm,omitempty"`
 	PersistentGiB                             int            `yaml:"persistentGiB,omitempty"`
 	Network                                   *StaticNetwork `yaml:"network,omitempty"`
 	Address, Model, Architecture, Role, Image string

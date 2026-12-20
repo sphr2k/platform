@@ -189,6 +189,14 @@ func (i Inventory) reconcile(ctx context.Context, id, op string, desired []file,
 	if _, err := run(preflight(id, n), nil); err != nil {
 		return err
 	}
+	if n.LVM != nil && (op == "bootstrap" || op == "diff") {
+		if n.Role != "agent" {
+			return bad
+		}
+		if err := n.LVM.ensure(run, op == "bootstrap", w); err != nil {
+			return err
+		}
+	}
 	service := "k3s.service"
 	if n.Role == "agent" {
 		service = "k3s-agent.service"
