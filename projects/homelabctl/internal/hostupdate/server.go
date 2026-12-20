@@ -85,7 +85,7 @@ func (p restoreProof) permits(now time.Time, installed, target string) bool {
 
 func eligibleServer(now time.Time, installed, target string) error {
 	zone, err := time.LoadLocation("Europe/Berlin")
-	if err != nil || now.In(zone).Hour != 3 {
+	if err != nil || now.In(zone).Hour() != 3 {
 		return errors.New("outside the 03:00 Europe/Berlin maintenance hour")
 	}
 	var proof restoreProof
