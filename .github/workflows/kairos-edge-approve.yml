@@ -1,0 +1,22 @@
+name: Approve standalone Kairos edge release
+on:
+  workflow_dispatch:
+    inputs:
+      source: {description: Edge main commit, type: string, required: true}
+      digest: {type: string, required: true}
+      run-id: {type: string, required: true}
+      attempt: {type: string, required: true}
+permissions: {}
+jobs:
+  edge:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@fb653969dc4dacdd498ad24dab98fd4aa064c7b9
+    with:
+      variant: edge
+      digest: ${{ inputs.digest }}
+      source: ${{ inputs.source }}
+      run-id: ${{ inputs.run-id }}
+      attempt: ${{ inputs.attempt }}

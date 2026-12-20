@@ -42,6 +42,10 @@ func Verify(ctx context.Context, ref string) (Release, error) {
 	if !image.MatchString(ref) {
 		return Release{}, blocked
 	}
+	return verifyProfile(ctx, ref, false)
+}
+
+func verifyProfile(ctx context.Context, ref string, edge bool) (Release, error) {
 	dir, err := os.MkdirTemp("", "kairos-evidence-")
 	if err != nil {
 		return Release{}, err
@@ -58,15 +62,23 @@ func Verify(ctx context.Context, ref string) (Release, error) {
 	if err = collect(dir, ref, run); err != nil {
 		return Release{}, err
 	}
-	builds, err := check(run, "release", "6cb7aab24ea3315227292527f102932b284f2961", "https://slsa.dev/provenance/v1")
+	buildPin, signPin := "6cb7aab24ea3315227292527f102932b284f2961", "0010d55d94889d21cd67844c72f537513688aa07"
+	if edge {
+		raw, e := os.ReadFile(filepath.Join(dir, "manifest.json"))
+		if e != nil || !edgeIndex(raw) {
+			return Release{}, blocked
+		}
+		buildPin, signPin = edgePin, edgePin
+	}
+	builds, err := check(run, "release", buildPin, "https://slsa.dev/provenance/v1")
 	if err != nil {
 		return Release{}, fmt.Errorf("build evidence: %w", err)
 	}
-	approvals, err := check(run, "approve", "0010d55d94889d21cd67844c72f537513688aa07", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1")
+	approvals, err := check(run, "approve", signPin, "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1")
 	if err != nil {
 		return Release{}, fmt.Errorf("approval evidence: %w", err)
 	}
-	return selectRelease(ref, builds, approvals)
+	return selectProfile(ref, builds, approvals, edge)
 }
 
 func collect(dir, ref string, run runner) error {
@@ -165,6 +177,9 @@ func check(run runner, kind, pin, typ string) ([]claim, error) {
 }
 
 func selectRelease(ref string, builds, approvals []claim) (Release, error) {
+	return selectProfile(ref, builds, approvals, false)
+}
+func selectProfile(ref string, builds, approvals []claim, edge bool) (Release, error) {
 	var best Release
 	for _, a := range approvals {
 		var p Approval
@@ -172,7 +187,7 @@ func selectRelease(ref string, builds, approvals []claim) (Release, error) {
 			continue
 		}
 		for _, b := range builds {
-			r, err := MatchApproval(b.Evidence, a.Evidence, p)
+			r, err := matchApproval(b.Evidence, a.Evidence, p, edge)
 			if err == nil && r.Image == ref && r.Sequence > best.Sequence {
 				best = r
 			}

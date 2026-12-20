@@ -10,3 +10,8 @@ target "rpi4" {
     KAIROS_MODEL = "rpi4"
   }
 }
+
+target "edge" {
+  context = "projects/kairos/edge"
+  platforms = ["linux/amd64"]
+}

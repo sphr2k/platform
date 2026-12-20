@@ -25,20 +25,35 @@ var (
 const workflowRoot = "sphr2k/ci/.github/workflows/platform-kairos-"
 
 func MatchApproval(build, signer Evidence, p Approval) (Release, error) {
+	return matchApproval(build, signer, p, false)
+}
+
+func matchApproval(build, signer Evidence, p Approval, edge bool) (Release, error) {
+	channel, buildPin, signPin := "k3s", "6cb7aab24ea3315227292527f102932b284f2961", "0010d55d94889d21cd67844c72f537513688aa07"
+	if edge {
+		channel, buildPin, signPin = "edge", edgePin, edgePin
+	}
+	if edge && !edgeImage.MatchString(build.Image) || !edge && !image.MatchString(build.Image) {
+		return Release{}, blocked
+	}
+
 	if build.PredicateType != "https://slsa.dev/provenance/v1" ||
 		signer.PredicateType != "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1" ||
-		!image.MatchString(build.Image) || build.Image != signer.Image ||
-		build.Workflow != workflowRoot+"release.yml" || build.Revision != "6cb7aab24ea3315227292527f102932b284f2961" ||
-		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != "0010d55d94889d21cd67844c72f537513688aa07" {
+		build.Image != signer.Image ||
+		build.Workflow != workflowRoot+"release.yml" || build.Revision != buildPin ||
+		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != signPin {
 		return Release{}, blocked
 	}
 	variant := "generic"
 	if strings.Contains(build.Image, "-rpi4@") {
 		variant = "rpi4"
 	}
+	if edge {
+		variant = "edge"
+	}
 	if !commitID.MatchString(build.Source) || !positive.MatchString(build.Run) || !positive.MatchString(build.Attempt) ||
 		!positive.MatchString(signer.Run) || signer.Attempt != "1" ||
-		p.Channel != "k3s" || p.Variant != variant || p.Sequence == 0 ||
+		p.Channel != channel || p.Variant != variant || p.Sequence == 0 ||
 		p.ApprovalRun != "https://github.com/sphr2k/platform/actions/runs/"+signer.Run ||
 		p.Source != build.Source || p.Run != build.Run || p.Attempt != build.Attempt {
 		return Release{}, blocked

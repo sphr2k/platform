@@ -72,7 +72,8 @@ type Inventory struct {
 		Address string `yaml:"workerAddress"`
 		Public  string `yaml:"publicIPv4"`
 	}
-	Edge, Auth  map[string]any
+	Edge        *Edge
+	Auth        map[string]any
 	ExternalDNS map[string]any `yaml:"externalDNS"`
 	Other       map[string]any `yaml:",inline"`
 }
@@ -187,6 +188,11 @@ func (i Inventory) validate() error {
 			if err != nil || !a.Is4() || !a.IsGlobalUnicast() {
 				return bad
 			}
+		}
+	}
+	if i.Edge != nil && i.Edge.Name != "" {
+		if err := i.validateEdge(); err != nil {
+			return err
 		}
 	}
 	if servers != 1 {

@@ -33,33 +33,43 @@ func allowedVersion(old, next string) bool {
 
 // Read the version from the immutable build source selected by the verified release.
 func targetVersion(ctx context.Context, r Release, kairosMinor string) (string, error) {
-	if !commitID.MatchString(r.Source) {
-		return "", blocked
-	}
-	req, err := http.NewRequestWithContext(ctx, "GET", "https://raw.githubusercontent.com/sphr2k/platform/"+r.Source+"/projects/kairos/Dockerfile", nil)
+	data, err := sourceDockerfile(ctx, r, kairosMinor, "Dockerfile")
 	if err != nil {
 		return "", err
+	}
+	m := versionArg.FindAllSubmatch(data, -1)
+	if len(m) != 1 || !k3sVersion.Match(m[0][1]) {
+		return "", blocked
+	}
+	return string(m[0][1]), nil
+}
+func sourceDockerfile(ctx context.Context, r Release, kairosMinor, path string) ([]byte, error) {
+	if !commitID.MatchString(r.Source) {
+		return nil, blocked
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://raw.githubusercontent.com/sphr2k/platform/"+r.Source+"/projects/kairos/"+path, nil)
+	if err != nil {
+		return nil, err
 	}
 	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
 	pins := regexp.MustCompile(`quay.io/kairos/kairos-init:v([0-9]+[.][0-9]+[.][0-9]+)@sha256:`).FindAllSubmatch(data, -1)
 	if len(pins) == 0 || kairosMinor == "" {
-		return "", blocked
+		return nil, blocked
 	}
 	for _, pin := range pins {
 		if !strings.HasPrefix(string(pin[1]), kairosMinor+".") {
-			return "", blocked
+			return nil, blocked
 		}
 	}
-	m := versionArg.FindAllSubmatch(data, -1)
-	if err != nil || resp.StatusCode != 200 || len(data) > 65536 || len(m) != 1 || !k3sVersion.Match(m[0][1]) {
-		return "", blocked
+	if err != nil || resp.StatusCode != 200 || len(data) > 65536 {
+		return nil, blocked
 	}
-	return string(m[0][1]), nil
+	return data, nil
 }
 
 var minorPattern = regexp.MustCompile(`^1\.[1-9][0-9]*$`)
