@@ -57,6 +57,9 @@ func (i Inventory) oemFiles(root, id, role string) ([]file, error) {
 			if !filename.MatchString(name) || seen[name] || !e.Type().IsRegular() {
 				return nil, errors.New("invalid or duplicate managed OEM filename")
 			}
+			if name == "91-imageguard.yaml" && role == "edge" {
+				continue
+			}
 			if name == "95-wg-ingress.yaml" && i.Gateway.Worker != id {
 				continue
 			}
@@ -67,6 +70,12 @@ func (i Inventory) oemFiles(root, id, role string) ([]file, error) {
 			}
 			if !strings.HasPrefix(string(b), "#cloud-config\n") {
 				return nil, errors.New("expected Kairos cloud-config")
+			}
+			if name == "91-imageguard.yaml" {
+				b, err = renderSeed(root, b)
+				if err != nil {
+					return nil, err
+				}
 			}
 			b = []byte(strings.ReplaceAll(string(b), "{{ cluster.apiServerHost }}", i.Cluster.API))
 			if name == "95-wg-ingress.yaml" {
