@@ -1,8 +1,0 @@
-[Unit]
-Description=Check the Pi slot once per boot after OEM provisioning
-
-[Timer]
-OnBootSec=3min
-
-[Install]
-WantedBy=timers.target
