@@ -17,7 +17,7 @@ import (
 	"github.com/sphr2k/platform/projects/homelabctl/internal/inventory"
 )
 
-const edgePin = "fb653969dc4dacdd498ad24dab98fd4aa064c7b9"
+const edgePin = "4a76a86b50c6473b9b832408f3effe7bd3a75c9a"
 const edgeRepo = "ghcr.io/sphr2k/platform/kairos-edge"
 const legacyEdgeRepo = "ghcr.io/sphr2k/incus-ops/kairos-ingress"
 const oldDir = "/var/lib/kairos/upgrade"
