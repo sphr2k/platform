@@ -78,6 +78,12 @@ spec:
                     issuer:
                       pattern: ^https://.+
                       type: string
+                    predicateType:
+                      enum:
+                      - https://sigstore.dev/cosign/sign/v1
+                      - https://k8s.io/promo-tools/promotion/v1
+                      - https://slsa.dev/provenance/v1
+                      type: string
                     publicKeyURL:
                       pattern: ^https://.+
                       type: string

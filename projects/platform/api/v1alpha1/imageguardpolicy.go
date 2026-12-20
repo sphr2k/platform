@@ -38,6 +38,8 @@ type Requirement string
 // +kubebuilder:validation:XValidation:rule="has(self.publicKeyURL) != has(self.issuer)",message="choose one verification method"
 // +kubebuilder:validation:XValidation:rule="!has(self.spkiSHA256) || has(self.publicKeyURL)",message="a key pin requires a URL"
 type TrustTemplate struct {
+	// +kubebuilder:validation:Enum="https://sigstore.dev/cosign/sign/v1";"https://k8s.io/promo-tools/promotion/v1";"https://slsa.dev/provenance/v1"
+	PredicateType string `json:"predicateType,omitempty"`
 	// +kubebuilder:validation:Pattern="^https://.+"
 	Issuer string `json:"issuer,omitempty"`
 	// +kubebuilder:validation:Pattern="^https://.+"
