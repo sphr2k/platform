@@ -3,8 +3,10 @@ package host
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/secretref"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
@@ -63,16 +65,20 @@ type SeedTarget struct {
 	Credentials secretref.Value
 }
 type Inventory struct {
+	Updates struct {
+		SetupWithoutRestore bool `yaml:"setupWithoutRestore"`
+	}
 	Secrets struct{ Providers secretref.Providers }
 	Hosts   struct {
 		Defaults struct{ SSH Settings }
 		Nodes    map[string]Node `yaml:",inline"`
 	}
 	Targets map[string]struct {
-		GitOps  SeedTarget     `yaml:"gitops"`
-		Context string         `yaml:"context"`
-		API     string         `yaml:"apiServerHost"`
-		Other   map[string]any `yaml:",inline"`
+		KubernetesVersion string         `yaml:"kubernetesVersion"`
+		GitOps            SeedTarget     `yaml:"gitops"`
+		Context           string         `yaml:"context"`
+		API               string         `yaml:"apiServerHost"`
+		Other             map[string]any `yaml:",inline"`
 	}
 	Other map[string]any `yaml:",inline"`
 }
@@ -154,6 +160,11 @@ func (i Inventory) seed(id string) ([]byte, error) {
 	s := i.Hosts.Defaults.SSH
 	n := i.Hosts.Nodes[id]
 	files := []any{map[string]any{"path": "/etc/platform-host", "permissions": 384, "content": id}, map[string]any{"path": "/etc/ssh/sshd_config.d/00-platform.conf", "permissions": 420, "content": fmt.Sprintf("Port %d\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n", s.Port)}}
+	topology, err := i.updateConfig(id)
+	if err != nil {
+		return nil, err
+	}
+	files = append(files, map[string]any{"path": "/etc/platform-update.json", "permissions": 384, "content": string(topology)})
 	stage := map[string]any{"name": "Host access", "files": files, "users": map[string]any{s.User: map[string]any{"groups": []string{"admin"}, "ssh_authorized_keys": s.AuthorizedKeys}}}
 	stages := map[string]any{"boot": []any{stage}}
 	if lan := n.Network; lan != nil {
@@ -168,6 +179,38 @@ func (i Inventory) seed(id string) ([]byte, error) {
 	}
 	var buf bytes.Buffer
 	buf.WriteString("#cloud-config\n")
-	err := yaml.NewEncoder(&buf).Encode(doc)
+	err = yaml.NewEncoder(&buf).Encode(doc)
 	return buf.Bytes(), err
+}
+
+func (i Inventory) updateConfig(id string) ([]byte, error) {
+	n, ok := i.Hosts.Nodes[id]
+	if !ok {
+		return nil, bad
+	}
+	minor := i.Targets["k3s"].KubernetesVersion
+	if !hostupdate.ValidMinor(minor) {
+		return nil, bad
+	}
+	t := hostupdate.Topology{Minor: minor, Name: id, Role: n.Role, Model: n.Model, Workers: map[string]string{}}
+	for name, other := range i.Hosts.Nodes {
+		switch other.Role {
+		case "server":
+			if t.Server != "" {
+				return nil, bad
+			}
+			t.Server, t.ServerModel = name, other.Model
+		case "agent":
+			if n.Role == "server" {
+				t.Workers[name] = other.Model
+			}
+		default:
+			return nil, bad
+		}
+	}
+	if t.Server == "" {
+		return nil, bad
+	}
+	t.SetupWithoutRestore = n.Role == "server" && i.Updates.SetupWithoutRestore
+	return json.Marshal(t)
 }

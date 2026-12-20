@@ -43,5 +43,5 @@ func MatchApproval(build, signer Evidence, p Approval) (Release, error) {
 		p.Source != build.Source || p.Run != build.Run || p.Attempt != build.Attempt {
 		return Release{}, blocked
 	}
-	return Release{Image: build.Image, Sequence: p.Sequence}, nil
+	return Release{Image: build.Image, Sequence: p.Sequence, Source: build.Source, ApprovalRun: signer.Run}, nil
 }

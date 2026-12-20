@@ -1,0 +1,57 @@
+package hostupdate
+
+import (
+	"context"
+	"io"
+	"net/http"
+	"regexp"
+	"strconv"
+	"time"
+)
+
+var k3sVersion = regexp.MustCompile(`^v1\.([0-9]+)\.([0-9]+)\+k3s([0-9]+)$`)
+var versionArg = regexp.MustCompile(`(?m)^ARG K3S_VERSION=([^\s]+)$`)
+
+func allowedVersion(old, next string) bool {
+	a, b := k3sVersion.FindStringSubmatch(old), k3sVersion.FindStringSubmatch(next)
+	if a == nil || b == nil {
+		return false
+	}
+	for i := 1; i < len(a); i++ {
+		x, e := strconv.Atoi(a[i])
+		y, f := strconv.Atoi(b[i])
+		if e != nil || f != nil || y < x || i == 1 && y-x > 1 {
+			return false
+		}
+		if y > x {
+			return true
+		}
+	}
+	return true
+}
+
+// Read the version from the immutable build source selected by the verified release.
+func targetVersion(ctx context.Context, r Release) (string, error) {
+	if !commitID.MatchString(r.Source) {
+		return "", blocked
+	}
+	req, err := http.NewRequestWithContext(ctx, "GET", "https://raw.githubusercontent.com/sphr2k/platform/"+r.Source+"/projects/kairos/Dockerfile", nil)
+	if err != nil {
+		return "", err
+	}
+	resp, err := (&http.Client{Timeout: 15 * time.Second}).Do(req)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
+	m := versionArg.FindAllSubmatch(data, -1)
+	if err != nil || resp.StatusCode != 200 || len(data) > 65536 || len(m) != 1 || !k3sVersion.Match(m[0][1]) {
+		return "", blocked
+	}
+	return string(m[0][1]), nil
+}
+
+var minorPattern = regexp.MustCompile(`^1\.[1-9][0-9]*$`)
+
+func ValidMinor(s string) bool { return minorPattern.MatchString(s) }

@@ -1,38 +1,38 @@
-name: Approve Kairos OS update
+name: Approve paired Kairos release
 on:
   workflow_dispatch:
     inputs:
-      variant:
-        type: choice
-        options: [generic, rpi4]
-        required: true
-      digest:
-        description: Signed OCI digest including sha256 prefix
-        type: string
-        required: true
-      source:
-        description: Full source commit of the Kairos build
-        type: string
-        required: true
-      run-id:
-        description: Producer workflow run ID
-        type: string
-        required: true
-      attempt:
-        description: Attested run attempt
-        type: string
-        required: true
+      source: {description: Common main commit, type: string, required: true}
+      generic-digest: {type: string, required: true}
+      generic-run-id: {type: string, required: true}
+      generic-attempt: {type: string, required: true}
+      rpi4-digest: {type: string, required: true}
+      rpi4-run-id: {type: string, required: true}
+      rpi4-attempt: {type: string, required: true}
 permissions: {}
 jobs:
-  approve:
+  generic:
     permissions:
       contents: read
       packages: write
       id-token: write
     uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@0010d55d94889d21cd67844c72f537513688aa07
     with:
-      variant: ${{ inputs.variant }}
-      digest: ${{ inputs.digest }}
+      variant: generic
+      digest: ${{ inputs.generic-digest }}
       source: ${{ inputs.source }}
-      run-id: ${{ inputs.run-id }}
-      attempt: ${{ inputs.attempt }}
+      run-id: ${{ inputs.generic-run-id }}
+      attempt: ${{ inputs.generic-attempt }}
+  rpi4:
+    needs: generic
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@0010d55d94889d21cd67844c72f537513688aa07
+    with:
+      variant: rpi4
+      digest: ${{ inputs.rpi4-digest }}
+      source: ${{ inputs.source }}
+      run-id: ${{ inputs.rpi4-run-id }}
+      attempt: ${{ inputs.rpi4-attempt }}

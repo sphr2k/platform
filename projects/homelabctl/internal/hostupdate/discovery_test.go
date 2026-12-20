@@ -20,7 +20,7 @@ func TestDiscoverApprovals(t *testing.T) {
 		if releases[ref] == 0 {
 			return Release{}, blocked
 		}
-		return Release{ref, releases[ref]}, nil
+		return Release{Image: ref, Sequence: releases[ref]}, nil
 	}
 	pick := func() (Release, error) { return choose(t.Context(), repo, runs, resolve, verify) }
 	if got, err := pick(); err != nil || got.Image != repo+"@"+b || calls != 2 {

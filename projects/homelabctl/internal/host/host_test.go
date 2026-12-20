@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/secretref"
+	"go.yaml.in/yaml/v3"
 	"os"
 	"strings"
 	"testing"
@@ -50,7 +51,7 @@ func TestBootstrapIsolation(t *testing.T) {
 
 func TestInventoryAndSeed(t *testing.T) {
 	text := `targets:
-  k3s: {apiServerHost: 192.168.10.1, context: test}
+  k3s: {apiServerHost: 192.168.10.1, context: test, kubernetesVersion: "1.34"}
 secrets:
   providers:
     lab: {type: doppler, project: example, config: dev}
@@ -119,5 +120,21 @@ hosts:
 		if _, err := load(bad); err == nil {
 			t.Fatal("accepted invalid inventory")
 		}
+	}
+}
+
+func TestUpdateConfigFromRoles(t *testing.T) {
+	var i Inventory
+	if err := yaml.Unmarshal([]byte("targets: {k3s: {kubernetesVersion: '1.34'}}"), &i); err != nil {
+		t.Fatal(err)
+	}
+	i.Hosts.Nodes = map[string]Node{"central": {Role: "server", Model: "generic"}, "east": {Role: "agent", Model: "generic"}, "west": {Role: "agent", Model: "rpi4"}}
+	s, err := i.updateConfig("central")
+	if err != nil || !strings.Contains(string(s), `"east":"generic"`) || !strings.Contains(string(s), `"west":"rpi4"`) {
+		t.Fatal(string(s), err)
+	}
+	w, err := i.updateConfig("west")
+	if err != nil || !strings.Contains(string(w), `"Server":"central"`) || strings.Contains(string(w), "east") {
+		t.Fatal(string(w), err)
 	}
 }
