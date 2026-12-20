@@ -54,6 +54,9 @@ func (i Inventory) files(root, id string) ([]file, error) {
 			if !filename.MatchString(name) || seen[name] || !e.Type().IsRegular() {
 				return nil, errors.New("invalid or duplicate managed OEM filename")
 			}
+			if name == "95-wg-ingress.yaml" && i.Gateway.Worker != id {
+				continue
+			}
 			seen[name] = true
 			b, err := os.ReadFile(filepath.Join(path, name))
 			if err != nil {
@@ -63,7 +66,10 @@ func (i Inventory) files(root, id string) ([]file, error) {
 				return nil, errors.New("expected Kairos cloud-config")
 			}
 			b = []byte(strings.ReplaceAll(string(b), "{{ cluster.apiServerHost }}", i.Cluster.API))
-			if strings.Contains(string(b), "{{ cluster.") {
+			if name == "95-wg-ingress.yaml" {
+				b = []byte(strings.NewReplacer("{{ gateway.publicIPv4 }}", i.Gateway.Public, "{{ gateway.workerAddress }}", i.Gateway.Address).Replace(string(b)))
+			}
+			if strings.Contains(string(b), "{{ cluster.") || strings.Contains(string(b), "{{ gateway.") {
 				return nil, bad
 			}
 			result = append(result, file{name, b})
@@ -190,14 +196,18 @@ func (i Inventory) reconcile(ctx context.Context, id, op string, desired []file,
 	if invocation != "" && pending == invocation {
 		fmt.Fprintln(w, "restart required", service, "(previous OEM change)")
 	}
+	desired, topologyDrift, err := i.updateTopology(id, desired, run)
+	if err != nil {
+		return err
+	}
 	var changes []file
 	for _, f := range desired {
 		path := "/oem/" + f.name
-		out, err := run("test ! -L "+path+"; if test -f "+path+"; then sha256sum "+path+"; else echo absent; fi", nil)
+		out, err := remoteHash(run, path)
 		if err != nil {
 			return err
 		}
-		if out == fmt.Sprintf("%x  %s", sha256.Sum256(f.data), path) {
+		if out == fmt.Sprintf("%x  %s", sha256.Sum256(f.data), path) && !(topologyDrift && f.name == topologyStage) {
 			fmt.Fprintln(w, "unchanged", path)
 			continue
 		}

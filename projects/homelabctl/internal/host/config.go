@@ -67,7 +67,14 @@ type Inventory struct {
 		Defaults struct{ SSH Settings }
 		Nodes    map[string]Node `yaml:",inline"`
 	}
-	Other map[string]any `yaml:",inline"`
+	Gateway struct {
+		Worker  string
+		Address string `yaml:"workerAddress"`
+		Public  string `yaml:"publicIPv4"`
+	}
+	Edge, Auth  map[string]any
+	ExternalDNS map[string]any `yaml:"externalDNS"`
+	Other       map[string]any `yaml:",inline"`
 }
 
 var label = regexp.MustCompile("^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
@@ -168,6 +175,17 @@ func (i Inventory) validate() error {
 		for _, r := range refs {
 			if err := i.Secrets.Providers.Check(r); err != nil {
 				return err
+			}
+		}
+	}
+	if g := i.Gateway; g.Worker != "" {
+		if i.Hosts.Nodes[g.Worker].Role != "agent" {
+			return bad
+		}
+		for _, v := range []string{g.Public, g.Address} {
+			a, err := netip.ParseAddr(v)
+			if err != nil || !a.Is4() || !a.IsGlobalUnicast() {
+				return bad
 			}
 		}
 	}
