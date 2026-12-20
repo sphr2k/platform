@@ -1,0 +1,201 @@
+package hostupdate
+
+import (
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"runtime"
+	"strings"
+	"syscall"
+	"time"
+)
+
+const stateDir = "/usr/local/var/lib/platform-update"
+const slot = "/run/initramfs/cos-state/cOS/active.img"
+
+func readValue(path string) string {
+	data, err := os.ReadFile(path)
+	if err != nil {
+		return ""
+	}
+	return strings.TrimSpace(string(data))
+}
+
+func observeSlot() (Boot, error) {
+	var boot Boot
+	boot.ID = readValue("/proc/sys/kernel/random/boot_id")
+	boot.Active = strings.Contains(" "+readValue("/proc/cmdline")+" ", " root=LABEL=COS_ACTIVE ")
+	if !boot.Active || !bootID.MatchString(boot.ID) {
+		return boot, blocked
+	}
+	f, err := os.Open(slot)
+	if err != nil {
+		return boot, err
+	}
+	defer f.Close()
+	h := sha256.New()
+	n, err := io.Copy(h, f)
+	if err != nil || n == 0 {
+		return boot, blocked
+	}
+	boot.SlotHash = hex.EncodeToString(h.Sum(nil))
+	return boot, nil
+}
+
+func healthyServer(ctx context.Context, id string) error {
+	if err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "k3s.service").Run(); err != nil {
+		return blocked
+	}
+	query := func(args ...string) (string, error) {
+		data, err := exec.CommandContext(ctx, "k3s", append([]string{"kubectl", "--request-timeout=10s", "get"}, args...)...).Output()
+		return strings.TrimSpace(string(data)), err
+	}
+	ready, err := query("--raw=/readyz")
+	if err != nil || ready != "ok" {
+		return blocked
+	}
+	node := readValue("/etc/platform-host")
+	if node == "" || strings.HasPrefix(node, "-") {
+		return blocked
+	}
+	status, err := query("node", node, "-o", `jsonpath={.status.nodeInfo.bootID}/{.status.conditions[?(@.type=="Ready")].status}`)
+	if err != nil || status != id+"/True" {
+		return blocked
+	}
+	return nil
+}
+
+// A successful external restore drill is recorded by the operator on the
+// server. It names both the installed release and the exact proposed target.
+type restoreProof struct {
+	Installed, Target, ArchiveSHA256 string
+	Snapshot, Verified               time.Time
+}
+
+func (p restoreProof) permits(now time.Time, installed, target string) bool {
+	return p.Installed == installed && p.Target == target && hash.MatchString(p.ArchiveSHA256) && !p.Snapshot.After(p.Verified) && !p.Verified.After(now) && now.Sub(p.Snapshot) <= 24*time.Hour
+}
+
+func eligibleServer(now time.Time, installed, target string) error {
+	zone, err := time.LoadLocation("Europe/Berlin")
+	if err != nil || now.In(zone).Hour() != 3 {
+		return errors.New("outside the 03:00 Europe/Berlin maintenance hour")
+	}
+	var proof restoreProof
+	if json.Unmarshal([]byte(readValue(stateDir+"/restore.json")), &proof) != nil || !proof.permits(now, installed, target) {
+		return errors.New("a fresh restore record for this exact transition is required")
+	}
+	return nil
+}
+
+// ServerUpdate is restricted to the local Pi. There is deliberately no
+// implicit initialization and no worker reboot path.
+func ServerUpdate(ctx context.Context, mode, baseline string) error {
+	if runtime.GOOS != "linux" || runtime.GOARCH != "arm64" || os.Geteuid() != 0 || !strings.Contains("\n"+readValue("/etc/kairos-release")+"\n", "\nKAIROS_MODEL=\"rpi4\"\n") {
+		return blocked
+	}
+	for _, p := range []string{"/run/cos/live_mode", "/run/cos/recovery_mode", "/var/lib/incus"} {
+		if _, err := os.Lstat(p); !os.IsNotExist(err) {
+			return blocked
+		}
+	}
+	for _, p := range []string{"/usr/local", "/var/lib/rancher", "/run/initramfs/cos-state"} {
+		if err := exec.CommandContext(ctx, "mountpoint", "-q", p).Run(); err != nil {
+			return blocked
+		}
+	}
+	if err := os.MkdirAll(stateDir, 0700); err != nil {
+		return err
+	}
+	info, err := os.Lstat(stateDir)
+	if err != nil || !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != 0 {
+		return blocked
+	}
+	lock, err := os.OpenFile(stateDir+"/lock", os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	path := filepath.Join(stateDir, "state.json")
+	if mode == "initialize" {
+		if _, err = os.Lstat(path); !os.IsNotExist(err) || !strings.Contains(baseline, "-rpi4@") {
+			return blocked
+		}
+		current, err := Verify(ctx, baseline)
+		if err != nil {
+			return err
+		}
+		boot, err := observeSlot()
+		if err != nil {
+			return err
+		}
+		if err = healthyServer(ctx, boot.ID); err != nil {
+			return err
+		}
+		return (Journal{Installed: current, SlotHash: boot.SlotHash}).Save(path)
+	}
+	j, err := Load(path)
+	if err != nil {
+		return err
+	}
+	if !strings.Contains(j.Installed.Image, "-rpi4@") {
+		return blocked
+	}
+	if mode == "confirm" {
+		if j.Pending == nil {
+			return nil
+		}
+		boot, err := observeSlot()
+		if err != nil {
+			return err
+		}
+		if err = healthyServer(ctx, boot.ID); err != nil {
+			return err
+		}
+		boot.NodeReady, boot.ServiceReady, boot.APIReady = true, true, true
+		done, err := j.Confirm("server", boot)
+		if err != nil {
+			return err
+		}
+		return done.Save(path)
+	}
+	if mode != "apply" || j.Pending != nil {
+		return blocked
+	}
+	target, err := Discover(ctx, "rpi4")
+	if err != nil {
+		return err
+	}
+	if target.Sequence <= j.Installed.Sequence || target.Image == j.Installed.Image {
+		return nil
+	}
+	fmt.Printf("Verified %s approval=%d\n", target.Image, target.Sequence)
+	step := transition{
+		observe: observeSlot,
+		eligible: func(r Release) error {
+			if err := eligibleServer(time.Now(), j.Installed.Image, r.Image); err != nil {
+				return err
+			}
+			return healthyServer(ctx, readValue("/proc/sys/kernel/random/boot_id"))
+		},
+		save: func(next Journal) error { return next.Save(path) },
+		dryRun: func(ctx context.Context, ref string) error {
+			return exec.CommandContext(ctx, "kairos-agent", "upgrade", "--dry-run", "--source", "oci:"+ref).Run()
+		},
+		stage: func(ctx context.Context, ref string) error {
+			return exec.CommandContext(ctx, "kairos-agent", "upgrade", "--source", "oci:"+ref).Run()
+		},
+		reboot: func() error { return exec.CommandContext(ctx, "systemctl", "reboot", "--no-block").Run() },
+	}
+	return step.prepare(ctx, j, target)
+}

@@ -429,3 +429,40 @@ Secrets, and creates the root Application last. The root follows the branch.
 An existing root blocks writes. After handoff use normal GitOps. If the
 initial rollout exceeds its timeout, inspect the failed phase before retrying.
 This command never renders or deploys with Kluctl.
+
+### Discover signed Kairos approvals
+
+`platformctl host discover-update rpi4` (or `generic`) uses the last 30
+successful main builds of the model's workflow. As in the previous Kairos
+updater, candidate tags locate immutable digests. Only verified build and
+deployment attestations qualify. The highest signed sequence wins. Conflicting
+digests with the same sequence, cancellation and absence of a verified
+approval fail closed. Discovery does not change the active slot.
+
+### Local Pi update lifecycle
+
+The local root command `platformctl host server-update` runs only on a
+persistent rpi4 active slot with no Incus installation. It needs the pinned
+verifiers on PATH and an exclusive lock in
+`/usr/local/var/lib/platform-update` (root, 0700).
+
+* `initialize INSTALLED_IMAGE` is a one-time operator action. Independently
+  verify which digest booted before invoking it. The CLI checks the signed
+  approval and records the active slot hash. An unsigned initial installation
+  needs a separate baseline approval. Never initialize against a future image.
+* `apply` discovers candidates and requires a newer signed deployment sequence.
+  A trusted operator records the result of an external restore drill in
+  `restore.json` in the state directory. Set `Installed` and `Target` to the
+  full digest references, `ArchiveSHA256` to the lowercase archive checksum,
+  and `Snapshot` and `Verified` to the respective UTC RFC3339 timestamps.
+  The record is operator evidence. The host cannot independently read or
+  revalidate the external backup. The snapshot may be at most 24 hours old.
+  Staging and reboot require the 03:00 Europe/Berlin maintenance hour, a
+  healthy API and a Ready node on this boot. Use a timeout long enough to
+  stage the full image. A pending attempt blocks another installation.
+* `confirm` runs after reboot. It confirms the new boot ID and slot hash,
+  k3s service, local node readiness and API health. Investigate interrupted
+  transitions or fallback boots before any further writes.
+
+These commands do not enable timers. Workers need an independent drain
+procedure and cannot run the server command.
