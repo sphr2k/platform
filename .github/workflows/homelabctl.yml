@@ -4,12 +4,12 @@ on:
   pull_request:
     paths:
       - .github/workflows/homelabctl.yml
-      - projects/homelabctl/**
+      - projects/platform/**
   push:
     branches: [main]
     paths:
       - .github/workflows/homelabctl.yml
-      - projects/homelabctl/**
+      - projects/platform/**
 
 concurrency:
   group: homelabctl-${{ github.ref }}
@@ -18,16 +18,36 @@ concurrency:
 permissions: {}
 
 jobs:
+  changes:
+    permissions:
+      contents: read
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@8ac7149389e181d660a93f2ede23aca7689bef78
+    with:
+      directory: projects/platform
+      products: >-
+        [{"name":"platformctl","target":"./cmd/platformctl",
+          "platforms":["linux/amd64","linux/arm64","darwin/amd64","darwin/arm64"],
+          "inputs":[".github/workflows/homelabctl.yml","projects/platform/.golangci.yml"]}]
+  checks:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.check), 'platformctl') && !contains(fromJSON(needs.changes.outputs.build), 'platformctl')
+    permissions:
+      contents: read
+    uses: sphr2k/ci/.github/workflows/go-check.yml@8ac7149389e181d660a93f2ede23aca7689bef78
+    with:
+      directory: projects/platform
   cli:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.build), 'platformctl')
     permissions:
       actions: read
       contents: write
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@19a79ba53f6f88cbb4dadeb8f00a5fad97d89c38
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@8ac7149389e181d660a93f2ede23aca7689bef78
     with:
       binary: platformctl
-      directory: projects/homelabctl
-      target: ./cmd/homelabctl
+      directory: projects/platform
+      target: ./cmd/platformctl
       publish-candidate: ${{ github.ref == 'refs/heads/main' }}
