@@ -23,8 +23,8 @@ type Snapshot struct {
 
 // Validate recomputes the compiled policy digest at the host boundary.
 func (s Snapshot) Validate() error {
-	if s.UID == "" || s.Generation < 1 || s.Spec.Mode != "audit" {
-		return errors.New("expected an identified audit policy")
+	if s.UID == "" || s.Generation < 1 || (s.Spec.Mode != "audit" && s.Spec.Mode != "enforce") {
+		return errors.New("expected an identified image policy")
 	}
 	p, err := Compile(s.Spec)
 	if err != nil {
@@ -55,7 +55,7 @@ func Load(path string) (Snapshot, error) {
 	return s, nil
 }
 
-// Store replaces only a complete audit snapshot. The caller serializes writes.
+// Store replaces only a complete policy snapshot. The caller serializes writes.
 func (s Snapshot) Store(path string, previous Revision) error {
 	if err := s.Validate(); err != nil {
 		return err

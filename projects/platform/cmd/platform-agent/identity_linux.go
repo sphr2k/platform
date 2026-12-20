@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/verify"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
+	"io"
 	"os"
 	"time"
 
@@ -13,8 +14,19 @@ import (
 	"google.golang.org/grpc/credentials/insecure"
 )
 
-// Identity resolution is local. Only the explicit audit command contacts registries.
+// Identity resolution is local. Verification can contact public registries.
 func inspectIdentity(id string, audit bool) error {
+	var snapshot imageguard.Snapshot
+	if audit {
+		var err error
+		snapshot, err = imageguard.Load(policyPath)
+		if err != nil {
+			return err
+		}
+	}
+	return inspectWithPolicy(id, snapshot, os.Stdout)
+}
+func inspectWithPolicy(id string, snapshot imageguard.Snapshot, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 	conn, err := grpc.NewClient("unix:///run/k3s/containerd/containerd.sock", grpc.WithTransportCredentials(insecure.NewCredentials()))
@@ -26,12 +38,8 @@ func inspectIdentity(id string, audit bool) error {
 	if err != nil {
 		return err
 	}
-	if !audit {
-		return json.NewEncoder(os.Stdout).Encode(img)
-	}
-	snapshot, err := imageguard.Load("/var/lib/rancher/platform-agent/imageguard.json")
-	if err != nil {
-		return err
+	if snapshot.UID == "" {
+		return json.NewEncoder(out).Encode(img)
 	}
 	policy, err := imageguard.Compile(snapshot.Spec)
 	if err != nil {
@@ -47,7 +55,7 @@ func inspectIdentity(id string, audit bool) error {
 	if err != nil {
 		return err
 	}
-	return json.NewEncoder(os.Stdout).Encode(struct {
+	return json.NewEncoder(out).Encode(struct {
 		Image    identity.Image
 		Policy   string
 		Decision string
