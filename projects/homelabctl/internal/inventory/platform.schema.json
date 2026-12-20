@@ -171,6 +171,7 @@
       "required": ["role", "model", "architecture", "address", "image", "k3s"],
       "properties": {
         "role": {"enum": ["control-plane", "worker"]},
+        "persistentGiB": {"type": "integer", "minimum": 64, "maximum": 512},
         "model": {"enum": ["generic", "rpi4"]},
         "architecture": {"enum": ["amd64", "arm64"]},
         "address": {"type": "string", "format": "ipv4"},
@@ -197,7 +198,7 @@
         }
       },
       "if": {"properties": {"role": {"const": "control-plane"}}},
-      "then": {"properties": {"k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
+      "then": {"properties": {"persistentGiB": false, "k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
       "else": {"properties": {"k3s": {"maxProperties": 1}}}
     }
   }
