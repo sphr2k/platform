@@ -50,8 +50,17 @@ func TestBootstrapIsolation(t *testing.T) {
 }
 
 func TestInventoryAndSeed(t *testing.T) {
-	text := `targets:
-  k3s: {apiServerHost: 192.168.10.1, context: test, kubernetesVersion: "1.34"}
+	text := `platform:
+  os: {distribution: kairos, version: "4.7"}
+  kubernetes: {distribution: k3s, version: "1.34"}
+  updates:
+    enabled: true
+    maintenanceWindow: {timezone: Europe/Berlin, controlPlane: "03:00", worker: "04:00"}
+cluster:
+  name: lab
+  apiServerHost: 192.168.10.1
+  context: test
+  gitops: {repository: "https://example.org/repo", revision: main}
 secrets:
   providers:
     lab: {type: doppler, project: example, config: dev}
@@ -62,7 +71,7 @@ hosts:
       port: 22
       authorizedKeys: ["ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA"]
   pi:
-    role: server
+    role: control-plane
     model: rpi4
     architecture: arm64
     address: 192.168.10.1
@@ -92,7 +101,7 @@ hosts:
 	if bytes.Contains(seed, []byte(".network")) {
 		t.Fatal("unexpected static network")
 	}
-	static := strings.Replace(text, "    role: server", "    network: {mac: '02:00:00:00:00:01', prefix: 24, gateway: 192.168.10.254, dns: 192.168.10.254}\n    role: server", 1)
+	static := strings.Replace(text, "    role: control-plane", "    network: {mac: '02:00:00:00:00:01', prefix: 24, gateway: 192.168.10.254, dns: 192.168.10.254}\n    role: control-plane", 1)
 	inv, err := load(static)
 	if err != nil {
 		t.Fatal(err)
@@ -125,7 +134,7 @@ hosts:
 
 func TestUpdateConfigFromRoles(t *testing.T) {
 	var i Inventory
-	if err := yaml.Unmarshal([]byte("targets: {k3s: {kubernetesVersion: '1.34'}}"), &i); err != nil {
+	if err := yaml.Unmarshal([]byte("platform: {kubernetes: {version: '1.34'}}"), &i); err != nil {
 		t.Fatal(err)
 	}
 	i.Hosts.Nodes = map[string]Node{"central": {Role: "server", Model: "generic"}, "east": {Role: "agent", Model: "generic"}, "west": {Role: "agent", Model: "rpi4"}}

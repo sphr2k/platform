@@ -83,10 +83,9 @@ func (p restoreProof) permits(now time.Time, installed, target string) bool {
 	return p.Installed == installed && p.Target == target && hash.MatchString(p.ArchiveSHA256) && !p.Snapshot.After(p.Verified) && !p.Verified.After(now) && now.Sub(p.Snapshot) <= 24*time.Hour
 }
 
-func eligibleServer(now time.Time, installed, target string, setup bool) error {
-	zone, err := time.LoadLocation("Europe/Berlin")
-	if err != nil || now.In(zone).Hour() != 3 {
-		return errors.New("outside the 03:00 Europe/Berlin maintenance hour")
+func (t Topology) eligibleServer(now time.Time, installed, target string, setup bool) error {
+	if !t.Updates.Window.Contains(now, true) {
+		return errors.New("outside control plane maintenance hour")
 	}
 	if setup {
 		return nil
@@ -192,13 +191,16 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	if j.Pending != nil {
 		return blocked
 	}
+	if !t.Updates.Enabled {
+		return nil
+	}
 	if mode == "coordinate" && t.Role != "server" || mode == "request" && t.Role != "agent" {
 		return nil
 	}
 	if mode != "coordinate" && mode != "request" && mode != "apply" {
 		return blocked
 	}
-	if mode == "apply" && (t.Role == "server" && !window(time.Now(), 3) || t.Role == "agent" && !window(time.Now(), 4)) {
+	if mode == "apply" && (t.Role == "server" && !t.Updates.Window.Contains(time.Now(), true) || t.Role == "agent" && !t.Updates.Window.Contains(time.Now(), false)) {
 		return nil
 	}
 	if err = t.healthy(ctx, readValue("/proc/sys/kernel/random/boot_id")); err != nil {
@@ -215,7 +217,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	if target.Sequence <= j.Installed.Sequence || target.Image == j.Installed.Image {
 		return nil
 	}
-	version, e := targetVersion(ctx, target)
+	version, e := targetVersion(ctx, target, t.KairosMinor)
 	local, e2 := t.node(ctx, t.Name)
 	if e != nil || e2 != nil || !strings.HasPrefix(version, "v"+t.Minor+".") || !allowedVersion(local.Status.NodeInfo.KubeletVersion, version) {
 		return blocked
@@ -232,7 +234,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 		}
 	}
 	if mode == "request" {
-		if !window(time.Now(), 4) {
+		if !t.Updates.Window.Contains(time.Now(), false) {
 			return blocked
 		}
 		return t.request(ctx, targets[t.ServerModel], target)
@@ -245,7 +247,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 				if err := t.workerGate(ctx, targets[t.ServerModel], r); err != nil {
 					return err
 				}
-			} else if err := eligibleServer(time.Now(), j.Installed.Image, r.Image, t.SetupWithoutRestore); err != nil {
+			} else if err := t.eligibleServer(time.Now(), j.Installed.Image, r.Image, t.SetupWithoutRestore); err != nil {
 				return err
 			}
 			return t.healthy(ctx, readValue("/proc/sys/kernel/random/boot_id"))

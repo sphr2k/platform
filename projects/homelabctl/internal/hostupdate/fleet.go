@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/inventory"
 	"os/exec"
 	"regexp"
 	"strings"
@@ -13,6 +14,8 @@ import (
 // Topology is generated from the private inventory. Models choose artifacts,
 // roles choose privileges and sequencing.
 type Topology struct {
+	KairosMinor                                   string
+	Updates                                       inventory.Updates
 	Name, Role, Model, Server, ServerModel, Minor string
 	Workers                                       map[string]string
 	SetupWithoutRestore                           bool
@@ -129,10 +132,6 @@ func (t Topology) publish(ctx context.Context, r Release) error {
 	}
 	return t.annotate(ctx, n, "confirmed", encoded(n.proof(r)))
 }
-func window(now time.Time, h int) bool {
-	zone, e := time.LoadLocation("Europe/Berlin")
-	return e == nil && now.In(zone).Hour() == h
-}
 func pair(ctx context.Context) (map[string]Release, error) {
 	a, e := Discover(ctx, "generic")
 	if e != nil {
@@ -158,7 +157,7 @@ func (t Topology) workerGate(ctx context.Context, server, worker Release) error 
 		return e
 	}
 	var p permit
-	if !window(time.Now(), 4) || w.Status.NodeInfo.BootID != readValue("/proc/sys/kernel/random/boot_id") || json.Unmarshal([]byte(cp.Metadata.Annotations[prefix+"permit"]), &p) != nil || !p.allows(cp, w, server, worker, time.Now()) {
+	if !t.Updates.Window.Contains(time.Now(), false) || w.Status.NodeInfo.BootID != readValue("/proc/sys/kernel/random/boot_id") || json.Unmarshal([]byte(cp.Metadata.Annotations[prefix+"permit"]), &p) != nil || !p.allows(cp, w, server, worker, time.Now()) {
 		return blocked
 	}
 	return nil
@@ -232,7 +231,7 @@ func (t Topology) coordinate(ctx context.Context, installed Release, targets map
 	if grant.UID != "" {
 		return blocked
 	}
-	if !window(time.Now(), 4) {
+	if !t.Updates.Window.Contains(time.Now(), false) {
 		return nil
 	}
 	for id, m := range t.Workers {
@@ -251,7 +250,7 @@ func (t Topology) coordinate(ctx context.Context, installed Release, targets map
 			return e
 		}
 		fresh, e := t.node(ctx, id)
-		if e != nil || !fresh.ready() || !fresh.Spec.Unschedulable || fresh.Metadata.Labels[ownerKey] != n.Status.NodeInfo.BootID || fresh.proof(target) != n.proof(target) || !window(time.Now(), 4) || t.network(ctx) != nil {
+		if e != nil || !fresh.ready() || !fresh.Spec.Unschedulable || fresh.Metadata.Labels[ownerKey] != n.Status.NodeInfo.BootID || fresh.proof(target) != n.proof(target) || !t.Updates.Window.Contains(time.Now(), false) || t.network(ctx) != nil {
 			return blocked
 		}
 		latest, e := t.node(ctx, t.Name)

@@ -68,7 +68,7 @@ func (i Inventory) private(ctx context.Context, n Node, get secretref.Lookup) ([
 		return string(b), err
 	}
 	token := n.K3s.AgentToken
-	cfg := map[string]any{"server": "https://" + i.Targets["k3s"].API + ":6443"}
+	cfg := map[string]any{"server": "https://" + i.Cluster.API + ":6443"}
 	if n.Role == "server" {
 		token = n.K3s.ServerToken
 		issuer, client, err := i.oidc(ctx, n, get)

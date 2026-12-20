@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"regexp"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -31,7 +32,7 @@ func allowedVersion(old, next string) bool {
 }
 
 // Read the version from the immutable build source selected by the verified release.
-func targetVersion(ctx context.Context, r Release) (string, error) {
+func targetVersion(ctx context.Context, r Release, kairosMinor string) (string, error) {
 	if !commitID.MatchString(r.Source) {
 		return "", blocked
 	}
@@ -45,6 +46,15 @@ func targetVersion(ctx context.Context, r Release) (string, error) {
 	}
 	defer resp.Body.Close()
 	data, err := io.ReadAll(io.LimitReader(resp.Body, 65537))
+	pins := regexp.MustCompile(`quay.io/kairos/kairos-init:v([0-9]+[.][0-9]+[.][0-9]+)@sha256:`).FindAllSubmatch(data, -1)
+	if len(pins) == 0 || kairosMinor == "" {
+		return "", blocked
+	}
+	for _, pin := range pins {
+		if !strings.HasPrefix(string(pin[1]), kairosMinor+".") {
+			return "", blocked
+		}
+	}
 	m := versionArg.FindAllSubmatch(data, -1)
 	if err != nil || resp.StatusCode != 200 || len(data) > 65536 || len(m) != 1 || !k3sVersion.Match(m[0][1]) {
 		return "", blocked

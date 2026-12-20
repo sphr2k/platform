@@ -41,7 +41,7 @@ func KubeconfigCommand(root, config *string) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			output = filepath.Join(home, ".kube", "projects", i.Targets["k3s"].Context+".yaml")
+			output = filepath.Join(home, ".kube", "projects", i.Cluster.Context+".yaml")
 		}
 		if err := saveConfig(output, data); err != nil {
 			return err
@@ -54,7 +54,7 @@ func KubeconfigCommand(root, config *string) *cobra.Command {
 }
 
 func (i Inventory) kubeconfig(ctx context.Context, ca []byte, get secretref.Lookup) ([]byte, error) {
-	target := i.Targets["k3s"]
+	target := i.Cluster
 	name := target.Context
 	block, rest := pem.Decode(ca)
 	if !label.MatchString(name) || block == nil || block.Type != "CERTIFICATE" || !bytes.HasPrefix(bytes.TrimSpace(ca), []byte("-----BEGIN CERTIFICATE-----")) || len(bytes.TrimSpace(rest)) != 0 {

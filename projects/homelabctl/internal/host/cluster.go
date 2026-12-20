@@ -97,7 +97,7 @@ func (i Inventory) seedCluster(ctx context.Context, id string, n Node, dir, sha 
 	if n.Role != "server" {
 		return errors.New("cluster seeds require the server")
 	}
-	t := i.Targets["k3s"].GitOps
+	t := i.Cluster.GitOps
 	if err := i.Secrets.Providers.Check(t.Credentials); err != nil {
 		return err
 	}
