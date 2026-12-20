@@ -87,6 +87,10 @@ spec:
                     publicKeyURL:
                       pattern: ^https://.+
                       type: string
+                    sourceRef:
+                      type: string
+                    sourceRepository:
+                      type: string
                     spkiSHA256:
                       pattern: ^[a-f0-9]{64}$
                       type: string

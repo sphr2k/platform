@@ -36,3 +36,19 @@ func TestCompile(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestGitHubSourceConstraints(t *testing.T) {
+	template := api.TrustTemplate{Issuer: "https://token.actions.githubusercontent.com", TrustRoot: "github", PredicateType: "https://slsa.dev/provenance/v1", TransparencyLog: "disabled", CertificateTransparency: "disabled", SourceRepository: "org/source", SourceRef: "refs/heads/main"}
+	if !validTrust(template) {
+		t.Fatal("valid signed timestamp policy rejected")
+	}
+	template.SourceRepository = ""
+	if validTrust(template) {
+		t.Fatal("accepted shared workflow without caller constraint")
+	}
+	template.SourceRepository = "org/source"
+	template.TrustRoot = "sigstore"
+	if validTrust(template) {
+		t.Fatal("ignored caller constraint")
+	}
+}

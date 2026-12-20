@@ -6,6 +6,7 @@ import (
 	"crypto"
 	"crypto/sha256"
 	"crypto/x509"
+	_ "embed"
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
@@ -27,6 +28,13 @@ import (
 	"github.com/sigstore/sigstore/pkg/signature"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 )
+
+// TUF bootstrap metadata from cli/cli v2.108.0,
+// pkg/cmd/attestation/verification/embed/tuf-repo.github.com/root.json.
+// The TUF client rotates this initial root before loading current trust material.
+//
+//go:embed github-root.json
+var githubRoot []byte
 
 const sign = "https://sigstore.dev/cosign/sign/v1"
 
@@ -60,11 +68,24 @@ func (v Verifier) Check(ctx context.Context, p imageguard.Policy, repo, digest s
 		return "", errors.New("no matching rule")
 	}
 	trust := rule.Trust
-	if trust.TrustRoot != "" && trust.TrustRoot != "sigstore" {
+	if trust.TrustRoot == "github" {
+		if trust.SourceRepository == "" || trust.SourceRef == "" || trust.PredicateType != "https://slsa.dev/provenance/v1" {
+			return "", errors.New("missing GitHub source constraints")
+		}
+		v.Root, err = root.FetchTrustedRootWithOptions(tuf.DefaultOptions().WithContext(ctx).WithCachePath(filepath.Join(v.Cache, "github")).WithRepositoryBaseURL("https://tuf-repo.github.com").WithRoot(githubRoot))
+		if err != nil {
+			return "", err
+		}
+	} else if trust.TrustRoot != "" && trust.TrustRoot != "sigstore" {
 		return "", errors.New("unsupported trust root")
 	}
 	registry := []oci.Option{oci.WithRemoteOptions(remote.WithAuth(authn.Anonymous), remote.WithContext(ctx))}
 	opts := cosign.CheckOpts{TrustedMaterial: v.Root, RegistryClientOpts: registry, MaxWorkers: 2, Offline: true, IgnoreTlog: trust.TransparencyLog == "disabled", IgnoreSCT: trust.CertificateTransparency == "disabled"}
+	if trust.TrustRoot == "github" {
+		opts.UseSignedTimestamps = true
+		opts.CertGithubWorkflowRepository = trust.SourceRepository
+		opts.CertGithubWorkflowRef = trust.SourceRef
+	}
 	if trust.PublicKeyURL != "" {
 		opts.SigVerifier, err = v.key(ctx, trust.PublicKeyURL, trust.SPKISHA256)
 		if err != nil {

@@ -27,6 +27,18 @@ var githubRepo = regexp.MustCompile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 var workflowFile = regexp.MustCompile("^[A-Za-z0-9_.-]+[.]ya?ml$")
 
 func validTrust(t api.TrustTemplate) bool {
+	switch t.TrustRoot {
+	case "github":
+		if t.Issuer != "https://token.actions.githubusercontent.com" || !githubRepo.MatchString(t.SourceRepository) || !strings.HasPrefix(t.SourceRef, "refs/") || t.PredicateType != "https://slsa.dev/provenance/v1" || t.TransparencyLog != "disabled" || t.CertificateTransparency != "disabled" {
+			return false
+		}
+	case "", "sigstore":
+		if t.SourceRepository != "" || t.SourceRef != "" {
+			return false
+		}
+	default:
+		return false
+	}
 	if (t.Issuer == "") == (t.PublicKeyURL == "") {
 		return false
 	}
