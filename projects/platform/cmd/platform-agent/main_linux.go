@@ -13,10 +13,14 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/rpc"
+	"github.com/sphr2k/platform/projects/platform/internal/buildinfo"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
 func main() {
+	if buildinfo.PrintVersion(os.Stdout, "platform-agent", os.Args[1:]) {
+		return
+	}
 	uid := flag.Uint64("operator-uid", 0, "non-root operator UID")
 	gid := flag.Uint64("operator-gid", 0, "non-root operator GID")
 	flag.Parse()
