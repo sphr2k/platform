@@ -3,9 +3,12 @@ package homelab
 import (
 	"context"
 	"fmt"
+	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 	"io"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"maps"
 	"slices"
+	"strings"
 	"time"
 
 	"github.com/spf13/cobra"
@@ -92,6 +95,7 @@ func reportPlatform(ctx context.Context, client dynamic.Interface, out io.Writer
 			return err
 		}
 		fmt.Fprintf(out, "desired mode %s generation %d signers %d exceptions %d\nnode enforcement unknown\n", p.Spec.Mode, p.Generation, len(p.Spec.Signers), len(p.Spec.Unsigned))
+		return imageCoverage(ctx, client, out, p.Spec)
 	case "updates":
 		var p api.NodeUpdatePolicy
 		if err := runtime.DefaultUnstructuredConverter.FromUnstructured(obj.Object, &p); err != nil {
@@ -115,6 +119,53 @@ func reportPlatform(ctx context.Context, client dynamic.Interface, out io.Writer
 		for _, c := range st.Conditions {
 			fmt.Fprintln(out, c.Type, c.Status, c.Reason, c.Message)
 		}
+	}
+	return nil
+}
+
+// Kubernetes status is evidence of rule coverage only, never signature verification.
+func imageCoverage(ctx context.Context, client dynamic.Interface, out io.Writer, spec api.ImageGuardPolicySpec) error {
+	policy, err := imageguard.Compile(spec)
+	if err != nil {
+		return fmt.Errorf("invalid desired image policy: %w", err)
+	}
+	pods := client.Resource(schema.GroupVersionResource{Version: "v1", Resource: "pods"})
+	options := metav1.ListOptions{Limit: 250}
+	seen := map[string]string{}
+	for {
+		page, err := pods.List(ctx, options)
+		if err != nil {
+			return fmt.Errorf("read pod image coverage: %w", err)
+		}
+		for _, pod := range page.Items {
+			node, _, _ := unstructured.NestedString(pod.Object, "spec", "nodeName")
+			for _, field := range []string{"containerStatuses", "initContainerStatuses", "ephemeralContainerStatuses"} {
+				statuses, _, err := unstructured.NestedSlice(pod.Object, "status", field)
+				if err != nil {
+					return err
+				}
+				for _, entry := range statuses {
+					status, ok := entry.(map[string]any)
+					if !ok {
+						return fmt.Errorf("invalid %s in %s", field, pod.GetName())
+					}
+					id, _, _ := unstructured.NestedString(status, "imageID")
+					id = strings.TrimPrefix(id, "docker-pullable://")
+					if id == "" {
+						continue
+					}
+					seen[node+" "+id] = policy.Coverage(id)
+				}
+			}
+		}
+		options.Continue = page.GetContinue()
+		if options.Continue == "" {
+			break
+		}
+	}
+	fmt.Fprintln(out, "reported image IDs by node (rule coverage only)")
+	for _, key := range slices.Sorted(maps.Keys(seen)) {
+		fmt.Fprintln(out, seen[key], key)
 	}
 	return nil
 }
