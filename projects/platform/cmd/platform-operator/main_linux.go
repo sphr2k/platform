@@ -11,6 +11,7 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/buildinfo"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/runtime"
 
+	"k8s.io/client-go/dynamic"
 	core "k8s.io/client-go/kubernetes/typed/core/v1"
 	"k8s.io/client-go/rest"
 )
@@ -32,9 +33,13 @@ func main() {
 	if err != nil {
 		log.Fatal(err)
 	}
+	policies, err := dynamic.NewForConfig(cfg)
+	if err != nil {
+		log.Fatal(err)
+	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
-	if err := runtime.Run(ctx, client.RESTClient(), name); err != nil && ctx.Err() == nil {
+	if err := runtime.Run(ctx, client.RESTClient(), policies, name); err != nil && ctx.Err() == nil {
 		log.Fatal(err)
 	}
 }

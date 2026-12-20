@@ -49,7 +49,11 @@ func (s Spec) Validate() error {
 	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "kairos" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) || !minor.MatchString(p.Kubernetes.Version) {
 		return bad
 	}
-	w := p.Updates.Window
+	return p.Updates.Window.Validate()
+}
+
+func (w Window) Validate() error {
+	bad := errors.New("invalid timezone or maintenance windows")
 	if w.Timezone == "" {
 		return bad
 	}

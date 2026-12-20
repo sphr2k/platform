@@ -7,15 +7,17 @@ import (
 	cosi "github.com/cosi-project/runtime/pkg/controller/runtime"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/fields"
+	"k8s.io/client-go/dynamic"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/sphr2k/platform/projects/platform/internal/operator/observer"
+	"github.com/sphr2k/platform/projects/platform/internal/operator/policy"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/resources"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
-func Run(ctx context.Context, client rest.Interface, name string) error {
+func Run(ctx context.Context, client rest.Interface, policies dynamic.Interface, name string) error {
 	logger, err := zap.NewProduction()
 	if err != nil {
 		return err
@@ -32,6 +34,11 @@ func Run(ctx context.Context, client rest.Interface, name string) error {
 	})
 	if err != nil {
 		return err
+	}
+	for _, kind := range []string{policy.Images, policy.Updates} {
+		if err := engine.RegisterController(&policy.Controller{Kind: kind, Client: policies}); err != nil {
+			return err
+		}
 	}
 	return engine.Run(ctx)
 }
