@@ -21,9 +21,14 @@ const StatusPath = "/v1/status"
 
 const PolicyPath = "/v1/imageguard/audit"
 
+const LastFailure = "/run/platform-agent/imageguard-failure"
+
 type Status struct {
-	Cached imageguard.Revision `json:"cachedImageGuard,omitzero"`
-	BootID uuid.UUID           `json:"bootID"`
+	Mode      string              `json:"mode,omitempty"`
+	Connected bool                `json:"connected,omitempty"`
+	Failure   string              `json:"failure,omitempty"`
+	Cached    imageguard.Revision `json:"cachedImageGuard,omitzero"`
+	BootID    uuid.UUID           `json:"bootID"`
 }
 
 func Peer(c net.Conn) (*syscall.Ucred, error) {

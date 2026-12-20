@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"log"
+	"sync/atomic"
 	"time"
 
 	"github.com/containerd/nri/pkg/api"
@@ -13,7 +14,10 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-type Plugin struct{ Executable string }
+type Plugin struct {
+	Executable string
+	Connected  *atomic.Bool
+}
 
 func (p Plugin) hook() *api.Hook {
 	return &api.Hook{Path: p.Executable, Args: []string{p.Executable, "imageguard-hook"}}
@@ -38,6 +42,8 @@ func (p Plugin) Run(ctx context.Context) {
 		client, err := stub.New(p, stub.WithPluginName("imageguard"), stub.WithPluginIdx("42"), stub.WithOnClose(cancel))
 		if err == nil {
 			err = client.Run(child)
+			p.Connected.Store(false)
+
 		}
 		cancel()
 		if ctx.Err() != nil {
@@ -50,4 +56,9 @@ func (p Plugin) Run(ctx context.Context) {
 		case <-time.After(5 * time.Second):
 		}
 	}
+}
+
+func (p Plugin) Synchronize(context.Context, []*api.PodSandbox, []*api.Container) ([]*api.ContainerUpdate, error) {
+	p.Connected.Store(true)
+	return nil, nil
 }

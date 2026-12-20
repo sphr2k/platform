@@ -4,10 +4,12 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 	"io"
 	"log/syslog"
 	"os"
 	"regexp"
+	"time"
 
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 )
@@ -39,6 +41,8 @@ func startHook() error {
 	result := "allowed"
 	if err != nil {
 		result = "verification-failed"
+		// Keep only bounded, non-secret context from this boot.
+		_ = os.WriteFile(protocol.LastFailure, []byte(fmt.Sprintf("%s container=%s generation=%d verification-failed", time.Now().UTC().Format(time.RFC3339), id, snapshot.Generation)), 0600)
 	}
 	if writer, e := syslog.New(syslog.LOG_NOTICE|syslog.LOG_DAEMON, "imageguard"); e == nil {
 		_ = writer.Notice(fmt.Sprintf("container=%s mode=%s policy=%s result=%s", id, snapshot.Spec.Mode, snapshot.Digest, result))
