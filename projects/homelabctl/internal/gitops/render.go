@@ -379,6 +379,23 @@ func componentNamespace(sourceRoot, scope, component string) (string, error) {
 
 func transform(doc map[string]any, namespace string, wave int) {
 	metadata := mapping(doc, "metadata")
+	// Kluctl compiles offline. Argo owns deployed objects, so do not publish
+	// compiler tracking metadata. Leave selectors and embedded payloads alone.
+	for _, field := range []string{"annotations", "labels"} {
+		entries, ok := metadata[field].(map[string]any)
+		if !ok {
+			continue
+		}
+		for key := range entries {
+			if strings.HasPrefix(key, "kluctl.io/") {
+				delete(entries, key)
+			}
+		}
+		if len(entries) == 0 {
+			delete(metadata, field)
+		}
+	}
+
 	if namespace != "" {
 		if _, clusterScoped := clusterScopedKinds[stringValue(doc["kind"])]; !clusterScoped {
 			if stringValue(metadata["namespace"]) == "" {

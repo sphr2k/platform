@@ -434,3 +434,19 @@ func decodeDocuments(t *testing.T, content []byte) []map[string]any {
 		docs = append(docs, document)
 	}
 }
+
+func TestTransformDropsCompilerMetadataOnly(t *testing.T) {
+	labels := map[string]any{"kluctl.io/discriminator": "cluster", "kluctl.io/tag-0": "platform", "app": "dns"}
+	annotations := map[string]any{"kluctl.io/helm-install-namespace": "system", "kluctl.io/deployment-item-dir": "path", "argocd.argoproj.io/sync-wave": "7"}
+	data := map[string]any{"kluctl.io/example": "payload"}
+	doc := map[string]any{"kind": "ConfigMap", "metadata": map[string]any{"labels": labels, "annotations": annotations}, "data": data}
+	transform(doc, "system", 20)
+	if len(labels) != 1 || labels["app"] != "dns" || len(annotations) != 1 || annotations["argocd.argoproj.io/sync-wave"] != "7" || data["kluctl.io/example"] != "payload" {
+		t.Fatal(doc)
+	}
+	metadata := map[string]any{"labels": map[string]any{"kluctl.io/tag-2": "workload"}}
+	transform(map[string]any{"kind": "Service", "metadata": metadata}, "system", 20)
+	if _, ok := metadata["labels"]; ok {
+		t.Fatal("empty generated label map retained")
+	}
+}
