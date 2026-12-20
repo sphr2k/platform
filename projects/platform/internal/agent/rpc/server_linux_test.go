@@ -32,7 +32,7 @@ func TestPeerAuthorization(t *testing.T) {
 		}
 		ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 		done := make(chan error, 1)
-		go func() { done <- Serve(ctx, l, uint32(test.uid), uint32(test.gid), expected) }()
+		go func() { done <- Serve(ctx, l, uint32(test.uid), uint32(test.gid), expected, socket+".json") }()
 		if _, err := protocol.Observe(ctx, socket); err == nil {
 			cancel()
 			t.Fatal("trusted a non-root server")

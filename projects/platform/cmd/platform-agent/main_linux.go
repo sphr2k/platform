@@ -48,7 +48,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}); err != nil {
+	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, "/var/lib/platform-agent/imageguard.json"); err != nil {
 		log.Fatal(err)
 	}
 }

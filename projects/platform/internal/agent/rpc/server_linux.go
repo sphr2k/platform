@@ -1,12 +1,16 @@
-// Package rpc exposes read-only host observations to the operator.
+// Package rpc exposes host observations and audit policy caching to the operator.
 package rpc
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
+	"io"
 	"net"
 	"net/http"
+	"os"
+	"sync"
 	"time"
 
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
@@ -14,17 +18,47 @@ import (
 
 type authorized struct{}
 
-func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol.Status) error {
+func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol.Status, path string) error {
 	defer l.Close()
 	if uid == 0 || gid == 0 {
 		return errors.New("operator identity must be non-root")
 	}
+	cached, err := imageguard.Load(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	status.Cached = cached.Revision
+	var mu sync.Mutex
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET "+protocol.StatusPath, func(w http.ResponseWriter, r *http.Request) {
 		if r.Context().Value(authorized{}) != true {
 			http.Error(w, "forbidden", http.StatusForbidden)
 			return
 		}
+		mu.Lock()
+		defer mu.Unlock()
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	mux.HandleFunc("PUT "+protocol.PolicyPath, func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(authorized{}) != true {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		var s imageguard.Snapshot
+		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
+		dec.DisallowUnknownFields()
+		if dec.Decode(&s) != nil || dec.Decode(new(any)) != io.EOF {
+			http.Error(w, "invalid snapshot", 400)
+			return
+		}
+		mu.Lock()
+		defer mu.Unlock()
+		if err := s.Store(path, status.Cached); err != nil {
+			http.Error(w, "snapshot rejected", 422)
+			return
+		}
+		status.Cached = s.Revision
 		w.Header().Set("Content-Type", "application/json")
 		_ = json.NewEncoder(w).Encode(status)
 	})
@@ -35,7 +69,7 @@ func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol
 		}}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
-	err := srv.Serve(l)
+	err = srv.Serve(l)
 	if errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
 		return nil
 	}

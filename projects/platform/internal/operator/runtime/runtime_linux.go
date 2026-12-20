@@ -40,5 +40,8 @@ func Run(ctx context.Context, client rest.Interface, policies dynamic.Interface,
 			return err
 		}
 	}
+	if err := engine.RegisterController(&policy.AuditSync{Node: name}); err != nil {
+		return err
+	}
 	return engine.Run(ctx)
 }

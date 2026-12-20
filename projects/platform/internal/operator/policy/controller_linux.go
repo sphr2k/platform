@@ -154,5 +154,9 @@ func snapshot(kind string, obj *unstructured.Unstructured) (resources.PolicySpec
 	if err != nil {
 		return result, err
 	}
-	return resources.PolicySpec{UID: string(obj.GetUID()), Generation: obj.GetGeneration(), Document: string(data), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}, nil
+	source, err := json.Marshal(fields)
+	if err != nil {
+		return result, err
+	}
+	return resources.PolicySpec{UID: string(obj.GetUID()), Generation: obj.GetGeneration(), Document: string(source), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}, nil
 }
