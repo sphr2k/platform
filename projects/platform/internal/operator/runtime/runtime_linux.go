@@ -5,14 +5,13 @@ import (
 	"context"
 
 	cosi "github.com/cosi-project/runtime/pkg/controller/runtime"
-	"github.com/cosi-project/runtime/pkg/state"
-	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
 	"go.uber.org/zap"
 	"k8s.io/apimachinery/pkg/fields"
 	"k8s.io/client-go/rest"
 	"k8s.io/client-go/tools/cache"
 
 	"github.com/sphr2k/platform/projects/platform/internal/operator/observer"
+	"github.com/sphr2k/platform/projects/platform/internal/operator/resources"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
@@ -22,7 +21,7 @@ func Run(ctx context.Context, client rest.Interface, name string) error {
 		return err
 	}
 	defer func() { _ = logger.Sync() }()
-	engine, err := cosi.NewRuntime(state.WrapCore(inmem.NewState()), logger)
+	engine, err := cosi.NewRuntime(resources.NewState(), logger)
 	if err != nil {
 		return err
 	}

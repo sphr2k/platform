@@ -8,7 +8,6 @@ import (
 	cosi "github.com/cosi-project/runtime/pkg/controller/runtime"
 	"github.com/cosi-project/runtime/pkg/resource"
 	"github.com/cosi-project/runtime/pkg/state"
-	"github.com/cosi-project/runtime/pkg/state/impl/inmem"
 	"github.com/google/uuid"
 	"go.uber.org/zap"
 	corev1 "k8s.io/api/core/v1"
@@ -21,7 +20,7 @@ import (
 func TestBootObservationLifecycle(t *testing.T) {
 	ctx, cancel := context.WithTimeout(t.Context(), 10*time.Second)
 	defer cancel()
-	st := state.WrapCore(inmem.NewState())
+	st := resources.NewState()
 	engine, err := cosi.NewRuntime(st, zap.NewNop())
 	if err != nil {
 		t.Fatal(err)
