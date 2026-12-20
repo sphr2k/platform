@@ -60,6 +60,9 @@ func (v Verifier) trust(ctx context.Context, github bool) (root.TrustedMaterial,
 	if v.offline {
 		opts = opts.WithForceCache()
 	}
+	if err := prepareRoots(opts, v.offline); err != nil {
+		return nil, err
+	}
 	r, err := root.FetchTrustedRootWithOptions(opts)
 	if err != nil {
 		return nil, err
