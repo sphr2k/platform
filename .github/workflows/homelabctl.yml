@@ -21,7 +21,7 @@ jobs:
   changes:
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-affected.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
     with:
       directory: projects/platform
       products: >-
@@ -43,28 +43,48 @@ jobs:
       (github.event_name == 'pull_request' || needs.changes.outputs.images == '[]')
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-check.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
+    uses: sphr2k/ci/.github/workflows/go-check.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
     with:
       directory: projects/platform
-  cli:
+  proof:
     needs: changes
-    if: contains(fromJSON(needs.changes.outputs.build), 'platformctl')
+    # A second selected product makes shared checks worthwhile on main.
+    if: github.event_name == 'push' && fromJSON(needs.changes.outputs.build)[1] != null
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
+    with:
+      directory: projects/platform
+
+  cli:
+    needs: [changes, proof]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.proof.result == 'skipped' || needs.proof.result == 'success') &&
+      contains(fromJSON(needs.changes.outputs.build), 'platformctl')
     permissions:
       actions: read
       contents: write
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
     with:
       binary: platformctl
       directory: projects/platform
+      require-source-check-proof: ${{ needs.proof.result == 'success' }}
+      source-check-proof: ${{ needs.proof.outputs.proof }}
       target: ./cmd/platformctl
       publish-candidate: ${{ github.ref == 'refs/heads/main' }}
 
   images:
-    needs: changes
-    if: github.event_name == 'push' && needs.changes.outputs.images != '[]'
+    needs: [changes, proof]
+    if: >-
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.proof.result == 'skipped' || needs.proof.result == 'success') &&
+      github.event_name == 'push' && needs.changes.outputs.images != '[]'
     strategy:
       fail-fast: false
       matrix:
@@ -74,8 +94,10 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@23779e90c242bcdbc0be74b06884e7dd79ee388c
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
     with:
       directory: projects/platform
+      require-source-check-proof: ${{ needs.proof.result == 'success' }}
+      source-check-proof: ${{ needs.proof.outputs.proof }}
       target: ${{ matrix.target }}
       image-name: ${{ matrix.name }}
