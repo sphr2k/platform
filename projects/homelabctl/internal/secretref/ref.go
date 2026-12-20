@@ -3,6 +3,7 @@ package secretref
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os/exec"
 	"regexp"
@@ -47,5 +48,19 @@ func (p Providers) Resolve(ctx context.Context, v Value, lookup Lookup) ([]byte,
 	return data, nil
 }
 func Doppler(ctx context.Context, p Provider, k string) ([]byte, error) {
-	return exec.CommandContext(ctx, "doppler", "secrets", "get", k, "--plain", "--project", p.Project, "--config", p.Config).Output()
+	raw, err := exec.CommandContext(ctx, "doppler", "secrets", "get", k, "--json", "--project", p.Project, "--config", p.Config).Output()
+	if err != nil {
+		return nil, err
+	}
+	return computed(raw, k)
+}
+
+func computed(raw []byte, key string) ([]byte, error) {
+	var result map[string]struct {
+		Computed string `json:"computed"`
+	}
+	if json.Unmarshal(raw, &result) != nil || result[key].Computed == "" {
+		return nil, invalid
+	}
+	return []byte(result[key].Computed), nil
 }

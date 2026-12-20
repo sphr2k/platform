@@ -3,6 +3,7 @@ package secretref
 import (
 	"context"
 	"errors"
+	"fmt"
 	"strings"
 	"testing"
 )
@@ -24,5 +25,20 @@ func TestResolution(t *testing.T) {
 	}
 	if _, err := p.Resolve(t.Context(), Value{Ref{"test", "KEY"}}, get); err == nil || strings.Contains(err.Error(), "sensitive") || called != 1 {
 		t.Fatal("unsafe error")
+	}
+}
+
+func TestComputedPreservesOnlyValueNewlines(t *testing.T) {
+	for _, value := range []string{"https://issuer.example", "secret\n"} {
+		raw := fmt.Sprintf("{\"KEY\":{\"computed\":%q}}\n", value)
+		got, err := computed([]byte(raw), "KEY")
+		if err != nil || string(got) != value {
+			t.Fatal("changed secret bytes")
+		}
+	}
+	for _, raw := range []string{"invalid", `{"OTHER":{"computed":"value"}}`, `{"KEY":{"raw":"value"}}`} {
+		if _, err := computed([]byte(raw), "KEY"); err == nil {
+			t.Fatal("accepted missing value")
+		}
 	}
 }
