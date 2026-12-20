@@ -53,7 +53,7 @@ func newHomelabCommand(s *commandState) *cobra.Command {
 		}}
 	}
 	group("get", inspect("nodes", cobra.NoArgs))
-	group("describe", inspect("node NAME", cobra.ExactArgs(1)), host.ClusterStatusCommand(load, &s.timeout))
+	group("describe", inspect("node NAME", cobra.ExactArgs(1)), host.ClusterStatusCommand(load, &s.timeout), describePlatform(s, load, "operator"), describePlatform(s, load, "imageguard"), describePlatform(s, load, "updates"))
 	group("prepare", host.MediaCommand(load, &s.timeout))
 	group("plan", host.EdgeCommand(load, &s.repoRoot, &s.timeout, false), homelabHost(s, load, false, false), homelabHost(s, load, true, false), newPlanGitOpsCommand(s))
 	group("apply", host.EdgeCommand(load, &s.repoRoot, &s.timeout, true), homelabHost(s, load, false, true), homelabHost(s, load, true, true), newApplyGitOpsCommand(s))
