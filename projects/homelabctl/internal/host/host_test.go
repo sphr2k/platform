@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/inventory"
 	"github.com/sphr2k/platform/projects/homelabctl/internal/secretref"
 	"go.yaml.in/yaml/v3"
 	"os"
@@ -13,6 +14,7 @@ import (
 
 func TestBootstrapIsolation(t *testing.T) {
 	var i Inventory
+	i.Cluster = &inventory.Cluster{API: "192.0.2.17"}
 	i.Secrets.Providers = secretref.Providers{"p": {Type: "doppler", Project: "example", Config: "test"}}
 	n := Node{Role: "agent"}
 	n.K3s.AgentToken.Ref = secretref.Ref{Provider: "p", Key: "TOKEN"}
@@ -21,10 +23,13 @@ func TestBootstrapIsolation(t *testing.T) {
 	calls := 0
 	get := func(context.Context, secretref.Provider, string) ([]byte, error) { calls++; return []byte(value), nil }
 	var log bytes.Buffer
-	transmitted := false
+	transmitted, configured := false, false
 	run := func(command string, input []byte) (string, error) {
 		if strings.Contains(command, value) {
 			t.Fatal("secret on command line")
+		}
+		if string(input) == `{"server":"https://192.0.2.17:6443"}` {
+			configured = true
 		}
 		if string(input) == value {
 			transmitted = true
@@ -39,6 +44,9 @@ func TestBootstrapIsolation(t *testing.T) {
 		if op != "bootstrap" && calls != 0 {
 			t.Fatal("eager resolution")
 		}
+	}
+	if !configured {
+		t.Fatal("missing worker API endpoint")
 	}
 	if calls != 1 || !transmitted || strings.Contains(log.String(), value) {
 		t.Fatal("unsafe bootstrap")
