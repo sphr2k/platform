@@ -411,7 +411,9 @@ the two OIDC references. It writes a private, standalone file under
 admin credentials or changes to the default context are involved. A different
 existing file is preserved. Use `--output` to stage a replacement.
 Use kubectl with the returned path and the kubelogin plugin. Authentication
-requests the groups scope with PKCE and stores tokens in the OS keyring.
+requests groups and offline_access with PKCE and stores tokens in the OS keyring.
+Background clients never open a browser. For initial sign-in or reauthentication,
+use the inventory repository’s explicit mise kubeconfig task.
 
 ### First k3s dataplane and Argo seed
 

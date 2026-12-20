@@ -55,7 +55,7 @@ func checkKubeconfig(t *testing.T, i Inventory) {
 	if a.Token != "" || len(a.ClientKeyData) != 0 || a.Exec == nil || a.Exec.Command != "kubectl" {
 		t.Fatal("expected exec-only authentication")
 	}
-	for _, arg := range []string{"oidc-login", "--oidc-extra-scope=groups", "--oidc-pkce-method=S256", "--token-cache-storage=keyring", "--oidc-client-id=test-client"} {
+	for _, arg := range []string{"oidc-login", "--oidc-extra-scope=groups", "--oidc-extra-scope=offline_access", "--skip-open-browser", "--authentication-timeout-sec=5", "--oidc-pkce-method=S256", "--token-cache-storage=keyring", "--oidc-client-id=test-client"} {
 		if !slices.Contains(a.Exec.Args, arg) {
 			t.Fatal(arg)
 		}
