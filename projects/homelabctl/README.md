@@ -429,3 +429,12 @@ Secrets, and creates the root Application last. The root follows the branch.
 An existing root blocks writes. After handoff use normal GitOps. If the
 initial rollout exceeds its timeout, inspect the failed phase before retrying.
 This command never renders or deploys with Kluctl.
+
+### Discover signed Kairos approvals
+
+`platformctl host discover-update rpi4` (or `generic`) uses the last 30
+successful main builds of the model's workflow. As in the previous Kairos
+updater, candidate tags locate immutable digests. Only verified build and
+deployment attestations qualify. The highest signed sequence wins. Conflicting
+digests with the same sequence, cancellation and absence of a verified
+approval fail closed. Discovery does not change the active slot.

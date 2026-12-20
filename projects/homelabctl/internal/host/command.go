@@ -19,6 +19,16 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
 	h.AddCommand(oem)
+	h.AddCommand(&cobra.Command{Use: "discover-update MODEL", Short: "Find the highest verified approval among recent generic or rpi4 builds", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
+		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
+		defer cancel()
+		release, err := hostupdate.Discover(ctx, args[0])
+		if err != nil {
+			return err
+		}
+		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s approval=%d\n", release.Image, release.Sequence)
+		return err
+	}})
 	h.AddCommand(&cobra.Command{Use: "verify-update IMAGE@sha256:DIGEST", Short: "Verify build and deployment evidence without changing a host", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		release, err := hostupdate.Verify(cmd.Context(), args[0])
 		if err != nil {
