@@ -119,3 +119,22 @@ func (p Policy) Lookup(repo string) (Rule, bool) {
 	}
 	return Rule{}, false
 }
+
+// Coverage classifies a reported reference without making an admission decision.
+func (p Policy) Coverage(id string) string {
+	repo, digest, ok := strings.Cut(id, "@sha256:")
+	if !ok || !pin.MatchString(digest) {
+		return "unresolved"
+	}
+	ref, err := registry.ParseReference(repo)
+	if err != nil || ref.Reference != "" {
+		return "unresolved"
+	}
+	if _, ok := p.Lookup(repo); ok {
+		return "signer"
+	}
+	if p.Unsigned[id] {
+		return "exception"
+	}
+	return "uncovered"
+}
