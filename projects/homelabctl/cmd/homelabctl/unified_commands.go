@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"os"
 	"os/exec"
 	"strings"
 
@@ -312,6 +313,7 @@ func gitOpsOperationPlan(changeSet gitopsdomain.ChangeSet) charmoperation.Plan {
 }
 
 func newPlanGitOpsCommand(state *commandState) *cobra.Command {
+	var output string
 	var details, allowMassDeletions bool
 	cmd := &cobra.Command{
 		Use:   "gitops",
@@ -335,21 +337,27 @@ func newPlanGitOpsCommand(state *commandState) *cobra.Command {
 			if planErr != nil {
 				return planErr
 			}
+			if output != "" {
+				if err := exportGitOps(prepared.Workspace(), output); err != nil {
+					return err
+				}
+			}
 			if !state.runtime.Capabilities.Interactive || len(result.ChangeSet.Paths) == 0 {
 				return nil
 			}
 			return reviewPreparedGitOps(cmd.Context(), prepared,
 				func() (bool, error) {
 					return charmui.Confirm(cmd.Context(), state.runtime, charmui.ConfirmOptions{
-						Title:       "Open staged GitOps changes in VS Code?",
-						Description: "The temporary workspace is removed when VS Code closes. No commit is created.",
+						Title:       "Review staged GitOps changes in $EDITOR or VS Code?",
+						Description: "The temporary workspace is removed when the editor closes. No commit is created.",
 						Default:     false, Affirmative: "Open VS Code", Negative: "Skip",
 					})
 				},
-				func(path string) error { return openVSCodeWorkspace(cmd.Context(), state.runtime.Streams.Err, path) },
+				func(path string) error { return openGitOpsReview(cmd.Context(), state.runtime.Streams.Err, path) },
 			)
 		},
 	}
+	cmd.Flags().StringVar(&output, "output", "", "Export rendered manifests and root application into a new directory")
 	cmd.Flags().BoolVar(&details, "details", false, "Show rendered component phases")
 	cmd.Flags().BoolVar(&allowMassDeletions, "allow-mass-deletions", false, "Override the GitOps render deletion limit for this invocation")
 	return cmd
@@ -369,7 +377,10 @@ func reviewPreparedGitOps(ctx context.Context, prepared *gitopsdomain.PreparedPl
 	return open(prepared.Workspace())
 }
 
-func openVSCodeWorkspace(ctx context.Context, stderr io.Writer, path string) error {
+func openGitOpsReview(ctx context.Context, stderr io.Writer, path string) error {
+	if editor := strings.Fields(os.Getenv("EDITOR")); len(editor) != 0 {
+		return reviewPatch(ctx, editor, stderr, path)
+	}
 	code, err := exec.LookPath("code")
 	if err != nil {
 		return fmt.Errorf("VS Code command 'code' not found in PATH; install it from the VS Code Command Palette")
@@ -408,18 +419,18 @@ func newApplyGitOpsCommand(state *commandState) *cobra.Command {
 				charmui.PrintOperationResult(state.runtime.Streams.Out, outRenderer, charmui.OperationResult{OK: true, Message: "no GitOps change to apply"})
 				return nil
 			}
-			// Reuse plan's read-only VS Code review of the *same* prepared
+			// Reuse plan's editor review of the *same* prepared
 			// render before asking for final publication confirmation.
 			if !yes && state.runtime.Capabilities.Interactive && len(prepared.ChangeSet.Paths) > 0 {
 				if err := reviewPreparedGitOps(cmd.Context(), prepared,
 					func() (bool, error) {
 						return charmui.Confirm(cmd.Context(), state.runtime, charmui.ConfirmOptions{
-							Title:       "Open staged GitOps changes in VS Code?",
-							Description: "Inspect the temporary render before confirming apply. The workspace is removed when VS Code closes.",
+							Title:       "Review staged GitOps changes in $EDITOR or VS Code?",
+							Description: "Inspect the temporary render before confirming apply. The workspace is removed when the editor closes.",
 							Default:     false, Affirmative: "Open VS Code", Negative: "Skip",
 						})
 					},
-					func(path string) error { return openVSCodeWorkspace(cmd.Context(), state.runtime.Streams.Err, path) },
+					func(path string) error { return openGitOpsReview(cmd.Context(), state.runtime.Streams.Err, path) },
 				); err != nil {
 					return err
 				}

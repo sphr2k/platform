@@ -11,7 +11,6 @@ import (
 	"github.com/sphr2k/platform/projects/homelabctl/internal/secretref"
 	"go.yaml.in/yaml/v3"
 	"golang.org/x/crypto/ssh"
-	"io"
 	"net/netip"
 	"os"
 	"regexp"
@@ -76,15 +75,20 @@ var image = regexp.MustCompile("^ghcr[.]io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$")
 var bad = errors.New("invalid host inventory")
 
 func Load(file string) (Inventory, error) {
-	var inv Inventory
-	f, err := os.Open(file)
+	data, err := os.ReadFile(file)
 	if err != nil {
+		return Inventory{}, err
+	}
+	return DecodeInventory(data)
+}
+
+// DecodeInventory shares schema and host semantics with the GitOps reader.
+func DecodeInventory(data []byte) (Inventory, error) {
+	var inv Inventory
+	if err := inventory.ValidateDocument(data); err != nil {
 		return inv, err
 	}
-	defer f.Close()
-	dec := yaml.NewDecoder(f)
-	dec.KnownFields(true)
-	if dec.Decode(&inv) != nil || dec.Decode(new(any)) != io.EOF {
+	if yaml.Unmarshal(data, &inv) != nil {
 		return inv, bad
 	}
 	if err := inv.Spec.Validate(); err != nil {
@@ -107,6 +111,17 @@ func Load(file string) (Inventory, error) {
 	return inv, inv.validate()
 }
 func (i Inventory) validate() error {
+	if err := i.Secrets.Providers.Check(i.Cluster.GitOps.Credentials); err != nil {
+		return err
+	}
+	if eso := i.Cluster.ExternalSecrets; eso != nil {
+		if err := i.Secrets.Providers.Check(eso.Token); err != nil {
+			return err
+		}
+		if eso.Token == i.Cluster.GitOps.Credentials {
+			return bad
+		}
+	}
 	s := i.Hosts.Defaults.SSH
 	if !label.MatchString(s.User) || s.Port < 1 || s.Port > 65535 || len(s.AuthorizedKeys) == 0 {
 		return bad

@@ -1,0 +1,157 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Homelab inventory",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["platform", "cluster", "hosts", "secrets"],
+  "properties": {
+    "platform": {
+      "type": "object", "additionalProperties": false,
+      "required": ["os", "kubernetes", "updates"],
+      "properties": {
+        "os": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "kairos"}}},
+        "kubernetes": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "k3s"}}},
+        "updates": {
+          "type": "object", "additionalProperties": false,
+          "required": ["enabled", "maintenanceWindow"],
+          "properties": {
+            "enabled": {"type": "boolean"},
+            "setupWithoutRestore": {"type": "boolean", "default": false},
+            "maintenanceWindow": {
+              "type": "object", "additionalProperties": false,
+              "required": ["timezone", "controlPlane", "worker"],
+              "properties": {
+                "timezone": {"$ref": "#/$defs/text"},
+                "controlPlane": {"$ref": "#/$defs/time"},
+                "worker": {"$ref": "#/$defs/time"}
+              }
+            }
+          }
+        }
+      }
+    },
+    "cluster": {
+      "type": "object", "additionalProperties": false,
+      "required": ["name", "context", "apiServerHost", "gitops"],
+      "properties": {
+        "name": {"$ref": "#/$defs/text"},
+        "context": {"$ref": "#/$defs/text"},
+        "apiServerHost": {"type": "string", "format": "ipv4"},
+        "gitops": {
+          "type": "object", "additionalProperties": false,
+          "required": ["repository", "revision", "credentials"],
+          "properties": {
+            "repository": {"type": "string", "pattern": "^https://[^/@ ]+/[^ ]+$"},
+            "revision": {"$ref": "#/$defs/text"},
+            "credentials": {"$ref": "#/$defs/secret"}
+          }
+        },
+        "externalSecrets": {
+          "type": "object", "additionalProperties": false,
+          "required": ["token"],
+          "properties": {"token": {"$ref": "#/$defs/secret"}}
+        }
+      }
+    },
+    "secrets": {
+      "type": "object", "additionalProperties": false,
+      "required": ["providers"],
+      "properties": {
+        "providers": {
+          "type": "object", "minProperties": 1,
+          "additionalProperties": {
+            "type": "object", "additionalProperties": false,
+            "required": ["type", "project", "config"],
+            "properties": {
+              "type": {"const": "doppler"},
+              "project": {"$ref": "#/$defs/text"},
+              "config": {"$ref": "#/$defs/text"}
+            }
+          }
+        }
+      }
+    },
+    "hosts": {
+      "type": "object", "minProperties": 2,
+      "required": ["defaults"],
+      "properties": {
+        "defaults": {
+          "type": "object", "additionalProperties": false,
+          "required": ["ssh"],
+          "properties": {
+            "ssh": {
+              "type": "object", "additionalProperties": false,
+              "required": ["user", "port", "authorizedKeys"],
+              "properties": {
+                "user": {"$ref": "#/$defs/text"},
+                "port": {"type": "integer", "minimum": 1, "maximum": 65535},
+                "authorizedKeys": {"type": "array", "minItems": 1, "items": {"$ref": "#/$defs/text"}}
+              }
+            }
+          }
+        }
+      },
+      "additionalProperties": {"$ref": "#/$defs/node"}
+    }
+  },
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "time": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
+    "release": {
+      "type": "object", "additionalProperties": false,
+      "required": ["distribution", "version"],
+      "properties": {
+        "distribution": {"type": "string"},
+        "version": {"type": "string", "pattern": "^[1-9][0-9]*[.][0-9]+$"}
+      }
+    },
+    "secret": {
+      "type": "object", "additionalProperties": false,
+      "required": ["secretRef"],
+      "properties": {
+        "secretRef": {
+          "type": "object", "additionalProperties": false,
+          "required": ["provider", "key"],
+          "properties": {
+            "provider": {"$ref": "#/$defs/text"},
+            "key": {"type": "string", "pattern": "^[A-Za-z_][A-Za-z_0-9]*$"}
+          }
+        }
+      }
+    },
+    "node": {
+      "type": "object", "additionalProperties": false,
+      "required": ["role", "model", "architecture", "address", "image", "k3s"],
+      "properties": {
+        "role": {"enum": ["control-plane", "worker"]},
+        "model": {"enum": ["generic", "rpi4"]},
+        "architecture": {"enum": ["amd64", "arm64"]},
+        "address": {"type": "string", "format": "ipv4"},
+        "image": {"type": "string", "pattern": "^ghcr[.]io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$"},
+        "network": {
+          "type": "object", "additionalProperties": false,
+          "required": ["mac", "prefix", "gateway", "dns"],
+          "properties": {
+            "mac": {"type": "string", "pattern": "^([a-fA-F0-9]{2}:){5}[a-fA-F0-9]{2}$"},
+            "prefix": {"type": "integer", "minimum": 1, "maximum": 30},
+            "gateway": {"type": "string", "format": "ipv4"},
+            "dns": {"type": "string", "format": "ipv4"}
+          }
+        },
+        "k3s": {
+          "type": "object", "additionalProperties": false,
+          "required": ["agentToken"],
+          "properties": {
+            "agentToken": {"$ref": "#/$defs/secret"},
+            "serverToken": {"$ref": "#/$defs/secret"},
+            "oidcIssuer": {"$ref": "#/$defs/secret"},
+            "oidcClientID": {"$ref": "#/$defs/secret"}
+          }
+        }
+      },
+      "if": {"properties": {"role": {"const": "control-plane"}}},
+      "then": {"properties": {"k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
+      "else": {"properties": {"k3s": {"maxProperties": 1}}}
+    }
+  }
+}

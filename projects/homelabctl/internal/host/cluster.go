@@ -20,7 +20,7 @@ import (
 const cniDir = "rendered/platform/10-cilium/"
 const argoDir = "rendered/platform/00-argocd/"
 
-type seeds struct{ cni, namespace, crds, argo, root []byte }
+type seeds struct{ cni, namespace, crds, argo, root, token []byte }
 
 func published(ctx context.Context, dir, sha string, t SeedTarget) (seeds, error) {
 	var s seeds
@@ -93,7 +93,7 @@ func validRoot(data []byte, t SeedTarget) bool {
 	return a.Kind == "Application" && a.Metadata.Name == "homelab-root" && a.Metadata.Namespace == "argocd" && src.Repo == t.Repository && src.Revision == t.Revision && src.Path == "rendered/platform/argocd-apps"
 }
 
-func (i Inventory) seedCluster(ctx context.Context, id string, n Node, dir, sha string, apply bool, run remote, get secretref.Lookup, out io.Writer) error {
+func (i Inventory) seedCluster(ctx context.Context, id string, n Node, dir, sha string, apply bool, recovery credentialRecovery, run remote, get secretref.Lookup, out io.Writer) error {
 	if n.Role != "server" {
 		return errors.New("cluster seeds require the server")
 	}
@@ -113,6 +113,29 @@ if test -n "$crd"; then k3s kubectl -n argocd get application.argoproj.io homela
 	if err != nil {
 		return err
 	}
+	if recovery.target != "" || recovery.version != "" {
+		if managed == "" || !apply {
+			return errors.New("credential recovery requires apply after handoff")
+		}
+		return i.recoverCredential(ctx, recovery, run, get)
+	}
+	needToken := false
+	if i.Cluster.ExternalSecrets != nil {
+		for _, name := range []string{"doppler", "repository"} {
+			c, err := i.credential(name)
+			if err != nil {
+				return err
+			}
+			current, err := c.inspect(run, t.Repository)
+			if err != nil {
+				return err
+			}
+			if name == "doppler" {
+				needToken = current.version == ""
+			}
+			fmt.Fprintf(out, "%s/%s: %s\n", c.namespace, c.name, current.state)
+		}
+	}
 	if managed != "" {
 		if apply {
 			return errors.New("root already exists; use GitOps")
@@ -128,13 +151,22 @@ if test -n "$crd"; then k3s kubectl -n argocd get application.argoproj.io homela
 	if err != nil {
 		return err
 	}
+	if needToken {
+		s.token, err = i.Secrets.Providers.Resolve(ctx, i.Cluster.ExternalSecrets.Token, get)
+		if err != nil {
+			return err
+		}
+	}
 	return installSeeds(run, s, t, raw)
 }
 
 func installSeeds(run remote, s seeds, t SeedTarget, raw []byte) error {
-	var creds map[string]string
-	if json.Unmarshal(raw, &creds) != nil || len(creds) != 5 || creds["url"] != t.Repository || creds["type"] != "git" || creds["githubAppID"] == "" || creds["githubAppInstallationID"] == "" || creds["githubAppPrivateKey"] == "" {
-		return errors.New("invalid GitHub App repository secret")
+	creds, err := repositoryData(raw, t.Repository)
+	if err != nil {
+		return err
+	}
+	if s.token != nil && !validServiceToken(s.token) {
+		return errors.New("invalid Doppler service token")
 	}
 	step := func(name, cmd string, input []byte) error {
 		if _, err := run(cmd, input); err != nil {
@@ -173,6 +205,14 @@ func installSeeds(run remote, s seeds, t SeedTarget, raw []byte) error {
 			return err
 		}
 		return step(name, "k3s kubectl create -f -", b)
+	}
+	if s.token != nil {
+		if err := ensureDopplerNamespace(run); err != nil {
+			return err
+		}
+		if err := dopplerSeed.write(run, map[string]string{"token": string(s.token)}, ""); err != nil {
+			return err
+		}
 	}
 	password := make([]byte, 32)
 	if _, err := rand.Read(password); err != nil {

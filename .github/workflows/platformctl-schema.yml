@@ -1,0 +1,23 @@
+name: Platformctl inventory schema
+on:
+  release:
+    types: [published]
+
+permissions: {}
+
+jobs:
+  schema:
+    if: startsWith(github.event.release.tag_name, 'platformctl-')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Attach the embedded schema from the release commit
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.event.release.tag_name }}
+        run: gh release upload "$TAG" projects/homelabctl/internal/inventory/platform.schema.json

@@ -1,8 +1,9 @@
 package config
 
 import (
+	"bytes"
 	"fmt"
-	"github.com/sphr2k/platform/projects/homelabctl/internal/inventory"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/host"
 	"io"
 	"net/netip"
 	"os"
@@ -211,28 +212,30 @@ type Debug struct {
 }
 
 type rawPlatform struct {
-	inventory.Spec `yaml:",inline"`
-	Nodes          map[string][]Node       `yaml:"nodes"`
-	Targets        map[string]TargetConfig `yaml:"targets"`
+	Platform, Cluster, Hosts yaml.Node
+	Nodes                    map[string][]Node       `yaml:"nodes"`
+	Targets                  map[string]TargetConfig `yaml:"targets"`
 }
 
 func Load(r io.Reader) (Platform, error) {
-	decoder := yaml.NewDecoder(r)
+	data, err := io.ReadAll(r)
+	if err != nil {
+		return Platform{}, err
+	}
+	decoder := yaml.NewDecoder(bytes.NewReader(data))
 	decoder.KnownFields(false)
 	var raw rawPlatform
 	if err := decoder.Decode(&raw); err != nil {
 		return Platform{}, fmt.Errorf("decode platform config: %w", err)
 	}
 
-	if raw.Platform != nil || raw.Cluster != nil {
-		if err := raw.Spec.Validate(); err != nil {
+	if raw.Platform.Kind != 0 || raw.Cluster.Kind != 0 || raw.Hosts.Kind != 0 {
+		inv, err := host.DecodeInventory(data)
+		if err != nil {
 			return Platform{}, err
 		}
-		if raw.Targets != nil {
-			return Platform{}, fmt.Errorf("cannot combine cluster and targets")
-		}
-		c := raw.Cluster
-		raw.Targets = map[string]TargetConfig{raw.Platform.Kubernetes.Distribution: {Context: c.Context, KubernetesVersion: raw.Platform.Kubernetes.Version, Gitops: GitopsTarget{Repository: c.GitOps.Repository, Revision: c.GitOps.Revision}}}
+		c := inv.Cluster
+		raw.Targets = map[string]TargetConfig{inv.Platform.Kubernetes.Distribution: {Context: c.Context, KubernetesVersion: inv.Platform.Kubernetes.Version, Gitops: GitopsTarget{Repository: c.GitOps.Repository, Revision: c.GitOps.Revision}}}
 	}
 	groups := []string{"cloud", "local"}
 	seen := make(map[string]struct{})
