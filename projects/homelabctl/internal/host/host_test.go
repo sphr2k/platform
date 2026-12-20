@@ -83,6 +83,7 @@ hosts:
 	if err != nil {
 		t.Fatal(err)
 	}
+	checkKubeconfig(t, i)
 	seed, err := i.seed("pi")
 	if err != nil || !bytes.Contains(seed, []byte("ssh-ed25519")) || bytes.Contains(seed, []byte("TOKEN")) {
 		t.Fatal("unexpected seed")

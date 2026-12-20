@@ -121,7 +121,7 @@ func newRootCommand(runtime *charmcli.Runtime) *cobra.Command {
 	}
 
 	root.AddCommand(newGetCommand(state), newDescribeCommand(state), newApplyCommand(state), newDoctorCommand(state), newGitOpsCommand(state), newUpdateCommand(state), newSecretsCommand(state), newCodexCommand(state), newAuthCommand(state))
-	root.AddCommand(newObserveCommand(state), host.Command(&state.repoRoot, &state.platformFile, &state.timeout))
+	root.AddCommand(host.KubeconfigCommand(&state.repoRoot, &state.platformFile), newObserveCommand(state), host.Command(&state.repoRoot, &state.platformFile, &state.timeout))
 	configureUnifiedCommands(root, state)
 	if filepath.Base(os.Args[0]) == "platformctl" {
 		root.Use = "platformctl"

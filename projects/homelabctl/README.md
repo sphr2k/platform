@@ -371,7 +371,7 @@ identifies the intended machine. Never apply unreviewed OEM files: the boot
 stage executes as root. The CLI requires a trusted local configuration.
 Provider definitions live in secrets.providers. Each secret input accepts
 only a secretRef with provider and key. Missing references fail validation.
-Only bootstrap reads Doppler. An installed value that differs requires a
+Bootstrap and kubeconfig read Doppler. An installed value that differs requires a
 separate rotation procedure. Host readiness and restore still need live proof.
 
 ### Inspect a legacy Kairos source
@@ -401,3 +401,14 @@ and oras executables on PATH. The command anonymously downloads GHCR
 evidence and checks both signatures and the linked build identity. It prints
 the highest matching sequence. It does not check local maintenance state,
 advance the journal, install software or reboot.
+
+### Local OIDC access
+
+Run `platformctl kubeconfig` from the trusted inventory checkout. The command
+reads the public server CA from `infrastructure/server-ca.crt` and resolves only
+the two OIDC references. It writes a private, standalone file under
+`~/.kube/projects/<context>.yaml` and prints its path. No SSH, host bootstrap,
+admin credentials or changes to the default context are involved. A different
+existing file is preserved. Use `--output` to stage a replacement.
+Use kubectl with the returned path and the kubelogin plugin. Authentication
+requests the groups scope with PKCE and stores tokens in the OS keyring.
