@@ -378,7 +378,9 @@ separate rotation procedure. Host readiness and restore still need live proof.
 
 Run `platformctl host migration-audit WORKER --source-address OLD_IPV4 --source-user OLD_USER`
 with the destination inventory and SSH port, and a verified known_hosts entry
-for the source. This reads the active slot, block devices, persistent mounts,
+for the source. For an in-place migration, explicitly pass the current source
+address even if the worker will retain it. The audit connection is read-only
+and never reused by bootstrap. This reads the active slot, block devices, persistent mounts,
 OEM filenames, timer state and aggregate Incus workload counts. Keep output
 private. An unreachable API or unknown cluster state fails the audit.
 A successful inventory never authorizes a migration. Check storage capacity,
