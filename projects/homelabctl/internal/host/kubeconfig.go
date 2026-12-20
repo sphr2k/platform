@@ -78,7 +78,7 @@ func (i Inventory) kubeconfig(ctx context.Context, ca []byte, get secretref.Look
 		cfg.Contexts[name] = &api.Context{Cluster: name, AuthInfo: name}
 		cfg.AuthInfos[name] = &api.AuthInfo{Exec: &api.ExecConfig{
 			APIVersion: "client.authentication.k8s.io/v1", Command: "kubectl", InteractiveMode: api.IfAvailableExecInteractiveMode,
-			Args: []string{"oidc-login", "get-token", "--oidc-issuer-url=" + issuer, "--oidc-client-id=" + client, "--oidc-pkce-method=S256", "--listen-address=127.0.0.1:8000", "--oidc-redirect-url=http://localhost:8000", "--token-cache-storage=keyring", "--oidc-extra-scope=groups"},
+			Args: []string{"oidc-login", "get-token", "--oidc-issuer-url=" + issuer, "--oidc-client-id=" + client, "--oidc-pkce-method=S256", "--listen-address=127.0.0.1:8000", "--oidc-redirect-url=http://localhost:8000", "--token-cache-storage=keyring", "--oidc-extra-scope=groups", "--oidc-extra-scope=offline_access", "--skip-open-browser", "--authentication-timeout-sec=5"},
 		}}
 		return clientcmd.Write(*cfg)
 	}
