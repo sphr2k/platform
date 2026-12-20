@@ -2,12 +2,15 @@ package host
 
 import (
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"github.com/sphr2k/platform/projects/homelabctl/internal/hostupdate"
 	"os"
 	"path/filepath"
 	"regexp"
 	"strings"
+	"time"
 )
 
 const piImage = "ghcr.io/sphr2k/platform/kairos-k3s-rpi4@sha256:"
@@ -61,4 +64,51 @@ platformctl host server-update initialize `+n.Image+` --timeout 5m`, nil)
 	}
 	committed = true
 	return nil
+}
+
+// A pre-updater image needs a volatile timer for the first transition.
+// The next image owns its timers. Never start the service directly.
+func recordRestore(run remote, id string, n Node, data []byte, now time.Time) error {
+	if !label.MatchString(id) || n.Role != "server" || n.Model != "rpi4" || n.Architecture != "arm64" {
+		return errors.New("expected Pi server")
+	}
+	record, err := hostupdate.RestoreRecord(data, now, n.Image)
+	if err != nil {
+		return err
+	}
+	guard := preflight(id, n) + `
+cd /usr/local/var/lib/platform-update
+test "$(stat -c %u:%a .)" = 0:700
+test -f state.json
+test ! -L state.json
+`
+	state, err := run(guard+"cat state.json", nil)
+	if err != nil {
+		return err
+	}
+	var j hostupdate.Journal
+	if json.Unmarshal([]byte(state), &j) != nil || j.Pending != nil || j.Installed.Image != n.Image || j.Installed.Sequence == 0 || !slotDigest.MatchString(j.SlotHash) {
+		return errors.New("expected initialized idle journal matching inventory")
+	}
+	_, err = run(guard+`umask 077
+exec 9>lock
+flock -n 9
+test "$(sha256sum state.json | cut -d " " -f1)" = "`+fmt.Sprintf("%x", sha256.Sum256([]byte(state+"\n")))+`"
+if test -x /usr/lib/platform-update/platformctl; then
+  systemctl is-active --quiet platform-server-update.timer
+else
+  test -x /run/platform-updater/platformctl
+  if ! systemctl is-active --quiet platform-first-update.timer; then
+    systemd-run --unit=platform-first-update --on-calendar="*-*-* 03:00:00 Europe/Berlin" \
+      --property=Type=oneshot --property=TimeoutStartSec=52min --property=UMask=0077 \
+      --setenv=PATH=/run/platform-updater:/usr/sbin:/usr/bin:/sbin:/bin \
+      /run/platform-updater/platformctl host server-update apply --timeout 50m </dev/null
+  fi
+fi
+tmp=$(mktemp .restore.XXXXXXXX)
+trap "rm -f -- $tmp" EXIT
+cat >"$tmp"
+echo "`+fmt.Sprintf("%x", sha256.Sum256(record))+`  $tmp" | sha256sum -c -
+mv -fT "$tmp" restore.json`, record)
+	return err
 }

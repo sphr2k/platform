@@ -15,7 +15,7 @@ import (
 func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 	var known, source, user, commit, checkout string
 	var activate bool
-	var toolsDir, slotSHA string
+	var toolsDir, slotSHA, receipt string
 	h := &cobra.Command{Use: "host", Short: "Manage Kairos bootstrap and OEM configuration"}
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
@@ -50,7 +50,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s approval=%d\n", release.Image, release.Sequence)
 		return err
 	}})
-	for _, op := range []string{"validate", "seed", "bootstrap", "seed-cluster", "bootstrap-updater", "migration-audit", "diff", "apply"} {
+	for _, op := range []string{"validate", "seed", "bootstrap", "seed-cluster", "record-restore", "bootstrap-updater", "migration-audit", "diff", "apply"} {
 		parent := h
 		if op == "diff" || op == "apply" {
 			parent = oem
@@ -111,6 +111,13 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if op == "record-restore" {
+				data, err := os.ReadFile(receipt)
+				if err != nil {
+					return err
+				}
+				return recordRestore(run, id, n, data, time.Now())
+			}
 			if op == "seed-cluster" {
 				return i.seedCluster(ctx, id, n, checkout, commit, activate, run, secretref.Doppler, cmd.OutOrStdout())
 			}
@@ -134,6 +141,10 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			c.Short = "Initialize an approved Pi baseline using transient, pinned tools"
 			c.Flags().StringVar(&toolsDir, "tools-dir", "", "Directory containing verified Linux ARM64 tools")
 			c.Flags().StringVar(&slotSHA, "slot-sha256", "", "Independent SHA256 of the installed active slot")
+		}
+		if op == "record-restore" {
+			c.Short = "Record an operator-verified restore and arm the next Pi maintenance window"
+			c.Flags().StringVar(&receipt, "receipt", "", "Restore evidence JSON for the exact transition")
 		}
 		parent.AddCommand(c)
 	}

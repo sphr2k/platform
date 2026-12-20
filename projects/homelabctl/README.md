@@ -486,3 +486,18 @@ command. The temporary tools in /run/platform-updater disappear on reboot.
 Initialization does not schedule an upgrade, install an image or reboot.
 After an interrupted connection, check the running process, journal and
 temporary directory before considering a retry.
+
+Only after an isolated restore succeeds, prepare the operator evidence
+described above and run the following against the installed inventory.
+
+```sh
+platformctl host record-restore SERVER --receipt "$RECEIPT"
+```
+
+This arms the next maintenance window. On the original image the command
+creates a volatile systemd timer using the bootstrap tools. On updated
+images it requires the bundled timer to be active. It checks the idle
+journal under lock and atomically installs the checksum-verified receipt.
+An intervening reboot of the original image loses the transient timer
+and tools. Inspect the persistent journal before recovery. Never delete
+the journal to repeat initialization.
