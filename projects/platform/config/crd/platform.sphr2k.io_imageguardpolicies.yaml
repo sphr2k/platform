@@ -1,0 +1,125 @@
+---
+apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata:
+  annotations:
+    controller-gen.kubebuilder.io/version: v0.20.1
+  name: imageguardpolicies.platform.sphr2k.io
+spec:
+  group: platform.sphr2k.io
+  names:
+    kind: ImageGuardPolicy
+    listKind: ImageGuardPolicyList
+    plural: imageguardpolicies
+    singular: imageguardpolicy
+  scope: Cluster
+  versions:
+  - name: v1alpha1
+    schema:
+      openAPIV3Schema:
+        properties:
+          apiVersion:
+            description: |-
+              APIVersion defines the versioned schema of this representation of an object.
+              Servers should convert recognized schemas to the latest internal value, and
+              may reject unrecognized values.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#resources
+            type: string
+          kind:
+            description: |-
+              Kind is a string value representing the REST resource this object represents.
+              Servers may infer this from the endpoint the client submits requests to.
+              Cannot be updated.
+              In CamelCase.
+              More info: https://git.k8s.io/community/contributors/devel/sig-architecture/api-conventions.md#types-kinds
+            type: string
+          metadata:
+            type: object
+          spec:
+            properties:
+              mode:
+                enum:
+                - audit
+                - enforce
+                type: string
+              signers:
+                additionalProperties:
+                  properties:
+                    extends:
+                      maxLength: 128
+                      type: string
+                    identity:
+                      type: string
+                    images:
+                      items:
+                        type: string
+                      minItems: 1
+                      type: array
+                    ref:
+                      type: string
+                    repository:
+                      type: string
+                    workflow:
+                      type: string
+                  required:
+                  - extends
+                  - images
+                  type: object
+                maxProperties: 256
+                type: object
+              templates:
+                additionalProperties:
+                  properties:
+                    certificateTransparency:
+                      enum:
+                      - required
+                      - disabled
+                      type: string
+                    issuer:
+                      pattern: ^https://.+
+                      type: string
+                    publicKeyURL:
+                      pattern: ^https://.+
+                      type: string
+                    spkiSHA256:
+                      pattern: ^[a-f0-9]{64}$
+                      type: string
+                    transparencyLog:
+                      enum:
+                      - required
+                      - disabled
+                      type: string
+                    trustRoot:
+                      type: string
+                  required:
+                  - certificateTransparency
+                  - transparencyLog
+                  type: object
+                  x-kubernetes-validations:
+                  - message: choose one verification method
+                    rule: has(self.publicKeyURL) != has(self.issuer)
+                  - message: a key pin requires a URL
+                    rule: '!has(self.spkiSHA256) || has(self.publicKeyURL)'
+                maxProperties: 64
+                type: object
+              unsigned:
+                items:
+                  pattern: ^[^@ ]+@sha256:[a-f0-9]{64}$
+                  type: string
+                type: array
+            required:
+            - mode
+            - signers
+            - templates
+            type: object
+            x-kubernetes-validations:
+            - message: unknown signer template
+              rule: self.signers.all(k, self.signers[k].extends in self.templates)
+        required:
+        - spec
+        type: object
+        x-kubernetes-validations:
+        - message: only default is supported
+          rule: self.metadata.name == 'default'
+    served: true
+    storage: true

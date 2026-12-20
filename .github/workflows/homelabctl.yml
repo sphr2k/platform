@@ -21,7 +21,7 @@ jobs:
   changes:
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-affected.yml@8ac7149389e181d660a93f2ede23aca7689bef78
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@1b8e44deaff37b50643caf69880d494f57f2cb6b
     with:
       directory: projects/platform
       products: >-
@@ -33,7 +33,7 @@ jobs:
     if: contains(fromJSON(needs.changes.outputs.check), 'platformctl') && !contains(fromJSON(needs.changes.outputs.build), 'platformctl')
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-check.yml@8ac7149389e181d660a93f2ede23aca7689bef78
+    uses: sphr2k/ci/.github/workflows/go-check.yml@1b8e44deaff37b50643caf69880d494f57f2cb6b
     with:
       directory: projects/platform
   cli:
@@ -45,7 +45,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@8ac7149389e181d660a93f2ede23aca7689bef78
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@1b8e44deaff37b50643caf69880d494f57f2cb6b
     with:
       binary: platformctl
       directory: projects/platform

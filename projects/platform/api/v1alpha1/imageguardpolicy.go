@@ -1,0 +1,61 @@
+package v1alpha1
+
+import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+
+// +kubebuilder:object:root=true
+// +kubebuilder:resource:scope=Cluster
+// +kubebuilder:validation:XValidation:rule="self.metadata.name == 'default'",message="only default is supported"
+type ImageGuardPolicy struct {
+	metav1.TypeMeta   `json:",inline"`
+	metav1.ObjectMeta `json:"metadata,omitempty"`
+	Spec              ImageGuardPolicySpec `json:"spec"`
+}
+
+// +kubebuilder:object:root=true
+type ImageGuardPolicyList struct {
+	metav1.TypeMeta `json:",inline"`
+	metav1.ListMeta `json:"metadata,omitempty"`
+	Items           []ImageGuardPolicy `json:"items"`
+}
+
+// +kubebuilder:validation:XValidation:rule="self.signers.all(k, self.signers[k].extends in self.templates)",message="unknown signer template"
+type ImageGuardPolicySpec struct {
+	// +kubebuilder:validation:Enum=audit;enforce
+	Mode string `json:"mode"`
+	// +kubebuilder:validation:MaxProperties=64
+	Templates map[string]TrustTemplate `json:"templates"`
+	// +kubebuilder:validation:MaxProperties=256
+	Signers  map[string]Signer `json:"signers"`
+	Unsigned []PinnedImage     `json:"unsigned,omitempty"`
+}
+
+// +kubebuilder:validation:Pattern="^[^@ ]+@sha256:[a-f0-9]{64}$"
+type PinnedImage string
+
+// +kubebuilder:validation:Enum=required;disabled
+type Requirement string
+
+// +kubebuilder:validation:XValidation:rule="has(self.publicKeyURL) != has(self.issuer)",message="choose one verification method"
+// +kubebuilder:validation:XValidation:rule="!has(self.spkiSHA256) || has(self.publicKeyURL)",message="a key pin requires a URL"
+type TrustTemplate struct {
+	// +kubebuilder:validation:Pattern="^https://.+"
+	Issuer string `json:"issuer,omitempty"`
+	// +kubebuilder:validation:Pattern="^https://.+"
+	PublicKeyURL string `json:"publicKeyURL,omitempty"`
+	// +kubebuilder:validation:Pattern="^[a-f0-9]{64}$"
+	SPKISHA256              string      `json:"spkiSHA256,omitempty"`
+	TrustRoot               string      `json:"trustRoot,omitempty"`
+	TransparencyLog         Requirement `json:"transparencyLog"`
+	CertificateTransparency Requirement `json:"certificateTransparency"`
+}
+
+type Signer struct {
+	// +kubebuilder:validation:MaxLength=128
+	Extends    string `json:"extends"`
+	Repository string `json:"repository,omitempty"`
+	Workflow   string `json:"workflow,omitempty"`
+	Ref        string `json:"ref,omitempty"`
+	Identity   string `json:"identity,omitempty"`
+	// +kubebuilder:validation:MinItems=1
+	Images []string `json:"images"`
+}
