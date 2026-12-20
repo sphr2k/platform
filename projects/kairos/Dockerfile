@@ -34,3 +34,13 @@ RUN --mount=type=bind,source=.,target=/update-src \
     bash /update-src/install-verifiers "$TARGETARCH" /usr/lib/platform-update && \
     install -m 0644 /update-src/platform-update-check.service /update-src/platform-update-check.timer /usr/lib/systemd/system/ && \
     systemctl enable platform-update-check.timer
+RUN --mount=type=bind,source=.,target=/update-src \
+    set -eu; if [ "$KAIROS_MODEL" = rpi4 ]; then \
+      /usr/lib/platform-update/platformctl host server-update --help >/dev/null; \
+      units=/usr/lib/systemd/system; \
+      install -d "$units/timers.target.wants"; \
+      for name in platform-server-update platform-server-confirm; do \
+        install -m 0644 "/update-src/$name.service" "/update-src/$name.timer" "$units/"; \
+        ln -s "../$name.timer" "$units/timers.target.wants/$name.timer"; \
+      done; \
+    fi
