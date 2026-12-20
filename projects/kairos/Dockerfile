@@ -38,3 +38,7 @@ RUN --mount=type=bind,source=.,target=/update-src \
     /usr/lib/platform-update/platformctl host server-update --help | grep -q tick && \
     install -m 0644 /update-src/platform-server-update.service /update-src/platform-server-update.timer /usr/lib/systemd/system/ && \
     systemctl enable platform-server-update.timer
+
+COPY --from=ghcr.io/sphr2k/platform/platform-agent@sha256:391eb3015e325661b93ed4fce83d317b948fbb1bd137370dc0f4f6dccd6e57a8 --chmod=0755 /ko-app/platform-agent /usr/lib/platform-agent
+COPY --chmod=0644 platform-agent.service /usr/lib/systemd/system/platform-agent.service
+RUN /usr/lib/platform-agent --version && systemctl enable platform-agent.service
