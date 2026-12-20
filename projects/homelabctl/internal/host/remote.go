@@ -102,13 +102,16 @@ func (i Inventory) private(ctx context.Context, n Node, get secretref.Lookup) ([
 	return result, nil
 }
 func connect(ctx context.Context, n Node, s Settings, known string) (remote, error) {
+	return connectWithTimeout(ctx, n, s, known, 90*time.Second)
+}
+func connectWithTimeout(ctx context.Context, n Node, s Settings, known string, limit time.Duration) (remote, error) {
 	info, err := os.Stat(known)
 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return nil, errors.New("a verified known_hosts file is required")
 	}
 	client := ssh.Client{AgentOnly: true, KnownHosts: known, User: s.User, Port: s.Port, DialTimeout: 10 * time.Second}
 	return func(command string, b []byte) (string, error) {
-		out, err := client.Run(ctx, n.Address, s.User, "sudo -n /bin/sh -eu -c '"+command+"'", b, 90*time.Second)
+		out, err := client.Run(ctx, n.Address, s.User, "sudo -n /bin/sh -eu -c '"+command+"'", b, limit)
 		if err != nil {
 			return "", errors.New("Rig host operation failed; check host identity, sudo and Kairos state")
 		}
