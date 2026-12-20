@@ -29,7 +29,7 @@ func inspectIdentity(id string, audit bool) error {
 	if !audit {
 		return json.NewEncoder(os.Stdout).Encode(img)
 	}
-	snapshot, err := imageguard.Load("/var/lib/platform-agent/imageguard.json")
+	snapshot, err := imageguard.Load("/var/lib/rancher/platform-agent/imageguard.json")
 	if err != nil {
 		return err
 	}
@@ -39,7 +39,7 @@ func inspectIdentity(id string, audit bool) error {
 	}
 	auditCtx, stop := context.WithTimeout(context.Background(), 45*time.Second)
 	defer stop()
-	verifier, err := verify.New(auditCtx, "/var/lib/platform-agent/trust")
+	verifier, err := verify.New(auditCtx, "/var/lib/rancher/platform-agent/trust")
 	if err != nil {
 		return err
 	}
