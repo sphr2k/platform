@@ -57,6 +57,11 @@ type Node struct {
 		Client      secretref.Value `yaml:"oidcClientID,omitempty"`
 	}
 }
+type SeedTarget struct {
+	Repository  string
+	Revision    string
+	Credentials secretref.Value
+}
 type Inventory struct {
 	Secrets struct{ Providers secretref.Providers }
 	Hosts   struct {
@@ -64,6 +69,7 @@ type Inventory struct {
 		Nodes    map[string]Node `yaml:",inline"`
 	}
 	Targets map[string]struct {
+		GitOps  SeedTarget     `yaml:"gitops"`
 		Context string         `yaml:"context"`
 		API     string         `yaml:"apiServerHost"`
 		Other   map[string]any `yaml:",inline"`

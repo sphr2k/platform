@@ -13,7 +13,8 @@ import (
 )
 
 func Command(root, config *string, timeout *time.Duration) *cobra.Command {
-	var known, source, user string
+	var known, source, user, commit, checkout string
+	var activate bool
 	h := &cobra.Command{Use: "host", Short: "Manage Kairos bootstrap and OEM configuration"}
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
@@ -26,7 +27,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s approval=%d\n", release.Image, release.Sequence)
 		return err
 	}})
-	for _, op := range []string{"validate", "seed", "bootstrap", "migration-audit", "diff", "apply"} {
+	for _, op := range []string{"validate", "seed", "bootstrap", "seed-cluster", "migration-audit", "diff", "apply"} {
 		parent := h
 		if op == "diff" || op == "apply" {
 			parent = oem
@@ -80,6 +81,9 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			if err != nil {
 				return err
 			}
+			if op == "seed-cluster" {
+				return i.seedCluster(ctx, id, n, checkout, commit, activate, run, secretref.Doppler, cmd.OutOrStdout())
+			}
 			if op == "migration-audit" {
 				return auditMigration(run, cmd.OutOrStdout())
 			}
@@ -89,6 +93,12 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			c.Short = "Inspect an existing Incus source without changing it"
 			c.Flags().StringVar(&source, "source-address", "", "Existing private IPv4 address")
 			c.Flags().StringVar(&user, "source-user", "", "Existing SSH user")
+		}
+		if op == "seed-cluster" {
+			c.Short = "Check the published k3s seeds or install them once before Argo takes ownership"
+			c.Flags().StringVar(&commit, "commit", "", "Reviewed GitOps branch HEAD (full SHA)")
+			c.Flags().StringVar(&checkout, "gitops-repo", os.Getenv("GITOPS_REPO"), "Local GitOps repository")
+			c.Flags().BoolVar(&activate, "apply", false, "Install the initial seeds on an unmanaged server")
 		}
 		parent.AddCommand(c)
 	}

@@ -412,3 +412,18 @@ admin credentials or changes to the default context are involved. A different
 existing file is preserved. Use `--output` to stage a replacement.
 Use kubectl with the returned path and the kubelogin plugin. Authentication
 requests the groups scope with PKCE and stores tokens in the OS keyring.
+
+### First k3s dataplane and Argo seed
+
+`platformctl host seed-cluster SERVER --gitops-repo PATH --commit SHA` verifies
+the published k3s branch tip, reads only the initial component files from that
+commit and checks the host over Rig. Review that exact commit first. Configure
+`targets.k3s.gitops.credentials.secretRef` with the Doppler provider and key for
+the repository Secret JSON. The default check reads no credentials from Doppler.
+
+Use `--apply` only during initial installation after server bootstrap. It
+installs Cilium before Argo CD, preserves existing Redis and repository
+Secrets, and creates the root Application last. The root follows the branch.
+An existing root blocks writes. After handoff use normal GitOps. If the
+initial rollout exceeds its timeout, inspect the failed phase before retrying.
+This command never renders or deploys with Kluctl.
