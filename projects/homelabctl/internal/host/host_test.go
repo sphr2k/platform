@@ -147,3 +147,27 @@ func TestUpdateConfigFromRoles(t *testing.T) {
 		t.Fatal(string(w), err)
 	}
 }
+
+func TestRoleTemplates(t *testing.T) {
+	var i Inventory
+	if err := yaml.Unmarshal([]byte("cluster: {apiServerHost: 192.168.10.1}"), &i); err != nil {
+		t.Fatal(err)
+	}
+	i.Hosts.Nodes = map[string]Node{"central": {Role: "server"}, "east": {Role: "agent"}, "west": {Role: "agent"}}
+	root := t.TempDir()
+	for _, role := range []string{"control-plane", "worker"} {
+		dir := root + "/infrastructure/hosts/" + role + "/oem"
+		if err := os.MkdirAll(dir, 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(dir+"/90-k3s.yaml", []byte("#cloud-config\n# "+role+" {{ cluster.apiServerHost }}"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, role := range map[string]string{"central": "control-plane", "east": "worker", "west": "worker"} {
+		files, err := i.files(root, name)
+		if err != nil || len(files) != 1 || string(files[0].data) != "#cloud-config\n# "+role+" 192.168.10.1" {
+			t.Fatal(name, err)
+		}
+	}
+}

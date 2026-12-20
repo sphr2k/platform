@@ -69,7 +69,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			if !ok {
 				return errors.New("unknown host")
 			}
-			desired, err := files(*root, id)
+			desired, err := i.files(*root, id)
 			if err != nil {
 				return err
 			}

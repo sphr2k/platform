@@ -420,7 +420,7 @@ use the inventory repository’s explicit mise kubeconfig task.
 `platformctl host seed-cluster SERVER --gitops-repo PATH --commit SHA` verifies
 the published k3s branch tip, reads only the initial component files from that
 commit and checks the host over Rig. Review that exact commit first. Configure
-`targets.k3s.gitops.credentials.secretRef` with the Doppler provider and key for
+`cluster.gitops.credentials.secretRef` with the Doppler provider and key for
 the repository Secret JSON. The default check reads no credentials from Doppler.
 
 Use `--apply` only during initial installation after server bootstrap. It
