@@ -359,6 +359,13 @@ and command directory keep their existing paths during migration.
   each successful file independently. No deletion, credential rotation or
   automatic restart of running services. Review the diff before applying.
 
+For static IPv4 add a per-node `network` mapping with `mac` (wired NIC),
+`prefix` (integer), `gateway` and `dns`. The seed uses the node's existing
+`address` for both early Kairos network stages. Without this mapping the
+image keeps its default network settings. Check the physical NIC before
+flashing. A different adapter needs a new seed. OEM apply does not replace
+the first-boot seed or reconfigure a running network.
+
 Use an SSH agent and independently verified known_hosts file. The seed
 identifies the intended machine. Never apply unreviewed OEM files: the boot
 stage executes as root. The CLI requires a trusted local configuration.

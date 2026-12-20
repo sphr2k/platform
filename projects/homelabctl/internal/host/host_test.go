@@ -87,6 +87,33 @@ hosts:
 	if err != nil || !bytes.Contains(seed, []byte("ssh-ed25519")) || bytes.Contains(seed, []byte("TOKEN")) {
 		t.Fatal("unexpected seed")
 	}
+	if bytes.Contains(seed, []byte(".network")) {
+		t.Fatal("unexpected static network")
+	}
+	static := strings.Replace(text, "    role: server", "    network: {mac: '02:00:00:00:00:01', prefix: 24, gateway: 192.168.10.254, dns: 192.168.10.254}\n    role: server", 1)
+	inv, err := load(static)
+	if err != nil {
+		t.Fatal(err)
+	}
+	seed, err = inv.seed("pi")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, part := range []string{"MACAddress=02:00:00:00:00:01", "Address=192.168.10.1/24", "Gateway=192.168.10.254", "DNS=192.168.10.254", "DHCP=no", "01-pi.network"} {
+		if bytes.Count(seed, []byte(part)) != 2 {
+			t.Fatal(part)
+		}
+	}
+	for _, value := range []string{"192.168.11.1", "192.168.10.1", "192.168.10.255", "invalid"} {
+		if _, err := load(strings.Replace(static, "192.168.10.254", value, 1)); err == nil {
+			t.Fatal(value)
+		}
+	}
+	for _, badMAC := range []string{"01:00:00:00:00:01", "*", "00:00:00:00:00:00"} {
+		if _, err := load(strings.Replace(static, "02:00:00:00:00:01", badMAC, 1)); err == nil {
+			t.Fatal(badMAC)
+		}
+	}
 	for _, bad := range []string{strings.Replace(text, "provider: lab", "provider: unknown", 1), strings.Replace(text, "serverToken:", "typo:", 1), strings.Replace(text, "address: 192.168.10.1", "address: 192.168.10.2", 1)} {
 		if _, err := load(bad); err == nil {
 			t.Fatal("accepted invalid inventory")
