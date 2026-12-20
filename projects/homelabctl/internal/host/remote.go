@@ -71,17 +71,9 @@ func (i Inventory) private(ctx context.Context, n Node, get secretref.Lookup) ([
 	cfg := map[string]any{"server": "https://" + i.Targets["k3s"].API + ":6443"}
 	if n.Role == "server" {
 		token = n.K3s.ServerToken
-		issuer, err := resolve(n.K3s.Issuer)
+		issuer, client, err := i.oidc(ctx, n, get)
 		if err != nil {
 			return nil, err
-		}
-		client, err := resolve(n.K3s.Client)
-		if err != nil {
-			return nil, err
-		}
-		u, err := url.Parse(issuer)
-		if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !safeToken.MatchString(issuer) || !safeToken.MatchString(client) {
-			return nil, errors.New("invalid OIDC configuration")
 		}
 		cfg = map[string]any{"kube-apiserver-arg": []string{"oidc-issuer-url=" + issuer, "oidc-client-id=" + client}}
 	}
@@ -209,4 +201,21 @@ func (i Inventory) reconcile(ctx context.Context, id, op string, desired []file,
 		return err
 	}
 	return nil
+}
+
+func (i Inventory) oidc(ctx context.Context, n Node, get secretref.Lookup) (string, string, error) {
+	iss, err := i.Secrets.Providers.Resolve(ctx, n.K3s.Issuer, get)
+	if err != nil {
+		return "", "", err
+	}
+	cid, err := i.Secrets.Providers.Resolve(ctx, n.K3s.Client, get)
+	if err != nil {
+		return "", "", err
+	}
+	issuer, client := string(iss), string(cid)
+	u, err := url.Parse(issuer)
+	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" || !safeToken.MatchString(issuer) || !safeToken.MatchString(client) {
+		return "", "", errors.New("invalid OIDC configuration")
+	}
+	return issuer, client, nil
 }

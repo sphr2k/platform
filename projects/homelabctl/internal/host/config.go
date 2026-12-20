@@ -64,8 +64,9 @@ type Inventory struct {
 		Nodes    map[string]Node `yaml:",inline"`
 	}
 	Targets map[string]struct {
-		API   string         `yaml:"apiServerHost"`
-		Other map[string]any `yaml:",inline"`
+		Context string         `yaml:"context"`
+		API     string         `yaml:"apiServerHost"`
+		Other   map[string]any `yaml:",inline"`
 	}
 	Other map[string]any `yaml:",inline"`
 }
