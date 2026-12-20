@@ -466,3 +466,38 @@ verifiers on PATH and an exclusive lock in
 
 These commands do not enable timers. Workers need an independent drain
 procedure and cannot run the server command.
+
+### First update on a Pi image without bundled tools
+
+Use this once on a running, healthy server. Match its provisioning record to
+the approved image in the inventory and independently measure the active
+slot. The slot hash identifies the local disk image, not the OCI manifest.
+Supply the extracted Linux arm64 binaries named gh, oras and platformctl
+from the pinned releases. The command checks their hashes locally and over
+the host-key-verified Rig connection.
+
+```sh
+platformctl host bootstrap-updater SERVER --tools-dir "$TOOLS" --slot-sha256 "$SLOT" --timeout 10m
+```
+
+The host verifies build and deployment evidence before initializing the
+persistent journal. Existing journals and bundled updaters block this
+command. The temporary tools in /run/platform-updater disappear on reboot.
+Initialization does not schedule an upgrade, install an image or reboot.
+After an interrupted connection, check the running process, journal and
+temporary directory before considering a retry.
+
+Only after an isolated restore succeeds, prepare the operator evidence
+described above and run the following against the installed inventory.
+
+```sh
+platformctl host record-restore SERVER --receipt "$RECEIPT"
+```
+
+This arms the next maintenance window. On the original image the command
+creates a volatile systemd timer using the bootstrap tools. On updated
+images it requires the bundled timer to be active. It checks the idle
+journal under lock and atomically installs the checksum-verified receipt.
+An intervening reboot of the original image loses the transient timer
+and tools. Inspect the persistent journal before recovery. Never delete
+the journal to repeat initialization.
