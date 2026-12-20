@@ -12,6 +12,7 @@ import (
 	"syscall"
 
 	"github.com/google/uuid"
+	"github.com/sphr2k/platform/projects/platform/internal/agent/nri"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/rpc"
 	"github.com/sphr2k/platform/projects/platform/internal/buildinfo"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
@@ -21,12 +22,19 @@ func main() {
 	if buildinfo.PrintVersion(os.Stdout, "platform-agent", os.Args[1:]) {
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "imageguard-hook" {
+		if err := startHook(); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) == 3 && (os.Args[1] == "inspect-identity" || os.Args[1] == "audit-container") {
 		if err := inspectIdentity(os.Args[2], os.Args[1] == "audit-container"); err != nil {
 			log.Fatal(err)
 		}
 		return
 	}
+	enableNRI := flag.Bool("imageguard-nri", false, "register ImageGuard on the local NRI socket")
 	uid := flag.Uint64("operator-uid", 0, "non-root operator UID")
 	gid := flag.Uint64("operator-gid", 0, "non-root operator GID")
 	flag.Parse()
@@ -43,6 +51,13 @@ func main() {
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
+	if *enableNRI {
+		exe, e := os.Executable()
+		if e != nil {
+			log.Fatal(e)
+		}
+		go (nri.Plugin{Executable: exe}).Run(ctx)
+	}
 	// systemd owns the runtime directory and removes stale sockets on restart.
 	l, err := net.Listen("unix", protocol.Socket)
 	if err != nil {
@@ -54,7 +69,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, "/var/lib/rancher/platform-agent/imageguard.json"); err != nil {
+	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, policyPath); err != nil {
 		log.Fatal(err)
 	}
 }

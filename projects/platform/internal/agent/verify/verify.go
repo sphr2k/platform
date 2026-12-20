@@ -39,19 +39,32 @@ var githubRoot []byte
 const sign = "https://sigstore.dev/cosign/sign/v1"
 
 type Verifier struct {
-	Cache string
-	Root  root.TrustedMaterial
+	Cache     string
+	Root      root.TrustedMaterial
+	transport http.RoundTripper
+	offline   bool
 }
 
 func New(ctx context.Context, dir string) (Verifier, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return Verifier{}, err
 	}
-	r, err := root.FetchTrustedRootWithOptions(tuf.DefaultOptions().WithContext(ctx).WithCachePath(filepath.Join(dir, "tuf")))
-	if err != nil {
-		return Verifier{}, err
+	return Verifier{Cache: dir}, nil
+}
+
+func (v Verifier) trust(ctx context.Context, github bool) (root.TrustedMaterial, error) {
+	opts := tuf.DefaultOptions().WithContext(ctx).WithCachePath(filepath.Join(v.Cache, "tuf"))
+	if github {
+		opts = opts.WithCachePath(filepath.Join(v.Cache, "github")).WithRepositoryBaseURL("https://tuf-repo.github.com").WithRoot(githubRoot)
 	}
-	return Verifier{Cache: dir, Root: r}, nil
+	if v.offline {
+		opts = opts.WithForceCache()
+	}
+	r, err := root.FetchTrustedRootWithOptions(opts)
+	if err != nil {
+		return nil, err
+	}
+	return r, nil
 }
 
 func (v Verifier) Check(ctx context.Context, p imageguard.Policy, repo, digest string) (string, error) {
@@ -72,14 +85,23 @@ func (v Verifier) Check(ctx context.Context, p imageguard.Policy, repo, digest s
 		if trust.SourceRepository == "" || trust.SourceRef == "" || trust.PredicateType != "https://slsa.dev/provenance/v1" {
 			return "", errors.New("missing GitHub source constraints")
 		}
-		v.Root, err = root.FetchTrustedRootWithOptions(tuf.DefaultOptions().WithContext(ctx).WithCachePath(filepath.Join(v.Cache, "github")).WithRepositoryBaseURL("https://tuf-repo.github.com").WithRoot(githubRoot))
+		v.Root, err = v.trust(ctx, true)
 		if err != nil {
 			return "", err
 		}
 	} else if trust.TrustRoot != "" && trust.TrustRoot != "sigstore" {
 		return "", errors.New("unsupported trust root")
 	}
-	registry := []oci.Option{oci.WithRemoteOptions(remote.WithAuth(authn.Anonymous), remote.WithContext(ctx))}
+	if trust.Issuer != "" && v.Root == nil {
+		v.Root, err = v.trust(ctx, false)
+		if err != nil {
+			return "", err
+		}
+	}
+	if v.transport == nil {
+		v.transport = remote.DefaultTransport
+	}
+	registry := []oci.Option{oci.WithRemoteOptions(remote.WithAuth(authn.Anonymous), remote.WithContext(ctx), remote.WithTransport(v.transport))}
 	opts := cosign.CheckOpts{TrustedMaterial: v.Root, RegistryClientOpts: registry, MaxWorkers: 2, Offline: true, IgnoreTlog: trust.TransparencyLog == "disabled", IgnoreSCT: trust.CertificateTransparency == "disabled"}
 	if trust.TrustRoot == "github" {
 		opts.UseSignedTimestamps = true
@@ -159,6 +181,9 @@ func (v Verifier) key(ctx context.Context, url, pin string) (signature.Verifier,
 	path := filepath.Join(v.Cache, fmt.Sprintf("key-%x", sha256.Sum256([]byte(url+pin))))
 	data, err := os.ReadFile(path)
 	missing := os.IsNotExist(err)
+	if missing && v.offline {
+		return nil, err
+	}
 	if missing {
 		req, e := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 		if e != nil {
