@@ -108,12 +108,26 @@ func (prepared *PreparedPlan) StageChanges(ctx context.Context) error {
 	if prepared == nil || prepared.preview == "" {
 		return fmt.Errorf("prepared GitOps render is required")
 	}
+	// A second stage at publish time must still detect recreated files.
+	deleted, err := gitOutput(ctx, prepared.preview, "diff", "--cached", "--no-renames", "--diff-filter=D", "--name-only", "-z")
+	if err != nil {
+		return err
+	}
+	staged := make(map[string]bool)
+	for _, name := range strings.Split(deleted, "\x00") {
+		staged[name] = true
+	}
 	paths := make([]string, 0, len(prepared.ChangeSet.Paths))
 	for _, change := range prepared.ChangeSet.Paths {
 		_, renderPath, ok := strings.Cut(change, "\t")
 		cleanPath := path.Clean(renderPath)
 		if !ok || cleanPath != renderPath || !(strings.HasPrefix(cleanPath, "rendered/") || cleanPath == "root-app.yaml") {
 			return fmt.Errorf("invalid rendered GitOps path %q", change)
+		}
+		if staged[cleanPath] {
+			if _, err := os.Lstat(filepath.Join(prepared.preview, cleanPath)); os.IsNotExist(err) {
+				continue
+			}
 		}
 		paths = append(paths, cleanPath)
 	}

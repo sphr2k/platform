@@ -292,3 +292,40 @@ func TestPublishRejectsChangedReviewedArtifacts(t *testing.T) {
 		t.Fatalf("publish accepted changed contents: %v", err)
 	}
 }
+
+func TestRestageDeletionAndDetectRecreation(t *testing.T) {
+	dir := newGitOpsCheckout(t)
+	file := filepath.Join(dir, "root-app.yaml")
+	write := func() {
+		t.Helper()
+		if err := os.WriteFile(file, []byte("root\n"), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write()
+	gitTestAt(t, dir, "add", "root-app.yaml")
+	gitTestAt(t, dir, "commit", "-m", "root")
+	if err := os.Remove(file); err != nil {
+		t.Fatal(err)
+	}
+	p := PreparedPlan{PlanResult: PlanResult{ChangeSet: ChangeSet{Paths: []string{"D\troot-app.yaml"}}}, preview: dir}
+	stage := func() string {
+		t.Helper()
+		if err := p.StageChanges(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		tree, err := gitOutput(t.Context(), dir, "write-tree")
+		if err != nil {
+			t.Fatal(err)
+		}
+		return tree
+	}
+	deleted := stage()
+	if stage() != deleted {
+		t.Fatal("restaging changed tree")
+	}
+	write()
+	if stage() == deleted {
+		t.Fatal("recreated artifact went undetected")
+	}
+}
