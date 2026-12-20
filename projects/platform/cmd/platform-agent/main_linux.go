@@ -1,0 +1,50 @@
+// Command platform-agent serves local Kairos observations.
+package main
+
+import (
+	"context"
+	"flag"
+	"log"
+	"net"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+
+	"github.com/google/uuid"
+	"github.com/sphr2k/platform/projects/platform/internal/agent/rpc"
+	"github.com/sphr2k/platform/projects/platform/internal/protocol"
+)
+
+func main() {
+	uid := flag.Uint64("operator-uid", 0, "non-root operator UID")
+	gid := flag.Uint64("operator-gid", 0, "non-root operator GID")
+	flag.Parse()
+	if os.Geteuid() != 0 || *uid == 0 || *gid == 0 || *uid >= 1<<31 || *gid >= 1<<31 {
+		log.Fatal("require root and valid non-root operator UID and GID")
+	}
+	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
+	if err != nil {
+		log.Fatal(err)
+	}
+	id, err := uuid.Parse(strings.TrimSpace(string(data)))
+	if err != nil {
+		log.Fatal(err)
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer cancel()
+	// systemd owns the runtime directory and removes stale sockets on restart.
+	l, err := net.Listen("unix", protocol.Socket)
+	if err != nil {
+		log.Fatal(err)
+	}
+	if err = os.Chown(protocol.Socket, 0, int(*gid)); err != nil {
+		log.Fatal(err)
+	}
+	if err = os.Chmod(protocol.Socket, 0660); err != nil {
+		log.Fatal(err)
+	}
+	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}); err != nil {
+		log.Fatal(err)
+	}
+}

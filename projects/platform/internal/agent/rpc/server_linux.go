@@ -1,0 +1,43 @@
+// Package rpc exposes read-only host observations to the operator.
+package rpc
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"time"
+
+	"github.com/sphr2k/platform/projects/platform/internal/protocol"
+)
+
+type authorized struct{}
+
+func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol.Status) error {
+	defer l.Close()
+	if uid == 0 || gid == 0 {
+		return errors.New("operator identity must be non-root")
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("GET "+protocol.StatusPath, func(w http.ResponseWriter, r *http.Request) {
+		if r.Context().Value(authorized{}) != true {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(status)
+	})
+	srv := &http.Server{Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192,
+		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
+			peer, err := protocol.Peer(c)
+			return context.WithValue(ctx, authorized{}, err == nil && peer.Uid == uid && peer.Gid == gid)
+		}}
+	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
+	defer stop()
+	err := srv.Serve(l)
+	if errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
+		return nil
+	}
+	return err
+}
