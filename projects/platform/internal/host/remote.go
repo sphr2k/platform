@@ -78,6 +78,9 @@ func (i Inventory) oemFiles(root, id, role string) ([]file, error) {
 				}
 			}
 			b = []byte(strings.ReplaceAll(string(b), "{{ cluster.apiServerHost }}", i.Cluster.API))
+			if name == "90-k3s.yaml" {
+				b = []byte(strings.ReplaceAll(string(b), "{{ placement.labels }}", i.registrationLabels(id)))
+			}
 			if name == "95-wg-ingress.yaml" {
 				b = []byte(strings.NewReplacer("{{ gateway.publicIPv4 }}", i.Gateway.Public, "{{ gateway.workerAddress }}", i.Gateway.Address).Replace(string(b)))
 			}

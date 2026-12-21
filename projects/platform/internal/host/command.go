@@ -20,7 +20,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 	h := &cobra.Command{Use: "host", Short: "Manage Kairos bootstrap and OEM configuration"}
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
-	h.AddCommand(oem)
+	h.AddCommand(oem, placementCommand(root, config, timeout))
 	h.AddCommand(&cobra.Command{Use: "edge-update scheduled|handoff", Short: "Check a standalone edge release or transfer timer ownership", ValidArgs: []string{"scheduled", "handoff"}, Args: cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs), RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
 		defer cancel()
