@@ -190,7 +190,7 @@ func (t Topology) network(ctx context.Context) error {
 	return e
 }
 
-// Only the server drains. Never override PDBs, delete local data, or
+// The server may discard emptyDir data. Never bypass PDBs or
 // uncordon a node for which the updater did not acquire the cordon.
 func (t Topology) coordinate(ctx context.Context, installed Release, targets map[string]Release) error {
 	cp, e := t.node(ctx, t.Name)
@@ -246,7 +246,7 @@ func (t Topology) coordinate(ctx context.Context, installed Release, targets map
 		if e = t.cordon(ctx, id, n, true); e != nil {
 			return e
 		}
-		if _, e = t.kubectl(ctx, "drain", id, "--ignore-daemonsets", "--timeout=4m"); e != nil {
+		if _, e = t.kubectl(ctx, "drain", id, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=4m"); e != nil {
 			return e
 		}
 		fresh, e := t.node(ctx, id)
