@@ -1,5 +1,6 @@
 [Unit]
-Description=Platform node observation agent
+Description=Platform node agent and ImageGuard NRI plugin
+After=cos-setup-boot.service
 RequiresMountsFor=/var/lib/rancher
 ConditionPathExists=!/run/cos/recovery_mode
 ConditionPathExists=!/run/cos/live_mode
@@ -14,7 +15,7 @@ RuntimeDirectoryPreserve=yes
 ExecStartPre=/usr/bin/mountpoint -q /var/lib/rancher
 ExecStartPre=/usr/bin/rm -f /run/platform-agent/agent.sock
 UMask=0077
-ExecStart=/usr/lib/platform-agent --operator-uid=65532 --operator-gid=65532
+ExecStart=/usr/lib/platform-agent --operator-uid=65532 --operator-gid=65532 --imageguard-nri
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=yes
