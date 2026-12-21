@@ -38,15 +38,15 @@ func Resolve(ctx context.Context, conn grpc.ClientConnInterface, id string) (Ima
 		return Image{}, err
 	}
 	c := result.GetContainer()
-	source, config, err := record(c, id)
-	if err != nil {
-		return Image{}, err
-	}
 	target, err := images.NewImagesClient(conn).Get(ctx, &images.GetImageRequest{Name: c.GetImage()})
 	if err != nil {
 		return Image{}, err
 	}
 	digest := target.GetImage().GetTarget().GetDigest()
+	source, config, err := record(c, id, digest)
+	if err != nil {
+		return Image{}, err
+	}
 	if !digestPattern.MatchString(digest) || (strings.Contains(c.GetImage(), "@") && source.Reference != digest) {
 		return Image{}, mismatch
 	}
@@ -77,7 +77,7 @@ func Resolve(ctx context.Context, conn grpc.ClientConnInterface, id string) (Ima
 	return Image{Repository: source.Registry + "/" + source.Repository, Digest: digest, ConfigDigest: config}, nil
 }
 
-func record(c *containers.Container, id string) (registry.Reference, string, error) {
+func record(c *containers.Container, id, root string) (registry.Reference, string, error) {
 	var raw struct {
 		Version  string
 		Metadata struct {
@@ -106,7 +106,12 @@ func record(c *containers.Container, id string) (registry.Reference, string, err
 	if image.Requested != "" {
 		requested, e := name.ParseReference(image.Requested)
 		actual, a := name.ParseReference(c.GetImage())
-		if e != nil || a != nil || requested.Name() != actual.Name() {
+		if e != nil || a != nil || requested.Context().Name() != actual.Context().Name() {
+			return registry.Reference{}, "", mismatch
+		}
+		// CRI can return a cached tag for a digest-pinned pull. Only accept
+		// that alias when the same repository resolves to the requested root.
+		if requested.Name() != actual.Name() && (!digestPattern.MatchString(root) || requested.Identifier() != root) {
 			return registry.Reference{}, "", mismatch
 		}
 	}

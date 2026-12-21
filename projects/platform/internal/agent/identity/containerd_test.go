@@ -36,15 +36,22 @@ func TestCRIBinding(t *testing.T) {
 	}
 	raw := fmt.Sprintf(`{"Version":"v1","Metadata":{"ID":"abc","Config":{"image":{"image":"docker.io/library/busybox:1.37"}},"ImageRef":%q}}`, config)
 	c := &containers.Container{ID: "abc", Image: "docker.io/library/busybox:1.37", Labels: map[string]string{"io.cri-containerd.kind": "container"}, Extensions: map[string]*anypb.Any{extension: {TypeUrl: "github.com/containerd/cri/pkg/store/container/Metadata", Value: []byte(raw)}}}
-	if _, got, err := record(c, "abc"); err != nil || got != config {
+	if _, got, err := record(c, "abc", index); err != nil || got != config {
 		t.Fatal(got, err)
 	}
 	c.Extensions[extension].Value = []byte(fmt.Sprintf(`{"Version":"v1","Metadata":{"ID":"abc","Config":{"image":{"image":%q,"user_specified_image":"busybox:1.37"}},"ImageRef":%q}}`, config, config))
-	if _, got, err := record(c, "abc"); err != nil || got != config {
+	if _, got, err := record(c, "abc", index); err != nil || got != config {
 		t.Fatal("kubelet identity rejected", got, err)
 	}
+	c.Extensions[extension].Value = []byte(fmt.Sprintf(`{"Version":"v1","Metadata":{"ID":"abc","Config":{"image":{"image":%q,"user_specified_image":"docker.io/library/busybox@%s"}},"ImageRef":%q}}`, config, index, config))
+	if _, _, err := record(c, "abc", index); err != nil {
+		t.Fatal("cached tag for requested digest", err)
+	}
+	if _, _, err := record(c, "abc", manifest); err == nil {
+		t.Fatal("accepted different root")
+	}
 	c.Image = "docker.io/other/busybox:1.37"
-	if _, _, err := record(c, "abc"); err == nil {
+	if _, _, err := record(c, "abc", index); err == nil {
 		t.Fatal("accepted alias")
 	}
 }
