@@ -112,11 +112,11 @@ func Compile(spec api.ImageGuardPolicySpec) (Policy, error) {
 		image := string(raw)
 		repo, digest, ok := strings.Cut(image, "@sha256:")
 		ref, err := registry.ParseReference(repo)
-		if !ok || !pin.MatchString(digest) || err != nil || ref.Reference != "" || p.Unsigned[image] {
-			return Policy{}, errors.New("invalid or duplicate unsigned digest")
+		if (ok && !pin.MatchString(digest)) || err != nil || ref.Reference != "" || strings.Contains(repo, "*") || p.Unsigned[image] {
+			return Policy{}, errors.New("invalid or duplicate unsigned image")
 		}
 		if _, found := p.Lookup(repo); found {
-			return Policy{}, errors.New("unsigned digest overlaps signer")
+			return Policy{}, errors.New("unsigned image overlaps signer")
 		}
 		p.Unsigned[image] = true
 	}
@@ -145,7 +145,7 @@ func (p Policy) Coverage(id string) string {
 	if _, ok := p.Lookup(repo); ok {
 		return "signer"
 	}
-	if p.Unsigned[id] {
+	if p.Unsigned[id] || p.Unsigned[repo] {
 		return "exception"
 	}
 	return "uncovered"

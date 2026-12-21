@@ -26,11 +26,11 @@ type ImageGuardPolicySpec struct {
 	Templates map[string]TrustTemplate `json:"templates"`
 	// +kubebuilder:validation:MaxProperties=256
 	Signers  map[string]Signer `json:"signers"`
-	Unsigned []PinnedImage     `json:"unsigned,omitempty"`
+	Unsigned []UnsignedImage   `json:"unsigned,omitempty"`
 }
 
-// +kubebuilder:validation:Pattern="^[^@ ]+@sha256:[a-f0-9]{64}$"
-type PinnedImage string
+// +kubebuilder:validation:Pattern="^[^@ *]+(@sha256:[a-f0-9]{64})?$"
+type UnsignedImage string
 
 // +kubebuilder:validation:Enum=required;disabled
 type Requirement string

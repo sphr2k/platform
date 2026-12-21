@@ -25,13 +25,13 @@ func TestCompile(t *testing.T) {
 		t.Fatal("overlap")
 	}
 	delete(s.Signers, "other")
-	for _, image := range []string{"ghcr.io/org/service@sha256:" + strings.Repeat("a", 64), "ghcr.io/other/service:latest", "ghcr.io/other/service@sha256:abc"} {
-		s.Unsigned = []api.PinnedImage{api.PinnedImage(image)}
+	for _, image := range []string{"ghcr.io/org/service", "ghcr.io/other/*", "ghcr.io/org/service@sha256:" + strings.Repeat("a", 64), "ghcr.io/other/service:latest", "ghcr.io/other/service@sha256:abc"} {
+		s.Unsigned = []api.UnsignedImage{api.UnsignedImage(image)}
 		if _, err := Compile(s); err == nil {
 			t.Fatal(image)
 		}
 	}
-	s.Unsigned = []api.PinnedImage{api.PinnedImage("ghcr.io/other/service@sha256:" + strings.Repeat("a", 64))}
+	s.Unsigned = []api.UnsignedImage{api.UnsignedImage("ghcr.io/other/service@sha256:" + strings.Repeat("a", 64))}
 	if _, err := Compile(s); err != nil {
 		t.Fatal(err)
 	}
@@ -50,5 +50,18 @@ func TestGitHubSourceConstraints(t *testing.T) {
 	template.TrustRoot = "sigstore"
 	if validTrust(template) {
 		t.Fatal("ignored caller constraint")
+	}
+}
+
+func TestRepositoryException(t *testing.T) {
+	p, err := Compile(api.ImageGuardPolicySpec{Mode: "enforce", Unsigned: []api.UnsignedImage{"ghcr.io/org/service"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, digit := range []string{"a", "b"} {
+		suffix := "@sha256:" + strings.Repeat(digit, 64)
+		if p.Coverage("ghcr.io/org/service"+suffix) != "exception" || p.Coverage("ghcr.io/org/service-other"+suffix) != "uncovered" {
+			t.Fatal("incorrect repository match")
+		}
 	}
 }

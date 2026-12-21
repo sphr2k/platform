@@ -78,7 +78,7 @@ func (v Verifier) Check(ctx context.Context, p imageguard.Policy, repo, digest s
 	}
 	rule, ok := p.Lookup(repo)
 	if !ok {
-		if p.Unsigned[id] {
+		if p.Unsigned[id] || p.Unsigned[repo] {
 			return "exception", nil
 		}
 		return "", errors.New("no matching rule")
