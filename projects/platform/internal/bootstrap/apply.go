@@ -48,6 +48,7 @@ var DataplaneSeed = []SeedSpec{
 	{Path: "rendered/platform/10-external-secrets/clustersecretstores.yaml", Description: "doppler cluster secret store"},
 	{Path: "rendered/platform/10-cert-manager/externalsecrets.yaml", Description: "cert-manager prerequisites", Optional: true},
 	{Path: "rendered/platform/10-cilium", Description: "cilium"},
+	{Path: "rendered/platform/10-coredns", Description: "coredns"},
 }
 
 // ApplySeeds applies each seed entry in order and waits for CRDs from that

@@ -59,6 +59,7 @@ func validateRenderTree(renderDir string) error {
 	critical := []string{
 		filepath.Join(renderDir, "rendered", "platform", "00-argocd"),
 		filepath.Join(renderDir, "rendered", "platform", "10-cilium"),
+		filepath.Join(renderDir, "rendered", "platform", "10-coredns"),
 		filepath.Join(renderDir, "rendered", "platform", "10-cert-manager"),
 		filepath.Join(renderDir, "rendered", "platform", "10-external-secrets"),
 	}
