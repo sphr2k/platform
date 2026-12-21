@@ -18,6 +18,13 @@ func TestUnsignedIsExactAndNeverFallback(t *testing.T) {
 	if _, err := v.Check(t.Context(), p, repo, "sha256:"+strings.Repeat("b", 64)); err == nil {
 		t.Fatal("unlisted digest accepted")
 	}
+	p.Unsigned = map[string]bool{repo: true}
+	if got, err := v.Check(t.Context(), p, repo, "sha256:"+strings.Repeat("b", 64)); err != nil || got != "exception" {
+		t.Fatal(got, err)
+	}
+	if _, err := v.Check(t.Context(), p, repo+"-other", digest); err == nil {
+		t.Fatal("sibling repository allowed")
+	}
 	p.Rules = map[string]imageguard.Rule{repo: {}}
 	if _, err := v.Check(t.Context(), p, repo, digest); err == nil {
 		t.Fatal("failed signer fell back to exception")

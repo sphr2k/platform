@@ -114,7 +114,7 @@ spec:
                 type: object
               unsigned:
                 items:
-                  pattern: ^[^@ ]+@sha256:[a-f0-9]{64}$
+                  pattern: ^[^@ *]+(@sha256:[a-f0-9]{64})?$
                   type: string
                 type: array
             required:
