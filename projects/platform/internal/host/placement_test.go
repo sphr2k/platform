@@ -5,7 +5,6 @@ import (
 	"reflect"
 	"testing"
 
-	apps "k8s.io/api/apps/v1"
 	core "k8s.io/api/core/v1"
 	meta "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/client-go/kubernetes/fake"
@@ -18,12 +17,12 @@ func TestPlacementReconciliation(t *testing.T) {
 	if got := i.registrationLabels("worker"); got != "- platform.sphr2k.io/ingress=true\n              - platform.sphr2k.io/role=worker\n              - platform.sphr2k.io/storage-lvm=true" {
 		t.Fatal(got)
 	}
-	c := fake.NewClientset(&core.Node{ObjectMeta: meta.ObjectMeta{Name: "server", Labels: map[string]string{ingressLabel: "true", "keep": "me"}}}, &core.Node{ObjectMeta: meta.ObjectMeta{Name: "worker"}}, &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "coredns", Namespace: "kube-system"}}, &apps.Deployment{ObjectMeta: meta.ObjectMeta{Name: "metrics-server", Namespace: "kube-system"}})
+	c := fake.NewClientset(&core.Node{ObjectMeta: meta.ObjectMeta{Name: "server", Labels: map[string]string{ingressLabel: "true", "keep": "me"}}}, &core.Node{ObjectMeta: meta.ObjectMeta{Name: "worker"}})
 	for _, apply := range []bool{false, true, true} {
 		if err := i.reconcilePlacement(t.Context(), c, apply, io.Discard); err != nil {
 			t.Fatal(err)
 		}
-		if !apply && len(c.Actions()) != 4 {
+		if !apply && len(c.Actions()) != 2 {
 			t.Fatal("diff wrote to cluster")
 		}
 		c.ClearActions()

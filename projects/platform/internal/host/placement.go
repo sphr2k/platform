@@ -49,7 +49,7 @@ func (i Inventory) registrationLabels(id string) string {
 }
 
 func placementCommand(root, config *string, timeout *time.Duration) *cobra.Command {
-	return &cobra.Command{Use: "placement diff|apply", Short: "Reconcile node labels and bundled k3s component placement", ValidArgs: []string{"diff", "apply"}, Args: cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs), RunE: func(cmd *cobra.Command, args []string) error {
+	return &cobra.Command{Use: "placement diff|apply", Short: "Reconcile node labels", ValidArgs: []string{"diff", "apply"}, Args: cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs), RunE: func(cmd *cobra.Command, args []string) error {
 		path := *config
 		if !filepath.IsAbs(path) {
 			path = filepath.Join(*root, path)
@@ -115,31 +115,6 @@ func (i Inventory) reconcilePlacement(ctx context.Context, c kubernetes.Interfac
 				return err
 			}
 			if _, err = nodes.Patch(ctx, id, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
-				return err
-			}
-		}
-	}
-	// k3s owns these Deployments. Only manage the role selector.
-	ds := c.AppsV1().Deployments("kube-system")
-	for _, name := range []string{"coredns", "metrics-server"} {
-		role := "worker"
-		if name == "coredns" {
-			role = "control-plane"
-		}
-		d, err := ds.Get(ctx, name, metav1.GetOptions{})
-		if err != nil {
-			return err
-		}
-		if d.Spec.Template.Spec.NodeSelector[roleLabel] == role {
-			continue
-		}
-		fmt.Fprintf(out, "deployment/%s %s\n", name, role)
-		if apply {
-			patch, err := json.Marshal(map[string]any{"metadata": map[string]string{"resourceVersion": d.ResourceVersion}, "spec": map[string]any{"template": map[string]any{"spec": map[string]any{"nodeSelector": map[string]string{roleLabel: role}}}}})
-			if err != nil {
-				return err
-			}
-			if _, err = ds.Patch(ctx, name, types.MergePatchType, patch, metav1.PatchOptions{}); err != nil {
 				return err
 			}
 		}
