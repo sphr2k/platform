@@ -48,15 +48,21 @@ func newFakeKubectl() *fakeKubectl {
 
 func key(resource, ns, name string) string { return resource + "/" + ns + "/" + name }
 
-func TestDataplaneSeedIncludesCilium(t *testing.T) {
-	var cilium bool
+func TestDataplaneSeedIncludesCiliumAndDNS(t *testing.T) {
+	var cilium, dns bool
 	for _, seed := range DataplaneSeed {
+		switch seed.Path {
+		case "rendered/platform/10-coredns":
+			dns = cilium && !seed.Optional
+		case "rendered/platform/10-metrics-server":
+			t.Fatal("metrics-server belongs to Argo CD")
+		}
 		if strings.Contains(seed.Path, "10-cilium") {
 			cilium = true
 		}
 	}
-	if !cilium {
-		t.Fatal("Cilium is missing from dataplane bootstrap seeds")
+	if !cilium || !dns {
+		t.Fatal("CoreDNS must follow Cilium as a required seed")
 	}
 }
 
@@ -247,6 +253,11 @@ apiVersion: external-secrets.io/v1
 kind: ExternalSecret
 metadata: {name: cloudflare-api-token, namespace: cert-manager}
 `,
+	"rendered/platform/10-coredns/services.yaml": `
+apiVersion: v1
+kind: Service
+metadata: {name: kube-dns, namespace: kube-system}
+`,
 	"rendered/platform/10-cilium/daemonsets.yaml": `
 apiVersion: apps/v1
 kind: DaemonSet
@@ -382,6 +393,7 @@ func TestRunExecutesPhasesInCanonicalOrder(t *testing.T) {
 	// dataplane before argo before root app
 	assertOrder(t, ops,
 		"apply-file:daemonsets.yaml", // cilium
+		"apply-file:services.yaml",   // CoreDNS
 		"apply-file:deployments.yaml",
 		"apply-file:root-app.yaml",
 	)
@@ -390,7 +402,6 @@ func TestRunExecutesPhasesInCanonicalOrder(t *testing.T) {
 		"wait-crd:applications.argoproj.io",
 		"apply-file:deployments.yaml",
 	)
-	// Cilium is the only dataplane seed.
 	firstCilium := indexOfOp(ops, "apply-file:daemonsets.yaml")
 	if firstCilium < 0 {
 		t.Fatalf("no daemonset applied: %v", ops)
