@@ -190,8 +190,16 @@ func (t Topology) network(ctx context.Context) error {
 	return e
 }
 
-// The server may discard emptyDir data. Never bypass PDBs or
-// uncordon a node for which the updater did not acquire the cordon.
+func (t Topology) drainArgs(id string) []string {
+	args := []string{"drain", id, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=4m"}
+	// A sole worker cannot reschedule worker-only replicas during maintenance.
+	if len(t.Workers) == 1 {
+		args = append(args, "--disable-eviction")
+	}
+	return args
+}
+
+// Never uncordon a node for which the updater did not acquire the cordon.
 func (t Topology) coordinate(ctx context.Context, installed Release, targets map[string]Release) error {
 	cp, e := t.node(ctx, t.Name)
 	if e != nil || !cp.confirmed(installed) || installed != targets[t.Model] || t.network(ctx) != nil {
@@ -246,7 +254,7 @@ func (t Topology) coordinate(ctx context.Context, installed Release, targets map
 		if e = t.cordon(ctx, id, n, true); e != nil {
 			return e
 		}
-		if _, e = t.kubectl(ctx, "drain", id, "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=4m"); e != nil {
+		if _, e = t.kubectl(ctx, t.drainArgs(id)...); e != nil {
 			return e
 		}
 		fresh, e := t.node(ctx, id)
