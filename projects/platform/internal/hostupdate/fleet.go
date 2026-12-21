@@ -88,25 +88,9 @@ type permit struct {
 func (p permit) allows(cp, w nodeInfo, server, worker Release, now time.Time) bool {
 	return cp.confirmed(server) && p.Server == cp.proof(server) && p.Worker == worker && worker.Sequence == server.Sequence && w.ready() && w.Spec.Unschedulable && w.Metadata.Labels[ownerKey] == p.Boot && p.UID == w.Metadata.UID && p.Boot == w.Status.NodeInfo.BootID && now.Before(p.Until) && p.Until.Sub(now) <= time.Hour
 }
-func (t Topology) kubectl(ctx context.Context, args ...string) ([]byte, error) {
-	a := []string{"kubectl", "--request-timeout=30s"}
-	if t.Role == "agent" {
-		a = append(a, "--kubeconfig=/var/lib/rancher/k3s/agent/kubelet.kubeconfig")
-	}
-	return exec.CommandContext(ctx, "k3s", append(a, args...)...).Output()
-}
-func (t Topology) node(ctx context.Context, id string) (nodeInfo, error) {
-	var n nodeInfo
-	b, e := t.kubectl(ctx, "get", "node", id, "-o", "json")
-	if e != nil || json.Unmarshal(b, &n) != nil || n.Metadata.ResourceVersion == "" {
-		return n, blocked
-	}
-	return n, nil
-}
 func encoded(v any) string { b, _ := json.Marshal(v); return string(b) }
 func (t Topology) annotate(ctx context.Context, n nodeInfo, key, value string) error {
-	_, e := t.kubectl(ctx, "annotate", "node", t.Name, "--overwrite", "--resource-version="+n.Metadata.ResourceVersion, prefix+key+"="+value)
-	return e
+	return t.patchNode(ctx, t.Name, map[string]any{"metadata": map[string]any{"resourceVersion": n.Metadata.ResourceVersion, "annotations": map[string]string{prefix + key: value}}})
 }
 func (t Topology) healthy(ctx context.Context, boot string) error {
 	if t.Role == "server" {
@@ -182,16 +166,10 @@ func (t Topology) cordon(ctx context.Context, id string, n nodeInfo, on bool) er
 		mark = n.Status.NodeInfo.BootID
 	}
 	patch := map[string]any{"metadata": map[string]any{"resourceVersion": n.Metadata.ResourceVersion, "labels": map[string]any{ownerKey: mark}}, "spec": map[string]bool{"unschedulable": on}}
-	_, e := t.kubectl(ctx, "patch", "node", id, "--type=merge", "-p", encoded(patch))
-	return e
-}
-func (t Topology) network(ctx context.Context) error {
-	_, e := t.kubectl(ctx, "-n", "kube-system", "rollout", "status", "daemonset/cilium", "--timeout=15s")
-	return e
+	return t.patchNode(ctx, id, patch)
 }
 
-// Only the server drains. Never override PDBs, delete local data, or
-// uncordon a node for which the updater did not acquire the cordon.
+// Never uncordon a node for which the updater did not acquire the cordon.
 func (t Topology) coordinate(ctx context.Context, installed Release, targets map[string]Release) error {
 	cp, e := t.node(ctx, t.Name)
 	if e != nil || !cp.confirmed(installed) || installed != targets[t.Model] || t.network(ctx) != nil {
@@ -246,7 +224,7 @@ func (t Topology) coordinate(ctx context.Context, installed Release, targets map
 		if e = t.cordon(ctx, id, n, true); e != nil {
 			return e
 		}
-		if _, e = t.kubectl(ctx, "drain", id, "--ignore-daemonsets", "--timeout=4m"); e != nil {
+		if e = t.drainWorker(ctx, id); e != nil {
 			return e
 		}
 		fresh, e := t.node(ctx, id)

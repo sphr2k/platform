@@ -1,6 +1,7 @@
 package hostupdate
 
 import (
+	"context"
 	"encoding/json"
 	"testing"
 	"time"
@@ -85,5 +86,16 @@ func TestRoleSchedule(t *testing.T) {
 	n.Metadata.Annotations = map[string]string{prefix + "permit": "pending"}
 	if top.scheduledMode(time.Date(2026, 1, 1, 6, 0, 0, 0, time.UTC), n) != "coordinate" {
 		t.Fatal("outstanding permit ignored")
+	}
+}
+
+func TestWorkerDrainPolicy(t *testing.T) {
+	topology := Topology{Workers: map[string]string{"first": "generic"}}
+	for _, single := range []bool{true, false} {
+		h := topology.drainer(context.Background(), nil)
+		if h.DisableEviction != single || h.Force || !h.IgnoreAllDaemonSets || !h.DeleteEmptyDirData || h.GracePeriodSeconds != -1 {
+			t.Errorf("unexpected drain policy for single=%v", single)
+		}
+		topology.Workers["second"] = "generic"
 	}
 }
