@@ -1,8 +1,8 @@
 package hostupdate
 
 import (
+	"context"
 	"encoding/json"
-	"slices"
 	"testing"
 	"time"
 )
@@ -91,12 +91,11 @@ func TestRoleSchedule(t *testing.T) {
 
 func TestWorkerDrainPolicy(t *testing.T) {
 	topology := Topology{Workers: map[string]string{"first": "generic"}}
-	want := []string{"drain", "first", "--ignore-daemonsets", "--delete-emptydir-data", "--timeout=4m"}
-	if got := topology.drainArgs("first"); !slices.Equal(got, append(want, "--disable-eviction")) {
-		t.Fatalf("single worker drain: %v", got)
-	}
-	topology.Workers["second"] = "generic"
-	if got := topology.drainArgs("first"); !slices.Equal(got, want) {
-		t.Fatalf("multi-worker drain: %v", got)
+	for _, single := range []bool{true, false} {
+		h := topology.drainer(context.Background(), nil)
+		if h.DisableEviction != single || h.Force || !h.IgnoreAllDaemonSets || !h.DeleteEmptyDirData || h.GracePeriodSeconds != -1 {
+			t.Errorf("unexpected drain policy for single=%v", single)
+		}
+		topology.Workers["second"] = "generic"
 	}
 }

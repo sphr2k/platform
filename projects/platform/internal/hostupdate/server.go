@@ -53,23 +53,7 @@ func healthyServer(ctx context.Context, id string) error {
 	if err := exec.CommandContext(ctx, "systemctl", "is-active", "--quiet", "k3s.service").Run(); err != nil {
 		return blocked
 	}
-	query := func(args ...string) (string, error) {
-		data, err := exec.CommandContext(ctx, "k3s", append([]string{"kubectl", "--request-timeout=10s", "get"}, args...)...).Output()
-		return strings.TrimSpace(string(data)), err
-	}
-	ready, err := query("--raw=/readyz")
-	if err != nil || ready != "ok" {
-		return blocked
-	}
-	node := readValue("/etc/platform-host")
-	if node == "" || strings.HasPrefix(node, "-") {
-		return blocked
-	}
-	status, err := query("node", node, "-o", `jsonpath={.status.nodeInfo.bootID}/{.status.conditions[?(@.type=="Ready")].status}`)
-	if err != nil || status != id+"/True" {
-		return blocked
-	}
-	return nil
+	return checkServerAPI(ctx, id)
 }
 
 // A successful external restore drill is recorded by the operator on the
