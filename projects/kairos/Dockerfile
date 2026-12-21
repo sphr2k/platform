@@ -1,7 +1,7 @@
 FROM debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
 ARG TARGETARCH
 ARG KAIROS_MODEL=generic
-ARG K3S_VERSION=v1.34.13+k3s1
+ARG K3S_VERSION=v1.35.12+k3s1
 RUN set -eu; if [ "$KAIROS_MODEL" = rpi4 ]; then \
       test "$TARGETARCH" = arm64; \
       sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
@@ -10,8 +10,8 @@ RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176b
     /kairos-init --model "$KAIROS_MODEL" --version v0.1.0
 RUN set -eu; \
     case "$TARGETARCH" in \
-      amd64) asset=k3s; hash=b9a7c47aab81db66d0253378ddea0d06f8a6dca4dace7a26db3f00fa2f0e3717 ;; \
-      arm64) asset=k3s-arm64; hash=bad32c0c798bce0e883216ed755bbfb3c6a9fbd9b9f1dee32a6be16d256ad033 ;; \
+      amd64) asset=k3s; hash=441bc6a6df0a6a6dae20a7519ac574b4c460676c5e910bdfe4e4218c74e33d24 ;; \
+      arm64) asset=k3s-arm64; hash=9897d9a2f17870384a4360368b9b73d1ab15b719d870c2c6d750ccba6267e333 ;; \
       *) exit 1 ;; \
     esac; \
     apt-get update; \
