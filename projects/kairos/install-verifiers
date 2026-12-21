@@ -24,10 +24,10 @@ download "oras-project/oras/releases/download/v1.4.0/oras_1.4.0_linux_$arch.tar.
 install -d -m 0755 "$dest"
 install -m 0755 "$work/gh" "$work/oras" "$dest/"
 # Linux layers from the verified platform-cli index
-# sha256:7c4da80465a4923fa237e2494660da07cca3e038fdcaf0a1748be86eaef1acac
+# sha256:faa2f4c037a1c06cbb14653da29284c52f7f4ce10f73ee756799d66e07af572f
 case "$arch" in
-    amd64) cli=d7a8cbc5528309d628fc0dea3d855d6b9f2fc1d7ffdc9afdb62c865b89b5b728 ;;
-    arm64) cli=720d475140dc91d8c66f349ef925d7581dbf01c22cf2357035ff38ca5d964881 ;;
+    amd64) cli=90a4d898adc8ddebd0b6ee71a7cd08e5aa115e84c6f4d2f44795862d626328c0 ;;
+    arm64) cli=d1dc156f9f274100128e9608a158889a999226aa6a7f6f086d00e8a1437227e1 ;;
 esac
 "$dest/oras" blob fetch --output "$work/cli.tar.gz" "ghcr.io/sphr2k/platform-cli@sha256:$cli"
 printf '%s  %s\n' "$cli" "$work/cli.tar.gz" | sha256sum -c -
