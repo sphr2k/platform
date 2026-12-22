@@ -90,7 +90,7 @@ grants:
 
 	const imageguardSA = "system:serviceaccount:homelab-system:imageguard-controller"
 	valid := signKubernetesTestJWT(t, key, issuer, "forge-imageguard", imageguardSA)
-	identity, err := auth.VerifyFor(ctx, valid, "oci")
+	identity, err := auth.VerifyFor(ctx, valid, "", "oci")
 	if err != nil {
 		t.Fatalf("valid Kubernetes issuer JWT rejected: %v", err)
 	}
@@ -100,7 +100,7 @@ grants:
 	if auth.Allowed(ctx, identity, "sphr2k/sample", "push") || auth.Allowed(ctx, identity, "sphr2k/other", "pull") {
 		t.Fatal("grant escaped repository/action scope")
 	}
-	otherSubject, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, key, issuer, "forge-imageguard", "system:serviceaccount:default:other"), "oci")
+	otherSubject, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, key, issuer, "forge-imageguard", "system:serviceaccount:default:other"), "", "oci")
 	if err != nil || auth.Allowed(ctx, otherSubject, "sphr2k/sample", "pull") {
 		t.Fatal("non-ImageGuard service account must be denied")
 	}
@@ -108,13 +108,13 @@ grants:
 	if requests.Load() == 0 {
 		t.Fatal("JWKS endpoint was never requested")
 	}
-	if _, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, key, issuer, "sts-only", imageguardSA), "oci"); err == nil {
+	if _, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, key, issuer, "sts-only", imageguardSA), "", "oci"); err == nil {
 		t.Fatal("wrong audience must be denied")
 	}
-	if _, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, key, "https://different-issuer", "forge-imageguard", imageguardSA), "oci"); err == nil {
+	if _, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, key, "https://different-issuer", "forge-imageguard", imageguardSA), "", "oci"); err == nil {
 		t.Fatal("wrong issuer must be denied")
 	}
-	if _, err := auth.VerifyFor(ctx, valid, "sts"); err == nil {
+	if _, err := auth.VerifyFor(ctx, valid, "", "sts"); err == nil {
 		t.Fatal("Kubernetes OCI issuer must not be accepted by STS")
 	}
 
@@ -123,7 +123,7 @@ grants:
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, other, issuer, "forge-imageguard", imageguardSA), "oci"); err == nil {
+	if _, err := auth.VerifyFor(ctx, signKubernetesTestJWT(t, other, issuer, "forge-imageguard", imageguardSA), "", "oci"); err == nil {
 		t.Fatal("wrong signing key must be denied")
 	}
 }

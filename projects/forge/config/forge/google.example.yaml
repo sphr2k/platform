@@ -1,28 +1,19 @@
-# Synthetic only. Administrators log in directly with Google; Forge checks one Workspace group.
-# One Google OAuth desktop client serves both issuers, so both need the same google section.
+# Synthetic only. Administrators log in with Google; Forge checks one Workspace group.
 apiVersion: forge/v1
 issuers:
-  - id: google-oci
+  - id: google
     issuer: https://accounts.google.com
     audiences: [000000000000-example.apps.googleusercontent.com]
-    usages: [oci]
-    google: {hostedDomain: example.com, group: example-admins@example.com}
-  - id: google-sts
-    issuer: https://accounts.google.com
-    audiences: [000000000000-example.apps.googleusercontent.com]
-    usages: [sts]
+    usages: [oci, sts]
     google: {hostedDomain: example.com, group: example-admins@example.com}
 principals:
-  - id: admin-oci
-    issuer: google-oci
-    condition: "'example-admins@example.com' in claims.groups"
-  - id: admin-sts
-    issuer: google-sts
+  - id: admin
+    issuer: google
     condition: "'example-admins@example.com' in claims.groups"
 grants:
-  - principal: admin-oci
+  - principal: admin
     oci: {repositories: ["example/*"], actions: [pull, push]}
-  - principal: admin-sts
+  - principal: admin
     github:
       scope: {owner: example, repositories: {selection: all}}
       permissions: {repository: {contents: read}}

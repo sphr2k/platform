@@ -32,9 +32,10 @@ type IssuerConfig struct {
 	JWKSURI   string   `yaml:"jwksUri,omitempty"`
 	Audiences []string `yaml:"audiences"`
 	// Usages lists the credential types this issuer's identities may hold grants for: oci, sts (GitHub),
-	// cloudflare-r2, cloudflare-api, doppler or github-actions. oci and github-actions stand alone.
+	// cloudflare-r2, cloudflare-api, doppler or github-actions. github-actions stands alone, and so does
+	// oci unless the issuer has a Google group check.
 	Usages []string `yaml:"usages"`
-	// Google checks a Workspace group for logins that come directly from Google.
+	// Google checks a Workspace group for people who log in with Google.
 	Google *GoogleConfig `yaml:"google,omitempty"`
 }
 type PrincipalConfig struct {
@@ -74,14 +75,7 @@ type compiledPrincipal struct {
 type verifiedIssuer struct {
 	config   IssuerConfig
 	verifier *oidc.IDTokenVerifier
-	// session and access verify an ID token past its expiry together with the access token of the
-	// same login. Only people's issuers with OIDC discovery have them.
-	session *oidc.IDTokenVerifier
-	access  *oidc.IDTokenVerifier
 }
-
-// pairSkew bounds how far apart the ID and access token of one login may have been issued.
-const pairSkew = time.Minute
 
 type Auth struct {
 	doppler    *DopplerConfig
@@ -213,10 +207,6 @@ func NewAuth(ctx context.Context, file string) (*Auth, error) {
 			vi := verifiedIssuer{config: vcfg}
 			if provider != nil {
 				vi.verifier = provider.Verifier(&oidc.Config{ClientID: aud})
-				if !c.actions() && c.Google == nil {
-					vi.session = provider.Verifier(&oidc.Config{ClientID: aud, SkipExpiryCheck: true})
-					vi.access = provider.Verifier(&oidc.Config{SkipClientIDCheck: true})
-				}
 			} else {
 				vi.verifier = oidc.NewVerifier(c.Issuer, keySet, &oidc.Config{ClientID: aud})
 			}
@@ -225,13 +215,15 @@ func NewAuth(ctx context.Context, file string) (*Auth, error) {
 	}
 	return a, nil
 }
-func (a *Auth) VerifyFor(ctx context.Context, raw, usage string) (*VerifiedIdentity, error) {
+
+// VerifyFor verifies a bearer ID token for one credential type. Google logins also need the access
+// token of the same login; other issuers do not use it.
+func (a *Auth) VerifyFor(ctx context.Context, raw, access, usage string) (*VerifiedIdentity, error) {
 	if strings.Count(raw, ".") != 2 {
 		return nil, errors.New("invalid OIDC JWT")
 	}
 	for _, i := range a.issuers {
-		// Google logins need their access token for the group check.
-		if i.config.Google != nil || !i.config.allows(usage) {
+		if !i.config.allows(usage) {
 			continue
 		}
 		verified, err := i.verifier.Verify(ctx, raw)
@@ -240,6 +232,9 @@ func (a *Auth) VerifyFor(ctx context.Context, raw, usage string) (*VerifiedIdent
 		}
 		if i.config.Issuer == actionsIssuer && len(verified.Audience) != 1 {
 			continue
+		}
+		if i.config.Google != nil {
+			return a.google.identity(ctx, i.config, verified, access)
 		}
 		claims := map[string]any{}
 		if err := verified.Claims(&claims); err != nil {
@@ -250,54 +245,6 @@ func (a *Auth) VerifyFor(ctx context.Context, raw, usage string) (*VerifiedIdent
 	return nil, errors.New("OIDC JWT not valid for requested domain")
 }
 
-// VerifyPair verifies a bearer ID token, and with an access token of the same login it accepts the
-// ID token past its expiry. Both tokens must come from the same issuer and subject, the access token's
-// client_id must be the ID token's audience, and both must have been issued within pairSkew. The
-// claims come from the ID token; the identity expires with the access token. Without an access token
-// this is VerifyFor. For issuers with a Google group check the access token serves that check instead,
-// and the ID token must not have expired.
-func (a *Auth) VerifyPair(ctx context.Context, idRaw, accessRaw, usage string) (*VerifiedIdentity, error) {
-	if accessRaw == "" {
-		return a.VerifyFor(ctx, idRaw, usage)
-	}
-	if ident, err := a.verifyGoogle(ctx, idRaw, accessRaw, usage); !errors.Is(err, errNotGoogle) {
-		return ident, err
-	}
-	if strings.Count(idRaw, ".") != 2 || strings.Count(accessRaw, ".") != 2 {
-		return nil, errors.New("invalid OIDC JWT")
-	}
-	for _, i := range a.issuers {
-		if i.session == nil || i.access == nil || !i.config.allows(usage) {
-			continue
-		}
-		id, err := i.session.Verify(ctx, idRaw)
-		if err != nil {
-			continue
-		}
-		access, err := i.access.Verify(ctx, accessRaw)
-		if err != nil {
-			continue
-		}
-		var bound struct {
-			ClientID string `json:"client_id"`
-		}
-		skew := access.IssuedAt.Sub(id.IssuedAt)
-		if access.Claims(&bound) != nil || bound.ClientID == "" || bound.ClientID != i.config.Audiences[0] ||
-			id.Subject == "" || access.Subject != id.Subject || id.IssuedAt.IsZero() || access.IssuedAt.IsZero() ||
-			skew < -pairSkew || skew > pairSkew {
-			continue
-		}
-		claims := map[string]any{}
-		if err := id.Claims(&claims); err != nil {
-			return nil, errors.New("invalid claims")
-		}
-		return &VerifiedIdentity{Expires: access.Expiry, IssuerID: i.config.ID, Claims: claims}, nil
-	}
-	return nil, errors.New("OIDC JWT pair not valid for requested domain")
-}
-func (a *Auth) Verify(ctx context.Context, raw string) (*VerifiedIdentity, error) {
-	return a.VerifyFor(ctx, raw, "oci")
-}
 func (a *Auth) matched(ctx context.Context, ident *VerifiedIdentity) map[string]bool {
 	result := map[string]bool{}
 	if ident == nil {
@@ -430,7 +377,7 @@ func (a *Auth) HasSTS() bool {
 
 func validateIssuers(issuers []IssuerConfig) (map[string]IssuerConfig, error) {
 	idmap := map[string]IssuerConfig{}
-	audiences := map[string]IssuerConfig{}
+	audienceUsage := map[string]string{}
 	for _, c := range issuers {
 		if (c.Issuer == actionsIssuer) != c.actions() || (c.actions() && c.JWKSURI != "") {
 			return nil, errors.New("GitHub Actions requires dedicated usage and issuer discovery")
@@ -456,10 +403,11 @@ func validateIssuers(issuers []IssuerConfig) (map[string]IssuerConfig, error) {
 				return nil, errors.New("missing or duplicate audience")
 			}
 			key := c.Issuer + ":" + aud
-			if other, ok := audiences[key]; ok && !c.sharesAudience(other) {
+			declared := strings.Join(c.Usages, ",")
+			if usage, ok := audienceUsage[key]; ok && usage != declared {
 				return nil, errors.New("OCI and STS must have distinct issuer/audience pairs")
 			}
-			audiences[key] = c
+			audienceUsage[key] = declared
 			audienceSeen[aud] = true
 		}
 		idmap[c.ID] = c

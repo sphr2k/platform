@@ -284,7 +284,7 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 		fail(400, "invalid_request")
 		return
 	}
-	ident, err := h.auth.VerifyPair(ctx, raw, access, usage)
+	ident, err := h.auth.VerifyFor(ctx, raw, access, usage)
 	if err != nil {
 		fail(401, "invalid_identity")
 		return
