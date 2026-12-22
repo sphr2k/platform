@@ -21,7 +21,7 @@ jobs:
   changes:
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-affected.yml@991280023ff1ca31e7a0cf75a6e4f58a0f0ce1db
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@78eabd8a2ecbee452aa3968d0a731fa8dbc398ef
     with:
       directory: projects/platform
       products: >-
@@ -43,7 +43,7 @@ jobs:
       (github.event_name == 'pull_request' || needs.changes.outputs.images == '[]')
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-check.yml@991280023ff1ca31e7a0cf75a6e4f58a0f0ce1db
+    uses: sphr2k/ci/.github/workflows/go-check.yml@78eabd8a2ecbee452aa3968d0a731fa8dbc398ef
     with:
       directory: projects/platform
   proof:
@@ -54,7 +54,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@991280023ff1ca31e7a0cf75a6e4f58a0f0ce1db
+    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@78eabd8a2ecbee452aa3968d0a731fa8dbc398ef
     with:
       directory: projects/platform
 
@@ -72,7 +72,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@991280023ff1ca31e7a0cf75a6e4f58a0f0ce1db
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@78eabd8a2ecbee452aa3968d0a731fa8dbc398ef
     with:
       binary: platformctl
       directory: projects/platform
@@ -92,7 +92,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@991280023ff1ca31e7a0cf75a6e4f58a0f0ce1db
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@78eabd8a2ecbee452aa3968d0a731fa8dbc398ef
     with:
       binary: platformctl
       directory: projects/platform
@@ -117,7 +117,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@991280023ff1ca31e7a0cf75a6e4f58a0f0ce1db
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@78eabd8a2ecbee452aa3968d0a731fa8dbc398ef
     with:
       directory: projects/platform
       require-source-check-proof: ${{ needs.proof.result == 'success' }}
