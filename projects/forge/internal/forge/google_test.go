@@ -108,25 +108,25 @@ func unset(claim string) func(map[string]any) {
 
 func TestGoogleMember(t *testing.T) {
 	f := newGoogleFixture(t)
-	for usage, principal := range map[string]string{"oci": "admin-oci", githubUsage: "admin-sts"} {
-		ident, err := f.auth.verifyGoogle(t.Context(), f.idToken(nil), googleAccess, usage)
+	for _, usage := range []string{"oci", githubUsage} {
+		ident, err := f.auth.VerifyFor(t.Context(), f.idToken(nil), googleAccess, usage)
 		if err != nil {
 			t.Fatal(err)
 		}
-		if got := f.auth.PrincipalIDs(t.Context(), ident); len(got) != 1 || got[0] != principal {
+		if got := f.auth.PrincipalIDs(t.Context(), ident); len(got) != 1 || got[0] != "admin" {
 			t.Fatalf("%s principals: %v", usage, got)
 		}
 	}
 	if len(f.requests) != 1 {
-		t.Fatalf("%d membership requests, want one for both usages", len(f.requests))
+		t.Fatalf("%d membership requests, want one within the cache time", len(f.requests))
 	}
 	r := f.requests[0]
 	want := "https://admin.googleapis.com/admin/directory/v1/groups/" + googleGroup + "/hasMember/" + googlePerson
 	if r.Method != http.MethodGet || r.URL.String() != want || r.Header.Get("Authorization") != "Bearer "+googleAccess {
 		t.Fatalf("unexpected membership request: %s %s", r.Method, r.URL)
 	}
-	if _, err := f.auth.verifyGoogle(t.Context(), f.idToken(nil), googleAccess, r2Usage); !errors.Is(err, errNotGoogle) {
-		t.Fatalf("usage without a Google issuer: %v", err)
+	if _, err := f.auth.VerifyFor(t.Context(), f.idToken(nil), googleAccess, dopplerUsage); err == nil {
+		t.Fatal("accepted for a usage the issuer does not list")
 	}
 }
 
@@ -161,10 +161,10 @@ func TestGoogleRejectsLogin(t *testing.T) {
 		"ID token as access token":       {f.idToken(nil), f.idToken(nil)},
 		"no access token":                {f.idToken(nil), ""},
 	} {
-		if _, err := f.auth.VerifyPair(t.Context(), pair[0], pair[1], githubUsage); err == nil {
+		if _, err := f.auth.VerifyFor(t.Context(), pair[0], pair[1], githubUsage); err == nil {
 			t.Errorf("STS accepted: %s", name)
 		}
-		if _, err := f.auth.VerifyOCI(t.Context(), pair[0], pair[1]); err == nil {
+		if _, err := f.auth.VerifyFor(t.Context(), pair[0], pair[1], "oci"); err == nil {
 			t.Errorf("OCI accepted: %s", name)
 		}
 	}
@@ -178,7 +178,7 @@ func TestGoogleNonMember(t *testing.T) {
 	f := newGoogleFixture(t)
 	f.reply(http.StatusOK, otherAnswer)
 	for range 2 {
-		ident, err := f.auth.VerifyPair(t.Context(), f.idToken(set(groupClaim, []string{googleGroup})), googleAccess, githubUsage)
+		ident, err := f.auth.VerifyFor(t.Context(), f.idToken(set(groupClaim, []string{googleGroup})), googleAccess, githubUsage)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -229,7 +229,7 @@ func TestGoogleLookupFailsClosed(t *testing.T) {
 	} {
 		f.requests, f.answer = nil, answer
 		for range 2 {
-			if _, err := f.auth.VerifyPair(t.Context(), f.idToken(nil), googleAccess, githubUsage); err == nil {
+			if _, err := f.auth.VerifyFor(t.Context(), f.idToken(nil), googleAccess, githubUsage); err == nil {
 				t.Errorf("%s accepted", name)
 			} else if strings.Contains(err.Error(), googleAccess) {
 				t.Errorf("%s: error carries the access token", name)
@@ -252,7 +252,7 @@ func TestGoogleLookupTimeout(t *testing.T) {
 			return nil, r.Context().Err()
 		}
 		started := time.Now()
-		if _, err := f.auth.VerifyPair(t.Context(), f.idToken(nil), googleAccess, githubUsage); err == nil {
+		if _, err := f.auth.VerifyFor(t.Context(), f.idToken(nil), googleAccess, githubUsage); err == nil {
 			t.Fatal("login accepted without an answer")
 		}
 		if waited := time.Since(started); waited != googleLookupTimeout {
@@ -265,7 +265,7 @@ func TestGoogleMemberCache(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		f := newGoogleFixture(t)
 		verify := func(mutate func(map[string]any), access string) error {
-			_, err := f.auth.VerifyPair(t.Context(), f.idToken(mutate), access, githubUsage)
+			_, err := f.auth.VerifyFor(t.Context(), f.idToken(mutate), access, githubUsage)
 			return err
 		}
 		if err := verify(nil, googleAccess); err != nil {
@@ -371,42 +371,20 @@ func TestGoogleHTTP(t *testing.T) {
 	}
 }
 
-// Registry issuers without a Google check keep accepting an ID token only.
-func TestOCIRejectsPairOfOtherIssuers(t *testing.T) {
-	f := newGoogleFixture(t)
-	for i := range f.auth.issuers {
-		f.auth.issuers[i].config.Google = nil
-		f.auth.issuers[i].session, f.auth.issuers[i].access = f.auth.issuers[i].verifier, f.auth.issuers[i].verifier
-	}
-	if _, err := f.auth.VerifyOCI(t.Context(), f.idToken(nil), ""); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.auth.VerifyOCI(t.Context(), f.idToken(nil), googleAccess); err == nil {
-		t.Fatal("pair accepted")
-	}
-	if len(f.requests) != 0 {
-		t.Fatal("membership requested for an issuer without opt-in")
-	}
-}
-
 func TestGooglePolicyValidation(t *testing.T) {
 	data, err := os.ReadFile("../../config/forge/google.example.yaml")
 	if err != nil {
 		t.Fatal(err)
 	}
 	valid := string(data)
-	const google = "google: {hostedDomain: example.com, group: example-admins@example.com}"
 	for name, policy := range map[string]string{
-		"other issuer":            strings.ReplaceAll(valid, "https://accounts.google.com", "https://issuer.example"),
-		"static keys":             strings.ReplaceAll(valid, "usages: [oci]", "usages: [oci]\n    jwksUri: https://keys.example/jwks"),
-		"no hosted domain":        strings.ReplaceAll(valid, "hostedDomain: example.com, ", ""),
-		"no group":                strings.ReplaceAll(valid, ", group: example-admins@example.com", ""),
-		"group is a path":         strings.ReplaceAll(valid, "group: example-admins@example.com", "group: a/../b@example.com"),
-		"unknown field":           strings.ReplaceAll(valid, "hostedDomain:", "domain: x, hostedDomain:"),
-		"audience without check":  strings.Replace(valid, google, "", 1),
-		"audience, other group":   strings.Replace(valid, "group: example-admins@", "group: others@", 1),
-		"OCI together with STS":   strings.Replace(valid, "usages: [oci]", "usages: [oci, sts]", 1),
-		"grant for another usage": strings.Replace(valid, "issuer: google-oci", "issuer: google-sts", 1),
+		"other issuer":          strings.ReplaceAll(valid, "https://accounts.google.com", "https://issuer.example"),
+		"static keys":           strings.ReplaceAll(valid, "usages: [oci, sts]", "usages: [oci, sts]\n    jwksUri: https://keys.example/jwks"),
+		"no hosted domain":      strings.ReplaceAll(valid, "hostedDomain: example.com, ", ""),
+		"no group":              strings.ReplaceAll(valid, ", group: example-admins@example.com", ""),
+		"group is a path":       strings.ReplaceAll(valid, "group: example-admins@example.com", "group: a/../b@example.com"),
+		"unknown field":         strings.ReplaceAll(valid, "hostedDomain:", "domain: x, hostedDomain:"),
+		"OCI and STS, no check": strings.Replace(valid, "    google: {hostedDomain: example.com, group: example-admins@example.com}\n", "", 1),
 	} {
 		if policy == valid {
 			t.Fatalf("%s: case does not change the policy", name)

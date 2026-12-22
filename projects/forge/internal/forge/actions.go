@@ -152,11 +152,15 @@ func (c IssuerConfig) allows(usage string) bool {
 }
 
 // validUsage requires distinct known usages. OCI stands alone because registry tokens pass through
-// container clients, and GitHub Actions selects the credential type by audience.
+// container clients. A Google login is the exception: one OAuth client serves everything. GitHub Actions selects the credential type by audience.
 func (c IssuerConfig) validUsage() bool {
 	for i, usage := range c.Usages {
 		switch usage {
-		case "oci", actionsUsage:
+		case "oci":
+			if len(c.Usages) != 1 && c.Google == nil {
+				return false
+			}
+		case actionsUsage:
 			if len(c.Usages) != 1 {
 				return false
 			}
