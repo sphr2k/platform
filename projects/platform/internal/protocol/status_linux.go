@@ -10,7 +10,6 @@ import (
 	"io"
 	"net"
 	"net/http"
-	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -31,53 +30,24 @@ type Status struct {
 	BootID    uuid.UUID           `json:"bootID"`
 }
 
-func Peer(c net.Conn) (*syscall.Ucred, error) {
-	u, ok := c.(*net.UnixConn)
-	if !ok {
-		return nil, fmt.Errorf("expected Unix connection")
-	}
-	raw, err := u.SyscallConn()
-	if err != nil {
-		return nil, err
-	}
-	var cred *syscall.Ucred
-	var inner error
-	err = raw.Control(func(fd uintptr) {
-		cred, inner = syscall.GetsockoptUcred(int(fd), syscall.SOL_SOCKET, syscall.SO_PEERCRED)
-	})
-	if err != nil {
-		return nil, err
-	}
-	return cred, inner
-}
-
 func Observe(ctx context.Context, socket string) (Status, error) {
-	return observe(ctx, socket, 0)
-}
-
-func observe(ctx context.Context, socket string, uid uint32) (Status, error) {
-	return exchange(ctx, socket, uid, http.MethodGet, StatusPath, nil)
+	return exchange(ctx, socket, http.MethodGet, StatusPath, nil)
 }
 func CachePolicy(ctx context.Context, s imageguard.Snapshot) (Status, error) {
 	data, err := json.Marshal(s)
 	if err != nil {
 		return Status{}, err
 	}
-	return exchange(ctx, Socket, 0, http.MethodPut, PolicyPath, bytes.NewReader(data))
+	return exchange(ctx, Socket, http.MethodPut, PolicyPath, bytes.NewReader(data))
 }
-func exchange(ctx context.Context, socket string, uid uint32, method, path string, body io.Reader) (Status, error) {
+
+// exchange trusts the server because only host root can create the socket in
+// its root-owned runtime directory, which the operator mounts read-only. Peer
+// credentials cannot show this: in a user namespace host root is unmapped.
+func exchange(ctx context.Context, socket, method, path string, body io.Reader) (Status, error) {
 	var status Status
 	transport := &http.Transport{DisableKeepAlives: true, DialContext: func(ctx context.Context, _, _ string) (net.Conn, error) {
-		c, err := new(net.Dialer).DialContext(ctx, "unix", socket)
-		if err != nil {
-			return nil, err
-		}
-		peer, err := Peer(c)
-		if err != nil || peer.Uid != uid {
-			_ = c.Close()
-			return nil, fmt.Errorf("unexpected agent identity")
-		}
-		return c, nil
+		return new(net.Dialer).DialContext(ctx, "unix", socket)
 	}}
 	ctx, cancel := context.WithTimeout(ctx, 5*time.Second)
 	defer cancel()

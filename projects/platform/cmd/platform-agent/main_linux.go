@@ -14,6 +14,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nri"
+	"github.com/sphr2k/platform/projects/platform/internal/agent/peer"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/rpc"
 	"github.com/sphr2k/platform/projects/platform/internal/buildinfo"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
@@ -36,11 +37,10 @@ func main() {
 		return
 	}
 	enableNRI := flag.Bool("imageguard-nri", false, "register ImageGuard on the local NRI socket")
-	uid := flag.Uint64("operator-uid", 0, "non-root operator UID")
-	gid := flag.Uint64("operator-gid", 0, "non-root operator GID")
+	gid := flag.Uint64("operator-gid", 0, "non-root GID that may open the agent socket")
 	flag.Parse()
-	if os.Geteuid() != 0 || *uid == 0 || *gid == 0 || *uid >= 1<<31 || *gid >= 1<<31 {
-		log.Fatal("require root and valid non-root operator UID and GID")
+	if os.Geteuid() != 0 || *gid == 0 || *gid >= 1<<31 {
+		log.Fatal("require root and a valid non-root operator GID")
 	}
 	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
@@ -53,12 +53,14 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	var connected atomic.Bool
+	// Without the NRI plugin the registry stays empty and rejects every caller.
+	var peers peer.Registry
 	if *enableNRI {
 		exe, e := os.Executable()
 		if e != nil {
 			log.Fatal(e)
 		}
-		go (nri.Plugin{Executable: exe, Connected: &connected}).Run(ctx)
+		go (nri.Plugin{Executable: exe, Connected: &connected, Peers: &peers}).Run(ctx)
 	}
 	// systemd owns the runtime directory and removes stale sockets on restart.
 	l, err := net.Listen("unix", protocol.Socket)
@@ -71,7 +73,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, uint32(*uid), uint32(*gid), protocol.Status{BootID: id}, policyPath, connected.Load); err != nil {
+	if err = rpc.Serve(ctx, l, peers.Authorize, protocol.Status{BootID: id}, policyPath, connected.Load); err != nil {
 		log.Fatal(err)
 	}
 }

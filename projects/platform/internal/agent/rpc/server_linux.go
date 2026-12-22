@@ -7,6 +7,7 @@ import (
 	"errors"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 	"io"
+	"log"
 	"net"
 	"net/http"
 	"os"
@@ -18,11 +19,9 @@ import (
 
 type authorized struct{}
 
-func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol.Status, path string, connected func() bool) error {
+// Serve answers connections that authorize accepts and rejects all others.
+func Serve(ctx context.Context, l net.Listener, authorize func(net.Conn) error, status protocol.Status, path string, connected func() bool) error {
 	defer l.Close()
-	if uid == 0 || gid == 0 {
-		return errors.New("operator identity must be non-root")
-	}
 	cached, err := imageguard.Load(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
 		return err
@@ -71,8 +70,11 @@ func Serve(ctx context.Context, l net.Listener, uid, gid uint32, status protocol
 	})
 	srv := &http.Server{Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			peer, err := protocol.Peer(c)
-			return context.WithValue(ctx, authorized{}, err == nil && peer.Uid == uid && peer.Gid == gid)
+			err := authorize(c)
+			if err != nil {
+				log.Printf("rejected agent call: %v", err)
+			}
+			return context.WithValue(ctx, authorized{}, err == nil)
 		}}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
