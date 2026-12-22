@@ -3,6 +3,7 @@ package nri
 import (
 	"github.com/containerd/nri/pkg/api"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/peer"
+	"sync/atomic"
 	"testing"
 )
 
@@ -27,7 +28,7 @@ func TestRequiredHook(t *testing.T) {
 
 func TestPluginTracksContainers(t *testing.T) {
 	r := &peer.Registry{}
-	p := Plugin{Executable: "/usr/lib/platform-agent", Peers: r}
+	p := Plugin{Executable: "/usr/lib/platform-agent", Connected: &atomic.Bool{}, Peers: r}
 	pod := &api.PodSandbox{Id: "pod", Namespace: peer.Operator.Namespace}
 	c := &api.Container{Id: "one", PodSandboxId: "pod", Name: peer.Operator.Name}
 	if _, err := p.Synchronize(t.Context(), []*api.PodSandbox{pod}, []*api.Container{c}); err != nil {
