@@ -55,14 +55,14 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 			http.Error(w, "unsupported OCI request", http.StatusForbidden)
 			return
 		}
-		credential, err := decodeOCIIdentity(r.Header)
+		credential, access, err := decodeOCIIdentity(r.Header)
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Basic realm="forge"`)
 			http.Error(w, "OIDC credential required", http.StatusUnauthorized)
 			return
 		}
 		ctx := r.Context()
-		identity, err := auth.VerifyFor(ctx, credential, "oci")
+		identity, err := auth.VerifyOCI(ctx, credential, access)
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Basic realm="forge"`)
 			http.Error(w, "invalid OIDC identity", http.StatusUnauthorized)
@@ -85,6 +85,7 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 		clean.Header = r.Header.Clone()
 		clean.Header.Set("Authorization", "Bearer "+bearer)
 		clean.Header.Del("Proxy-Authorization")
+		clean.Header.Del(accessTokenHeader)
 		// Do not accept client-supplied forwarding headers.
 		clean.Header.Del("Forwarded")
 		clean.Header.Del("X-Forwarded-For")
@@ -166,29 +167,35 @@ func normalizeRegistryURL(value, upstream string, public *url.URL) string {
 	return value
 }
 
-func decodeOCIIdentity(h http.Header) (string, error) {
+// decodeOCIIdentity returns the ID token and, for Google logins, the access token of the same login.
+// Container clients only have a password, so it holds both as "<ID token>:<access token>".
+func decodeOCIIdentity(h http.Header) (string, string, error) {
 	values := h.Values("Authorization")
 	if len(values) != 1 || len(values[0]) > 16384 {
-		return "", errors.New("invalid authorization header")
+		return "", "", errors.New("invalid authorization header")
 	}
 	parts := strings.SplitN(values[0], " ", 2)
 	if len(parts) != 2 || parts[1] == "" || strings.ContainsAny(parts[1], " \t\r\n") {
-		return "", errors.New("missing credential")
+		return "", "", errors.New("missing credential")
 	}
 	switch strings.ToLower(parts[0]) {
 	case "bearer":
-		return parts[1], nil
+		return parts[1], "", nil
 	case "basic":
 		raw, err := base64.StdEncoding.DecodeString(parts[1])
 		if err != nil {
-			return "", err
+			return "", "", err
 		}
 		user, token, ok := strings.Cut(string(raw), ":")
 		if !ok || user != "oidc" || token == "" || strings.ContainsAny(token, " \t\r\n") {
-			return "", errors.New("invalid Basic identity")
+			return "", "", errors.New("invalid Basic identity")
 		}
-		return token, nil
+		id, access, pair := strings.Cut(token, ":")
+		if id == "" || pair && access == "" {
+			return "", "", errors.New("invalid Basic identity")
+		}
+		return id, access, nil
 	default:
-		return "", errors.New("unsupported auth scheme")
+		return "", "", errors.New("unsupported auth scheme")
 	}
 }
