@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"strings"
 	"sync"
 	"time"
 
@@ -22,12 +23,11 @@ const (
 	// googleLookupTimeout bounds one membership request, so a slow answer rejects the login
 	// well within the exchange deadline.
 	googleLookupTimeout = 5 * time.Second
-	// googleMemberTTL is how long Forge trusts a positive answer before it asks Google again. One
-	// image push sends dozens of registry requests, and each of them is verified.
+	// googleMemberTTL is how long Forge trusts a positive answer before it asks Google again.
 	googleMemberTTL = 2 * time.Minute
 )
 
-// GoogleConfig marks the issuer for people who log in with Google. The caller sends the
+// GoogleConfig opts an issuer into Google logins with a Workspace group check. The caller sends the
 // ID token and the access token of one login; Forge asks Google with that access token whether the
 // person is a member of Group and passes the answer to conditions as claims.groups.
 type GoogleConfig struct {
@@ -50,6 +50,42 @@ func (g *GoogleConfig) validate(c IssuerConfig) error {
 		return fmt.Errorf("issuer %q: google requires issuer %s with discovery, a hostedDomain and a group address", c.ID, googleIssuer)
 	}
 	return nil
+}
+
+// sharesAudience reports whether two issuer entries may accept the same issuer and audience. Google
+// logins use one OAuth client for every usage, but only if all its entries make the same group check.
+func (c IssuerConfig) sharesAudience(other IssuerConfig) bool {
+	if c.Google != nil && other.Google != nil {
+		return *c.Google == *other.Google
+	}
+	return c.Google == nil && other.Google == nil && strings.Join(c.Usages, ",") == strings.Join(other.Usages, ",")
+}
+
+// errNotGoogle means that no Google issuer accepts the ID token for the requested usage.
+var errNotGoogle = errors.New("OIDC JWT not valid for a Google issuer")
+
+// verifyGoogle verifies the ID and access token of one Google login and resolves the group.
+func (a *Auth) verifyGoogle(ctx context.Context, idRaw, accessRaw, usage string) (*VerifiedIdentity, error) {
+	for _, i := range a.issuers {
+		if i.config.Google == nil || !i.config.allows(usage) {
+			continue
+		}
+		id, err := i.verifier.Verify(ctx, idRaw)
+		if err != nil {
+			continue
+		}
+		return a.google.identity(ctx, i.config, id, accessRaw)
+	}
+	return nil, errNotGoogle
+}
+
+// VerifyOCI verifies registry credentials. Only Google logins carry an access token here; other
+// registry issuers do not accept pairs.
+func (a *Auth) VerifyOCI(ctx context.Context, idRaw, accessRaw string) (*VerifiedIdentity, error) {
+	if accessRaw == "" {
+		return a.VerifyFor(ctx, idRaw, "oci")
+	}
+	return a.verifyGoogle(ctx, idRaw, accessRaw, "oci")
 }
 
 type googleMembership struct{ group, subject string }

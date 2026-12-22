@@ -62,7 +62,7 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 			return
 		}
 		ctx := r.Context()
-		identity, err := auth.VerifyFor(ctx, credential, access, "oci")
+		identity, err := auth.VerifyOCI(ctx, credential, access)
 		if err != nil {
 			w.Header().Set("WWW-Authenticate", `Basic realm="forge"`)
 			http.Error(w, "invalid OIDC identity", http.StatusUnauthorized)
