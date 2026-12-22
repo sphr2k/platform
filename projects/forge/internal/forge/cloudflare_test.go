@@ -291,7 +291,7 @@ grants:
 			"email": email, "exp": time.Now().Add(time.Minute).Unix(), "iat": time.Now().Unix()})
 	}
 	for usage, accepted := range map[string]bool{"sts": true, "cloudflare-r2": true, "cloudflare-api": false, "doppler": false, "oci": false} {
-		_, err := a.VerifyFor(t.Context(), token("owner@example.test", "r2-only"), "", usage)
+		_, err := a.VerifyFor(t.Context(), token("owner@example.test", "r2-only"), usage)
 		if (err == nil) != accepted {
 			t.Fatalf("VerifyFor(%s) error = %v, want accepted %v", usage, err, accepted)
 		}

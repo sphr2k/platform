@@ -1,7 +1,6 @@
 package forge
 
 import (
-	"encoding/base64"
 	"net/http"
 	"net/url"
 	"strings"
@@ -31,26 +30,18 @@ func TestNormalizeRegistryURL(t *testing.T) {
 func TestDecodeOCIIdentity(t *testing.T) {
 	token := "header.payload.signature"
 	for _, h := range []http.Header{{"Authorization": []string{"Bearer " + token}}, {"Authorization": []string{"Basic b2lkYzpoZWFkZXIucGF5bG9hZC5zaWduYXR1cmU="}}} {
-		got, access, err := decodeOCIIdentity(h)
-		if err != nil || got != token || access != "" {
-			t.Fatalf("unexpected parsed identity %q, access token %v, %v", got, access != "", err)
+		got, err := decodeOCIIdentity(h)
+		if err != nil || got != token {
+			t.Fatalf("unexpected parsed identity %q, %v", got, err)
 		}
-	}
-	basic := func(password string) http.Header {
-		return http.Header{"Authorization": []string{"Basic " + base64.StdEncoding.EncodeToString([]byte("oidc:"+password))}}
-	}
-	if got, access, err := decodeOCIIdentity(basic(token + ":opaque")); err != nil || got != token || access != "opaque" {
-		t.Fatalf("unexpected parsed pair %q, %q, %v", got, access, err)
 	}
 	for _, h := range []http.Header{
 		{"Authorization": []string{"Bearer a", "Bearer b"}},
 		{"Authorization": []string{"Basic ZXZpbDp0b2tlbg=="}},
 		{"Authorization": []string{"Bearer credential with spaces"}},
 		{},
-		basic(token + ":"),
-		basic(":opaque"),
 	} {
-		if _, _, err := decodeOCIIdentity(h); err == nil {
+		if _, err := decodeOCIIdentity(h); err == nil {
 			t.Fatalf("accepted unsafe header: %q", h)
 		}
 	}
