@@ -58,10 +58,13 @@ jobs:
     with:
       directory: projects/platform
 
-  # Build and smoke-test beside the proof; only the release call below waits for it.
+  # With a shared proof, build and smoke-test beside it; only the release call below waits for it.
+  # Without one, cli checks and builds in parallel itself.
   cli-build:
     needs: changes
-    if: contains(fromJSON(needs.changes.outputs.build), 'platformctl')
+    if: >-
+      github.event_name == 'push' && fromJSON(needs.changes.outputs.build)[1] != null &&
+      contains(fromJSON(needs.changes.outputs.build), 'platformctl')
     # GitHub checks every job of the called workflow against these, also skipped ones.
     permissions:
       actions: read
@@ -79,7 +82,8 @@ jobs:
   cli:
     needs: [changes, proof, cli-build]
     if: >-
-      !cancelled() && needs.changes.result == 'success' && needs.cli-build.result == 'success' &&
+      !cancelled() && needs.changes.result == 'success' &&
+      (needs.cli-build.result == 'skipped' || needs.cli-build.result == 'success') &&
       (needs.proof.result == 'skipped' || needs.proof.result == 'success') &&
       contains(fromJSON(needs.changes.outputs.build), 'platformctl')
     permissions:
