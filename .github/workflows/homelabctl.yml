@@ -21,7 +21,7 @@ jobs:
   changes:
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-affected.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@7d0cf75f9e941e359b378001e562df58a6b81302
     with:
       directory: projects/platform
       products: >-
@@ -43,7 +43,7 @@ jobs:
       (github.event_name == 'pull_request' || needs.changes.outputs.images == '[]')
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-check.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
+    uses: sphr2k/ci/.github/workflows/go-check.yml@7d0cf75f9e941e359b378001e562df58a6b81302
     with:
       directory: projects/platform
   proof:
@@ -54,14 +54,32 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
+    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@7d0cf75f9e941e359b378001e562df58a6b81302
     with:
       directory: projects/platform
 
+  # Build and smoke-test beside the proof; only the release call below waits for it.
+  cli-build:
+    needs: changes
+    if: contains(fromJSON(needs.changes.outputs.build), 'platformctl')
+    # GitHub checks every job of the called workflow against these, also skipped ones.
+    permissions:
+      actions: read
+      contents: write
+      packages: write
+      id-token: write
+      attestations: write
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@7d0cf75f9e941e359b378001e562df58a6b81302
+    with:
+      binary: platformctl
+      directory: projects/platform
+      target: ./cmd/platformctl
+      build-only: true
+
   cli:
-    needs: [changes, proof]
+    needs: [changes, proof, cli-build]
     if: >-
-      !cancelled() && needs.changes.result == 'success' &&
+      !cancelled() && needs.changes.result == 'success' && needs.cli-build.result == 'success' &&
       (needs.proof.result == 'skipped' || needs.proof.result == 'success') &&
       contains(fromJSON(needs.changes.outputs.build), 'platformctl')
     permissions:
@@ -70,13 +88,14 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@7d0cf75f9e941e359b378001e562df58a6b81302
     with:
       binary: platformctl
       directory: projects/platform
       require-source-check-proof: ${{ needs.proof.result == 'success' }}
       source-check-proof: ${{ needs.proof.outputs.proof }}
       target: ./cmd/platformctl
+      archives-id: ${{ needs.cli-build.outputs.archives-id }}
       publish-candidate: ${{ github.ref == 'refs/heads/main' }}
 
   images:
@@ -94,7 +113,7 @@ jobs:
       packages: write
       id-token: write
       attestations: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@ff095fa6a49cf27593b35e869fa90340814e60ba
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@7d0cf75f9e941e359b378001e562df58a6b81302
     with:
       directory: projects/platform
       require-source-check-proof: ${{ needs.proof.result == 'success' }}
