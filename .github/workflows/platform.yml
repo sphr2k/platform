@@ -26,9 +26,9 @@ jobs:
     with:
       product: platform
       approve-v1: ${{ inputs.approve_v1 == true }}
-      # A merge that changes one of these paths releases a version.
+      # A merge that changes one of these paths releases a version. A new ci pin alone does not.
       shipped-paths: >-
-        [".github/workflows/platform.yml", "projects/platform", ":(exclude,glob)projects/platform/**/*_test.go",
+        ["projects/platform", ":(exclude,glob)projects/platform/**/*_test.go",
          ":(exclude,glob)projects/platform/**/*.md", ":(exclude)projects/platform/.golangci.yml"]
 
   # Pull requests check and build only what they affect.
