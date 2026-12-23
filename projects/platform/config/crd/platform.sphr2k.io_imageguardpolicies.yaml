@@ -125,6 +125,40 @@ spec:
             x-kubernetes-validations:
             - message: unknown signer template
               rule: self.signers.all(k, self.signers[k].extends in self.templates)
+          status:
+            properties:
+              nodes:
+                additionalProperties:
+                  description: |-
+                    ImageGuardNode is the policy state of the agent. The node replaces every
+                    field on each report, so none of them uses omitempty.
+                  properties:
+                    connected:
+                      description: Connected reports whether the agent is registered
+                        with containerd.
+                      type: boolean
+                    digest:
+                      type: string
+                    lastFailure:
+                      description: LastFailure is the last failed image verification
+                        since boot.
+                      type: string
+                    mode:
+                      type: string
+                    observedGeneration:
+                      description: Generation and digest of the policy that the agent
+                        has cached.
+                      format: int64
+                      type: integer
+                    problem:
+                      description: Problem explains why the agent or the policy is
+                        unavailable.
+                      type: string
+                  type: object
+                description: Nodes holds one entry per node, written by the operator
+                  pod on that node.
+                type: object
+            type: object
         required:
         - spec
         type: object
@@ -133,3 +167,5 @@ spec:
           rule: self.metadata.name == 'default'
     served: true
     storage: true
+    subresources:
+      status: {}

@@ -10,9 +10,10 @@ import (
 const BootType = "BootObservations.platform.sphr2k.io"
 
 type BootSpec struct {
-	NodeUID   string
-	BootID    string
-	Confirmed bool
+	NodeUID    string
+	K3sVersion string
+	BootID     string
+	Confirmed  bool
 }
 
 func (s BootSpec) DeepCopy() BootSpec { return s }

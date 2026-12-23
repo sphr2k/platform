@@ -63,12 +63,26 @@ type UpdateGrant struct {
 	ExpiresAt         metav1.Time `json:"expiresAt"`
 }
 
+// NodeObservation has two writers. The operator pod on the node replaces the
+// first group on each report. The coordinator owns the second group.
 type NodeObservation struct {
-	UID               string `json:"uid"`
-	BootID            string `json:"bootID"`
-	Release           string `json:"release"`
-	Digest            string `json:"digest"`
-	K3sVersion        string `json:"k3sVersion"`
-	ConfirmedSequence int64  `json:"confirmedSequence"`
+	// +optional
+	UID string `json:"uid"`
+	// +optional
+	BootID string `json:"bootID"`
+	// +optional
+	KairosVersion string `json:"kairosVersion"`
+	// +optional
+	K3sVersion string `json:"k3sVersion"`
+	// AgentVersion should match OperatorVersion. It is empty while the agent is
+	// unreachable or too old to report it.
+	// +optional
+	AgentVersion string `json:"agentVersion"`
+	// +optional
+	OperatorVersion string `json:"operatorVersion"`
+
+	Release           string `json:"release,omitempty"`
+	Digest            string `json:"digest,omitempty"`
+	ConfirmedSequence int64  `json:"confirmedSequence,omitempty"`
 	CordonOwned       bool   `json:"cordonOwned,omitempty"`
 }

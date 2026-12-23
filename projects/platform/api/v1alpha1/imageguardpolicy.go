@@ -4,11 +4,39 @@ import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster
+// +kubebuilder:subresource:status
 // +kubebuilder:validation:XValidation:rule="self.metadata.name == 'default'",message="only default is supported"
 type ImageGuardPolicy struct {
 	metav1.TypeMeta   `json:",inline"`
 	metav1.ObjectMeta `json:"metadata,omitempty"`
-	Spec              ImageGuardPolicySpec `json:"spec"`
+	Spec              ImageGuardPolicySpec   `json:"spec"`
+	Status            ImageGuardPolicyStatus `json:"status,omitempty"`
+}
+
+type ImageGuardPolicyStatus struct {
+	// Nodes holds one entry per node, written by the operator pod on that node.
+	Nodes map[string]ImageGuardNode `json:"nodes,omitempty"`
+}
+
+// ImageGuardNode is the policy state of the agent. The node replaces every
+// field on each report, so none of them uses omitempty.
+type ImageGuardNode struct {
+	// Generation and digest of the policy that the agent has cached.
+	// +optional
+	ObservedGeneration int64 `json:"observedGeneration"`
+	// +optional
+	Digest string `json:"digest"`
+	// +optional
+	Mode string `json:"mode"`
+	// Connected reports whether the agent is registered with containerd.
+	// +optional
+	Connected bool `json:"connected"`
+	// LastFailure is the last failed image verification since boot.
+	// +optional
+	LastFailure string `json:"lastFailure"`
+	// Problem explains why the agent or the policy is unavailable.
+	// +optional
+	Problem string `json:"problem"`
 }
 
 // +kubebuilder:object:root=true
