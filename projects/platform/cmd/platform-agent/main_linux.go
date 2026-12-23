@@ -85,7 +85,19 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id, Version: version}, policyPath, connected.Load); err != nil {
+	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id, Version: version, Kairos: kairosVersion()}, policyPath, connected.Load); err != nil {
 		log.Fatal(err)
 	}
+}
+
+// kairosVersion returns the Kairos release that built this host image. The other
+// version keys in the file belong to our own image.
+func kairosVersion() string {
+	data, _ := os.ReadFile("/etc/kairos-release")
+	for line := range strings.Lines(string(data)) {
+		if value, ok := strings.CutPrefix(line, "KAIROS_INIT_VERSION="); ok {
+			return strings.Trim(strings.TrimSpace(value), `"`)
+		}
+	}
+	return ""
 }

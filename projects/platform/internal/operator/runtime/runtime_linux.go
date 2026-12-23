@@ -47,6 +47,9 @@ func Run(ctx context.Context, client core.CoreV1Interface, policies dynamic.Inte
 	if err := engine.RegisterController(&policy.AuditSync{Node: name}); err != nil {
 		return err
 	}
+	if err := engine.RegisterController(&policy.Report{Node: name, Version: version, Client: policies, Observe: observe}); err != nil {
+		return err
+	}
 	events := record.NewBroadcaster()
 	defer events.Shutdown()
 	events.StartRecordingToSink(&core.EventSinkImpl{Interface: client.Events(pod.Namespace)})

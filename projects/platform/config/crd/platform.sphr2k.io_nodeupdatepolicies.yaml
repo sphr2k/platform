@@ -165,7 +165,15 @@ spec:
                 x-kubernetes-list-type: map
               nodes:
                 additionalProperties:
+                  description: |-
+                    NodeObservation has two writers. The operator pod on the node replaces the
+                    first group on each report. The coordinator owns the second group.
                   properties:
+                    agentVersion:
+                      description: |-
+                        AgentVersion should match OperatorVersion. It is empty while the agent is
+                        unreachable or too old to report it.
+                      type: string
                     bootID:
                       type: string
                     confirmedSequence:
@@ -177,17 +185,14 @@ spec:
                       type: string
                     k3sVersion:
                       type: string
+                    kairosVersion:
+                      type: string
+                    operatorVersion:
+                      type: string
                     release:
                       type: string
                     uid:
                       type: string
-                  required:
-                  - bootID
-                  - confirmedSequence
-                  - digest
-                  - k3sVersion
-                  - release
-                  - uid
                   type: object
                 type: object
               observedGeneration:
