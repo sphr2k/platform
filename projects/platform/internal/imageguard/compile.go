@@ -24,6 +24,7 @@ type Policy struct {
 
 var pin = regexp.MustCompile("^[a-f0-9]{64}$")
 var githubRepo = regexp.MustCompile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
+var refPrefix = regexp.MustCompile("^refs/(heads|tags)/[^ *@\n]*[*]$")
 var workflowFile = regexp.MustCompile("^[A-Za-z0-9_.-]+[.]ya?ml$")
 
 func validTrust(t api.TrustTemplate) bool {
@@ -54,16 +55,25 @@ func validTrust(t api.TrustTemplate) bool {
 	return t.SPKISHA256 == "" || (t.PublicKeyURL != "" && pin.MatchString(t.SPKISHA256))
 }
 
+// A trailing * accepts every branch or tag with that prefix. A bare * also accepts
+// commits and requires a template that constrains the calling repository.
+func validRef(ref string, t api.TrustTemplate) bool {
+	if ref == "*" {
+		return t.SourceRepository != ""
+	}
+	return refPrefix.MatchString(ref) || strings.HasPrefix(ref, "refs/") && !strings.ContainsAny(ref, " *@\n")
+}
+
 func identity(s api.Signer, t api.TrustTemplate) (string, error) {
 	shorthand := s.Repository != "" || s.Workflow != "" || s.Ref != ""
 	if t.PublicKeyURL != "" && !shorthand && s.Identity == "" {
 		return "", nil
 	}
 	if t.Issuer != "" {
-		if !shorthand && strings.TrimSpace(s.Identity) != "" {
+		if !shorthand && strings.TrimSpace(s.Identity) != "" && !strings.Contains(s.Identity, "*") {
 			return s.Identity, nil
 		}
-		if s.Identity == "" && githubRepo.MatchString(s.Repository) && workflowFile.MatchString(s.Workflow) && strings.HasPrefix(s.Ref, "refs/") && !strings.ContainsAny(s.Ref, " *@\n") {
+		if s.Identity == "" && githubRepo.MatchString(s.Repository) && workflowFile.MatchString(s.Workflow) && validRef(s.Ref, t) {
 			return "https://github.com/" + s.Repository + "/.github/workflows/" + s.Workflow + "@" + s.Ref, nil
 		}
 	}
