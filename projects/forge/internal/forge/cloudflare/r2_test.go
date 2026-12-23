@@ -139,7 +139,7 @@ func TestR2BucketWideSession(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	raw, err := base64.StdEncoding.DecodeString(got.(r2Credentials).SessionToken)
+	raw, err := base64.StdEncoding.DecodeString(got.(R2Credentials).SessionToken)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -30,7 +30,7 @@ func TestStateCredentialAtFakeR2(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	credential := issued.(r2Credentials)
+	credential := issued.(R2Credentials)
 	now := started
 	objects := map[string]string{}
 	const host = r2TestAccount + ".r2.cloudflarestorage.com"
