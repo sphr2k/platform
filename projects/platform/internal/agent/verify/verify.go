@@ -16,6 +16,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"regexp"
+	"strings"
 
 	"github.com/google/go-containerregistry/pkg/authn"
 	"github.com/google/go-containerregistry/pkg/name"
@@ -120,7 +122,7 @@ func (v Verifier) Check(ctx context.Context, p imageguard.Policy, repo, digest s
 		if v.Root == nil || rule.Identity == "" || trust.Issuer == "" {
 			return "", errors.New("missing trust material")
 		}
-		opts.Identities = []cosign.Identity{{Issuer: trust.Issuer, Subject: rule.Identity}}
+		opts.Identities = []cosign.Identity{subject(trust.Issuer, rule.Identity)}
 	}
 	predicate := trust.PredicateType
 	if predicate == "" {
@@ -142,6 +144,14 @@ func (v Verifier) Check(ctx context.Context, p imageguard.Policy, repo, digest s
 		return "", errors.New("missing signature")
 	}
 	return "verified", nil
+}
+
+// Compile only leaves a * at the end of the workflow ref.
+func subject(issuer, id string) cosign.Identity {
+	if prefix, ok := strings.CutSuffix(id, "*"); ok {
+		return cosign.Identity{Issuer: issuer, SubjectRegExp: "^" + regexp.QuoteMeta(prefix) + "[^@]+$"}
+	}
+	return cosign.Identity{Issuer: issuer, Subject: id}
 }
 
 func bundles(ctx context.Context, ref name.Digest, opts *cosign.CheckOpts, predicate string) error {

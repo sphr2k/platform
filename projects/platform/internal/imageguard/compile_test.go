@@ -65,3 +65,32 @@ func TestRepositoryException(t *testing.T) {
 		}
 	}
 }
+
+func TestWorkflowRefs(t *testing.T) {
+	public := api.TrustTemplate{Issuer: "https://token.actions.githubusercontent.com"}
+	private := public
+	private.SourceRepository = "org/source"
+	for _, c := range []struct {
+		ref   string
+		trust api.TrustTemplate
+		valid bool
+	}{
+		{"refs/tags/v1.2.3", public, true},
+		{"refs/tags/v*", public, true},
+		{"refs/heads/v*", public, true},
+		{"*", private, true},
+		{"*", public, false},
+		{"refs/*", public, false},
+		{"refs/pull/*", public, false},
+		{"refs/tags/*-rc", public, false},
+		{"v*", private, false},
+	} {
+		s := api.Signer{Repository: "org/ci", Workflow: "release.yml", Ref: c.ref}
+		if id, err := identity(s, c.trust); (err == nil) != c.valid {
+			t.Errorf("%q: %q %v", c.ref, id, err)
+		}
+	}
+	if _, err := identity(api.Signer{Identity: "https://github.com/*"}, private); err == nil {
+		t.Error("accepted a pattern as a full identity")
+	}
+}
