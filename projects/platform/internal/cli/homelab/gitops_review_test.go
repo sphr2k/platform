@@ -26,7 +26,7 @@ func TestReviewPreparedGitOpsStagesBeforeOpeningTemporaryWorkspace(t *testing.T)
 	runReviewGit(t, checkout, "commit", "-m", "baseline")
 	prepared, err := (gitopsdomain.Operation{
 		RepoRoot: checkout, GitOpsCheckout: checkout, Renderer: reviewRenderer{},
-		Target: "test", GitOpsRepo: "https://example.invalid/gitops.git", KubernetesVersion: "1.34.3",
+		KubernetesVersion: "1.34.3",
 	}).Prepare(context.Background())
 	if err != nil {
 		t.Fatal(err)

@@ -2,14 +2,14 @@ package bootstrap
 
 import (
 	"fmt"
-	"os"
+	"maps"
 	"path/filepath"
+	"slices"
 
-	"gopkg.in/yaml.v3"
+	"github.com/sphr2k/platform/projects/platform/internal/config"
 )
 
-// Targets reads the Kluctl project metadata homelabctl needs for target
-// selection and expected kubeconfig contexts.
+// Targets reads the cluster target and its kubeconfig context from platform.yaml.
 type Targets struct {
 	repoRoot string
 }
@@ -18,57 +18,33 @@ func NewTargets(repoRoot string) Targets {
 	return Targets{repoRoot: repoRoot}
 }
 
-type kluctlProject struct {
-	Targets []struct {
-		Name    string `yaml:"name"`
-		Context string `yaml:"context"`
-	} `yaml:"targets"`
-}
-
-// SingleTarget returns the target name when the kluctl project declares
-// exactly one target, which is the supported repository state.
+// SingleTarget returns the target name; a repository describes one cluster.
 func (t Targets) SingleTarget() (string, error) {
-	project, err := t.project()
+	platform, err := t.platform()
 	if err != nil {
 		return "", err
 	}
-	switch len(project.Targets) {
-	case 0:
-		return "", fmt.Errorf(".kluctl.yaml declares no targets")
-	case 1:
-		return project.Targets[0].Name, nil
-	default:
-		names := make([]string, 0, len(project.Targets))
-		for _, entry := range project.Targets {
-			names = append(names, entry.Name)
-		}
-		return "", fmt.Errorf(".kluctl.yaml declares multiple targets %v; homelabctl supports exactly one", names)
+	names := slices.Sorted(maps.Keys(platform.Targets))
+	if len(names) != 1 {
+		return "", fmt.Errorf("platform.yaml declares targets %v; exactly one is supported", names)
 	}
+	return names[0], nil
 }
 
-func (t Targets) project() (kluctlProject, error) {
-	data, err := os.ReadFile(filepath.Join(t.repoRoot, ".kluctl.yaml"))
-	if err != nil {
-		return kluctlProject{}, fmt.Errorf("read .kluctl.yaml: %w", err)
-	}
-	var project kluctlProject
-	if err := yaml.Unmarshal(data, &project); err != nil {
-		return kluctlProject{}, fmt.Errorf("parse .kluctl.yaml: %w", err)
-	}
-	return project, nil
-}
-
-// ContextFor returns the kubeconfig context declared for the target in
-// .kluctl.yaml. An empty string means the project does not pin a context.
+// ContextFor returns the kubeconfig context declared for the target. An empty
+// string means platform.yaml does not pin a context.
 func (t Targets) ContextFor(target string) (string, error) {
-	project, err := t.project()
+	platform, err := t.platform()
 	if err != nil {
 		return "", err
 	}
-	for _, entry := range project.Targets {
-		if entry.Name == target {
-			return entry.Context, nil
-		}
+	config, ok := platform.TargetConfig(target)
+	if !ok {
+		return "", fmt.Errorf("target %q not found in platform.yaml", target)
 	}
-	return "", fmt.Errorf("target %q not found in .kluctl.yaml", target)
+	return config.Context, nil
+}
+
+func (t Targets) platform() (config.Platform, error) {
+	return config.LoadFile(filepath.Join(t.repoRoot, "platform.yaml"))
 }

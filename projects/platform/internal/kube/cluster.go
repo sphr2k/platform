@@ -16,8 +16,7 @@ import (
 )
 
 const (
-	applicationRefreshAnnotation    = "argocd.argoproj.io/refresh"
-	applicationSetRefreshAnnotation = "argocd.argoproj.io/application-set-refresh"
+	applicationRefreshAnnotation = "argocd.argoproj.io/refresh"
 )
 
 // Exists reports whether the named resource exists.
@@ -133,12 +132,6 @@ func (c *Client) ApplicationHealthy(ctx context.Context, namespace, name string)
 // RefreshApplication asks Argo CD to refresh an Application from its source.
 func (c *Client) RefreshApplication(ctx context.Context, namespace, name string) error {
 	return c.patchAnnotation(ctx, "applications", namespace, name, applicationRefreshAnnotation, "normal")
-}
-
-// RefreshApplicationSet asks the ApplicationSet controller to refresh its
-// generators after their source descriptors have changed.
-func (c *Client) RefreshApplicationSet(ctx context.Context, namespace, name string) error {
-	return c.patchAnnotation(ctx, "applicationsets", namespace, name, applicationSetRefreshAnnotation, "true")
 }
 
 func (c *Client) patchAnnotation(ctx context.Context, resource, namespace, name, key, value string) error {

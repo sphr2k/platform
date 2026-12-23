@@ -1,20 +1,13 @@
 package gitops
 
 import (
-	"bytes"
 	"context"
 	"fmt"
-	"io"
-	"io/fs"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
-	"reflect"
-	"sort"
 	"strings"
-
-	"gopkg.in/yaml.v3"
 )
 
 const maxRenderDeletions = 20
@@ -66,8 +59,6 @@ type Operation struct {
 	RepoRoot           string
 	GitOpsCheckout     string
 	Renderer           RenderRunner
-	Target             string
-	GitOpsRepo         string
 	GitOpsRevision     string
 	KubernetesVersion  string
 	AllowMassDeletions bool
@@ -183,10 +174,6 @@ func (operation Operation) Prepare(ctx context.Context) (*PreparedPlan, error) {
 		prepared.Close()
 		return nil, err
 	}
-	if err := preserveSemanticNoops(operation.GitOpsCheckout, preview); err != nil {
-		prepared.Close()
-		return nil, err
-	}
 	changeSet, err := diffRendered(ctx, preview)
 	if err != nil {
 		prepared.Close()
@@ -280,8 +267,8 @@ func (operation Operation) Publish(ctx context.Context, prepared *PreparedPlan) 
 }
 
 func (operation Operation) validate() error {
-	if operation.RepoRoot == "" || operation.GitOpsCheckout == "" || operation.Target == "" || operation.GitOpsRepo == "" || operation.KubernetesVersion == "" {
-		return fmt.Errorf("source repository, GitOps checkout, target, GitOps repository, and Kubernetes version are required")
+	if operation.RepoRoot == "" || operation.GitOpsCheckout == "" || operation.KubernetesVersion == "" {
+		return fmt.Errorf("source repository, GitOps checkout, and Kubernetes version are required")
 	}
 	if _, err := os.Stat(filepath.Join(operation.GitOpsCheckout, ".git")); err != nil {
 		return fmt.Errorf("GitOps checkout not found: %s", operation.GitOpsCheckout)
@@ -290,10 +277,7 @@ func (operation Operation) validate() error {
 }
 
 func (operation Operation) renderOptions(output string) RenderOptions {
-	return RenderOptions{
-		Target: operation.Target, Output: output, GitOpsRepo: operation.GitOpsRepo,
-		GitOpsRevision: operation.GitOpsRevision, KubernetesVersion: operation.KubernetesVersion,
-	}
+	return RenderOptions{Output: output, KubernetesVersion: operation.KubernetesVersion}
 }
 
 func diffRendered(ctx context.Context, checkout string) (ChangeSet, error) {
@@ -313,130 +297,6 @@ func diffRendered(ctx context.Context, checkout string) (ChangeSet, error) {
 		lines = append(lines, "A\t"+path)
 	}
 	return summarizePaths(lines), nil
-}
-
-// preserveSemanticNoops restores the baseline bytes for resources whose
-// decoded Kubernetes documents are unchanged. It prevents a renderer change
-// from becoming an accidental repository-wide formatting migration.
-func preserveSemanticNoops(baseline, rendered string) error {
-	for _, artifact := range []string{"rendered", "root-app.yaml"} {
-		baselinePath := filepath.Join(baseline, artifact)
-		renderedPath := filepath.Join(rendered, artifact)
-		if info, err := os.Stat(baselinePath); err == nil && !info.IsDir() {
-			if err := preserveFile(baselinePath, renderedPath); err != nil {
-				return err
-			}
-			continue
-		} else if err != nil && !os.IsNotExist(err) {
-			return err
-		}
-		files, err := filesUnder(baselinePath)
-		if os.IsNotExist(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
-		for rel := range files {
-			if err := preserveFile(filepath.Join(baselinePath, rel), filepath.Join(renderedPath, rel)); err != nil {
-				return err
-			}
-		}
-	}
-	return nil
-}
-
-func preserveFile(baseline, rendered string) error {
-	baselineContent, err := os.ReadFile(baseline)
-	if err != nil {
-		return err
-	}
-	renderedContent, err := os.ReadFile(rendered)
-	if os.IsNotExist(err) {
-		return nil
-	}
-	if err != nil {
-		return err
-	}
-	if !semanticYAMLEqual(baselineContent, renderedContent) {
-		return nil
-	}
-	return os.WriteFile(rendered, baselineContent, 0o644)
-}
-
-func filesUnder(root string) (map[string]struct{}, error) {
-	result := map[string]struct{}{}
-	err := filepath.WalkDir(root, func(path string, entry fs.DirEntry, walkErr error) error {
-		if walkErr != nil {
-			return walkErr
-		}
-		if entry.IsDir() {
-			return nil
-		}
-		rel, err := filepath.Rel(root, path)
-		if err != nil {
-			return err
-		}
-		result[rel] = struct{}{}
-		return nil
-	})
-	return result, err
-}
-
-func semanticYAMLEqual(left, right []byte) bool {
-	leftDocs, leftOK := decodeSemanticDocuments(left)
-	rightDocs, rightOK := decodeSemanticDocuments(right)
-	if !leftOK || !rightOK {
-		return bytes.Equal(left, right)
-	}
-	normalizeSemanticDocuments(leftDocs)
-	normalizeSemanticDocuments(rightDocs)
-	sort.Slice(leftDocs, func(i, j int) bool { return documentSortKey(leftDocs[i]) < documentSortKey(leftDocs[j]) })
-	sort.Slice(rightDocs, func(i, j int) bool { return documentSortKey(rightDocs[i]) < documentSortKey(rightDocs[j]) })
-	return reflect.DeepEqual(leftDocs, rightDocs)
-}
-
-func decodeSemanticDocuments(content []byte) ([]map[string]any, bool) {
-	decoder := yaml.NewDecoder(bytes.NewReader(content))
-	var documents []map[string]any
-	for {
-		var document map[string]any
-		err := decoder.Decode(&document)
-		if err == io.EOF {
-			return documents, true
-		}
-		if err != nil || document == nil {
-			return nil, false
-		}
-		documents = append(documents, document)
-	}
-}
-
-func normalizeSemanticDocuments(documents []map[string]any) {
-	for _, document := range documents {
-		normalizeSemanticValue(document)
-		if _, clusterScoped := clusterScopedKinds[stringValue(document["kind"])]; clusterScoped {
-			metadata, _ := document["metadata"].(map[string]any)
-			delete(metadata, "namespace")
-		}
-	}
-}
-
-func normalizeSemanticValue(value any) {
-	switch typed := value.(type) {
-	case map[string]any:
-		for key, child := range typed {
-			if text, ok := child.(string); ok {
-				typed[key] = strings.TrimSpace(text)
-				continue
-			}
-			normalizeSemanticValue(child)
-		}
-	case []any:
-		for _, child := range typed {
-			normalizeSemanticValue(child)
-		}
-	}
 }
 
 func verifyPublicationCheckout(ctx context.Context, checkout string, prepared *PreparedPlan) error {

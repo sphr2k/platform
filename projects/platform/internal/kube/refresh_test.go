@@ -11,15 +11,11 @@ import (
 	dynamicfake "k8s.io/client-go/dynamic/fake"
 )
 
-func TestRefreshArgoResourcesUsesNormalRefreshAnnotations(t *testing.T) {
+func TestRefreshApplicationUsesNormalRefreshAnnotations(t *testing.T) {
 	app := argoTestResource("Application", "demo", map[string]string{"keep": "me"})
-	appSet := argoTestResource("ApplicationSet", "apps", nil)
-	client := &Client{dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), app, appSet)}
+	client := &Client{dynamic: dynamicfake.NewSimpleDynamicClient(runtime.NewScheme(), app)}
 
 	if err := client.RefreshApplication(context.Background(), "argocd", "demo"); err != nil {
-		t.Fatal(err)
-	}
-	if err := client.RefreshApplicationSet(context.Background(), "argocd", "apps"); err != nil {
 		t.Fatal(err)
 	}
 
@@ -31,15 +27,6 @@ func TestRefreshArgoResourcesUsesNormalRefreshAnnotations(t *testing.T) {
 	annotations := updatedApp.GetAnnotations()
 	if annotations["argocd.argoproj.io/refresh"] != "normal" || annotations["keep"] != "me" {
 		t.Fatalf("Application annotations = %#v, want normal refresh and preserved annotation", annotations)
-	}
-
-	appSetGVR := schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applicationsets"}
-	updatedAppSet, err := client.dynamic.Resource(appSetGVR).Namespace("argocd").Get(context.Background(), "apps", metav1.GetOptions{})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if got := updatedAppSet.GetAnnotations()["argocd.argoproj.io/application-set-refresh"]; got != "true" {
-		t.Fatalf("ApplicationSet refresh annotation = %q, want true", got)
 	}
 }
 

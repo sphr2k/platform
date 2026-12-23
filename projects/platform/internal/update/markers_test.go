@@ -3,23 +3,22 @@ package update
 import (
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
-func TestDiscoverMarkersHandlesKluctlTemplatesAndQuotedValues(t *testing.T) {
+func TestDiscoverMarkersHandlesQuotedValues(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "kluctl", "apps", "10-example", "workloads.jinja.yaml")
+	path := filepath.Join(root, "cluster", "apps", "10-example", "20-example.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	content := `{% for location in [
-  {"name": "cloud"}
-] %}
+	content := `apiVersion: v1
+kind: Example
 image:
   # update: source=docker dep=ghcr.io/example/app name='Example App'
   tag: "1.2.3"
-{% endfor %}
 `
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -33,7 +32,7 @@ image:
 		t.Fatalf("markers = %#v", markers)
 	}
 	marker := markers[0]
-	if marker.Name != "Example App" || marker.Current != "1.2.3" || marker.FieldKind != FieldTag || !marker.Quoted || marker.Line != 6 {
+	if marker.Name != "Example App" || marker.Current != "1.2.3" || marker.FieldKind != FieldTag || !marker.Quoted || marker.Line != 5 {
 		t.Fatalf("marker = %#v", marker)
 	}
 }
@@ -101,18 +100,28 @@ func TestBuildManifestUsesGitTagsForVendirRefs(t *testing.T) {
 	}
 }
 
-func TestDiscoverMarkersSkipsVersionExpressionsAndReadsDockerHubReferences(t *testing.T) {
+func TestDiscoverMarkersReadsChartsAndWorkloadsWithoutComments(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "kluctl", "workload.yaml")
+	path := filepath.Join(root, "cluster", "workload.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	content := `# update: source=helm dep=cilium name=Cilium registry=https://helm.cilium.io
-chartVersion: "{{ targets[target.name].ciliumChartVersion | default('1.20.2') }}"
-# update: source=helm dep=coredns name=CoreDNS registry=https://coredns.github.io/helm
-chartVersion: "{{ targets[target.name].coredns.chartVersion }}"
-# update: source=docker dep=hashicorp/http-echo name=HTTPEcho
-image: docker.io/hashicorp/http-echo:1.0.0
+	content := `charts:
+  cilium:
+    repo: https://helm.cilium.io
+    version: 1.20.2
+  operator:
+    repo: oci://ghcr.io/example/charts/operator
+    version: "2.0.0"
+  local:
+    path: vendor/chart
+workloads:
+  echo:
+    image: docker.io/hashicorp/http-echo:1.0.0
+  built:
+    image: ghcr.io/example/app:main
+  pinned:
+    image: ghcr.io/example/app:1.0.0@sha256:0000000000000000000000000000000000000000000000000000000000000000
 `
 	if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
 		t.Fatal(err)
@@ -121,10 +130,23 @@ image: docker.io/hashicorp/http-echo:1.0.0
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(markers) != 1 || markers[0].Current != "1.0.0" || markers[0].FieldKind != FieldImageRef {
-		t.Fatalf("markers = %#v", markers)
+	var got []string
+	var echo Marker
+	for _, marker := range markers {
+		got = append(got, strings.Join([]string{marker.Name, marker.Datasource, marker.Dependency, marker.Registry, marker.Current}, " "))
+		if marker.Name == "echo" {
+			echo = marker
+		}
 	}
-	_, err = ApplyChanges(root, []Change{{Marker: markers[0], Latest: "1.0.1"}})
+	want := []string{
+		"cilium helm cilium https://helm.cilium.io 1.20.2",
+		"echo docker docker.io/hashicorp/http-echo  1.0.0",
+		"operator docker ghcr.io/example/charts/operator  2.0.0",
+	}
+	if !slices.Equal(got, want) {
+		t.Fatalf("markers = %q", got)
+	}
+	_, err = ApplyChanges(root, []Change{{Marker: echo, Latest: "1.0.1"}})
 	if err != nil {
 		t.Fatal(err)
 	}

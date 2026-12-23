@@ -21,7 +21,7 @@ func renderSeed(root string, template []byte) ([]byte, error) {
 	if bytes.Count(template, []byte(seedMarker)) != 1 {
 		return nil, errors.New("expected a single ImageGuard seed marker")
 	}
-	data, err := os.ReadFile(filepath.Join(root, "kluctl/platform/15-platform-operator/20-workload/imageguard.yaml"))
+	data, err := os.ReadFile(filepath.Join(root, "cluster/platform/15-platform-operator/30-imageguard.yaml"))
 	if err != nil {
 		return nil, err
 	}

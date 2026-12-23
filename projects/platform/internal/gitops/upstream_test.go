@@ -113,7 +113,7 @@ func TestPrepareUsesFreshGitOpsBaselineBeforeRender(t *testing.T) {
 	updated := false
 	operation := Operation{
 		RepoRoot: local, GitOpsCheckout: local, Renderer: &countingRenderer{},
-		Target: "test", GitOpsRepo: "https://example.invalid/gitops.git", KubernetesVersion: "1.37.0",
+		KubernetesVersion: "1.37.0",
 		SyncLocalCheckout: true, BaselineReporter: func(b CheckoutBaseline) { updated = b.Updated },
 	}
 	prepared, err := operation.Prepare(context.Background())
@@ -135,7 +135,7 @@ func TestPrepareStopsBeforeRenderIfCheckoutCannotFastForward(t *testing.T) {
 	writeUpstreamFile(t, producer, "theirs.txt", "CI\n")
 	gitTestAt(t, producer, "push", "origin", "main")
 	renderer := &countingRenderer{}
-	operation := Operation{RepoRoot: local, GitOpsCheckout: local, Renderer: renderer, Target: "test", GitOpsRepo: "https://example.invalid/gitops.git", KubernetesVersion: "1.37.0", SyncLocalCheckout: true}
+	operation := Operation{RepoRoot: local, GitOpsCheckout: local, Renderer: renderer, KubernetesVersion: "1.37.0", SyncLocalCheckout: true}
 	if _, err := operation.Prepare(context.Background()); err == nil {
 		t.Fatal("divergent local GitOps checkout was accepted")
 	}

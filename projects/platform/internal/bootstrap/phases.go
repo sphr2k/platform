@@ -41,7 +41,7 @@ type Runner struct {
 
 // Renderer abstracts the canonical Go renderer for tests.
 type Renderer interface {
-	RenderBootstrap(ctx context.Context, target, gitopsRepo, gitopsRevision, kubernetesVersion string) (RenderResult, error)
+	RenderBootstrap(ctx context.Context, kubernetesVersion string) (RenderResult, error)
 	Cleanup(workspace string) error
 }
 
@@ -125,7 +125,7 @@ func (r *Runner) Run(ctx context.Context, phases []cluster.Phase) error {
 
 func (r *Runner) phaseRender(ctx context.Context) (*RenderState, error) {
 	r.Log.Printf("==> phase: %s (implicit when skipped)", cluster.PhaseRender)
-	result, err := r.Render.RenderBootstrap(ctx, r.Config.Target, r.Config.GitopsRepo, r.Config.GitopsRevision, r.Config.KubernetesVersion)
+	result, err := r.Render.RenderBootstrap(ctx, r.Config.KubernetesVersion)
 	if err != nil {
 		return nil, err
 	}

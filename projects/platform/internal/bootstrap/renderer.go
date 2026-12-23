@@ -13,7 +13,6 @@ import (
 // rendered output needed by bootstrap phases.
 type GitOpsRenderer struct {
 	RepoRoot string
-	Kluctl   string
 }
 
 type RenderResult struct {
@@ -21,8 +20,8 @@ type RenderResult struct {
 	RootApp   string
 }
 
-// RenderBootstrap renders the Kluctl project for the given target.
-func (a *GitOpsRenderer) RenderBootstrap(ctx context.Context, target, gitopsRepo, gitopsRevision, kubernetesVersion string) (RenderResult, error) {
+// RenderBootstrap renders the cluster into a temporary GitOps tree.
+func (a *GitOpsRenderer) RenderBootstrap(ctx context.Context, kubernetesVersion string) (RenderResult, error) {
 	workspace, err := os.MkdirTemp("", "homelab-bootstrap-render-*")
 	if err != nil {
 		return RenderResult{}, fmt.Errorf("create render workspace: %w", err)
@@ -33,8 +32,8 @@ func (a *GitOpsRenderer) RenderBootstrap(ctx context.Context, target, gitopsRepo
 	}
 
 	renderDir := filepath.Join(workspace, "render")
-	_, err = (gitops.Renderer{RepoRoot: a.RepoRoot, Kluctl: a.Kluctl}).Render(ctx, gitops.RenderOptions{
-		Target: target, Output: renderDir, GitOpsRepo: gitopsRepo, GitOpsRevision: gitopsRevision, KubernetesVersion: kubernetesVersion,
+	_, err = (gitops.Renderer{RepoRoot: a.RepoRoot}).Render(ctx, gitops.RenderOptions{
+		Output: renderDir, KubernetesVersion: kubernetesVersion,
 	})
 	if err != nil {
 		os.RemoveAll(workspace)

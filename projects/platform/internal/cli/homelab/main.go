@@ -241,8 +241,7 @@ func newGitOpsCommand(state *commandState) *cobra.Command {
 			if refresh {
 				message = "GitOps change applied and Argo refresh requested"
 				fields = append(fields,
-					charmui.Field{Label: "application refresh requested", Value: refreshTargetNames(argo.targets.Applications)},
-					charmui.Field{Label: "ApplicationSet refresh requested", Value: refreshTargetNames(argo.targets.ApplicationSets)},
+					charmui.Field{Label: "application refresh requested", Value: refreshTargetNames(argo.applications)},
 				)
 			}
 			charmui.PrintOperationResult(state.runtime.Streams.Out, renderer, charmui.OperationResult{
@@ -252,7 +251,7 @@ func newGitOpsCommand(state *commandState) *cobra.Command {
 		},
 	}
 	apply.Flags().BoolVar(&yes, "yes", false, "Confirm without a terminal prompt")
-	apply.Flags().BoolVar(&refresh, "refresh", false, "Refresh affected Argo Applications and ApplicationSets")
+	apply.Flags().BoolVar(&refresh, "refresh", false, "Refresh affected Argo Applications")
 	apply.Flags().BoolVar(&details, "details", false, "Show rendered component phases")
 	cmd.AddCommand(apply)
 	return cmd
@@ -264,20 +263,9 @@ func nativeGitOps(state *commandState, writer io.Writer, renderer charmrender.Re
 		return gitops.Operation{}, fmt.Errorf("resolve repository root: %w", err)
 	}
 	state.repoRoot = root
-	platform, err := loadPlatform(state.platformFile)
+	target, err := gitOpsTarget(state)
 	if err != nil {
 		return gitops.Operation{}, err
-	}
-	targetName, err := bootstrap.NewTargets(state.repoRoot).SingleTarget()
-	if err != nil {
-		return gitops.Operation{}, err
-	}
-	target, ok := platform.TargetConfig(targetName)
-	if !ok {
-		return gitops.Operation{}, fmt.Errorf("platform config has no %q target", targetName)
-	}
-	if target.Gitops.Repository == "" || target.KubernetesVersion == "" {
-		return gitops.Operation{}, fmt.Errorf("target %q must define gitops.repository and kubernetesVersion", targetName)
 	}
 	lastSection := ""
 	return gitops.Operation{
@@ -291,8 +279,7 @@ func nativeGitOps(state *commandState, writer io.Writer, renderer charmrender.Re
 			}
 			fmt.Fprintf(writer, "GitOps baseline\n  checkout  %s\n  before    %.12s\n  origin    %.12s\n  active    %.12s\n  status    %s\n", b.Checkout, b.Before, b.Remote, b.After, result)
 		},
-		Target:     targetName,
-		GitOpsRepo: target.Gitops.Repository, GitOpsRevision: target.Gitops.Revision,
+		GitOpsRevision:    target.Gitops.Revision,
 		KubernetesVersion: target.KubernetesVersion,
 		Renderer: gitops.Renderer{RepoRoot: state.repoRoot, Reporter: func(event gitops.RenderEvent) {
 			if event.Section != lastSection {
@@ -302,6 +289,25 @@ func nativeGitOps(state *commandState, writer io.Writer, renderer charmrender.Re
 			charmui.PrintStatusLine(writer, renderer, charmui.StatusLine{Level: renderEventLevel(event.Level), Label: event.Label, Value: event.Value})
 		}},
 	}, nil
+}
+
+func gitOpsTarget(state *commandState) (config.TargetConfig, error) {
+	platform, err := loadPlatform(state.platformFile)
+	if err != nil {
+		return config.TargetConfig{}, err
+	}
+	name, err := bootstrap.NewTargets(state.repoRoot).SingleTarget()
+	if err != nil {
+		return config.TargetConfig{}, err
+	}
+	target, ok := platform.TargetConfig(name)
+	if !ok {
+		return config.TargetConfig{}, fmt.Errorf("platform config has no %q target", name)
+	}
+	if target.Gitops.Repository == "" || target.KubernetesVersion == "" {
+		return config.TargetConfig{}, fmt.Errorf("target %q must define gitops.repository and kubernetesVersion", name)
+	}
+	return target, nil
 }
 
 func printChangeSet(writer io.Writer, renderer charmrender.Renderer, changeSet gitops.ChangeSet) {
@@ -320,9 +326,6 @@ func printRenderSummary(writer io.Writer, renderer charmrender.Renderer, result 
 	for _, component := range result.Components {
 		wave := componentWave(component)
 		name := component.Scope + "/" + component.Name
-		if component.SplitPhase != "" {
-			name += "/" + component.SplitPhase
-		}
 		row := charmui.DetailRow{Level: charmui.EventSuccess, Label: name, Value: component.Namespace}
 		if details && len(component.Phases) > 0 {
 			row.Details = []string{componentPhaseSummary(component.Phases)}
