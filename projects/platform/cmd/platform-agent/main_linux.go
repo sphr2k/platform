@@ -85,7 +85,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id}, policyPath, connected.Load); err != nil {
+	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id, Version: version}, policyPath, connected.Load); err != nil {
 		log.Fatal(err)
 	}
 }

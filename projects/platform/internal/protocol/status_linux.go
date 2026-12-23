@@ -27,6 +27,7 @@ const InstallPath = "/v1/agent/install"
 const LastFailure = "/run/platform-agent/imageguard-failure"
 
 type Status struct {
+	Version   string              `json:"version,omitempty"`
 	Mode      string              `json:"mode,omitempty"`
 	Connected bool                `json:"connected,omitempty"`
 	Failure   string              `json:"failure,omitempty"`
