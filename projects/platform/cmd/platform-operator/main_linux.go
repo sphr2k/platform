@@ -16,8 +16,14 @@ import (
 	"k8s.io/client-go/rest"
 )
 
+// Set by release builds.
+var (
+	version        = "dev"
+	sourceRevision = "unknown"
+)
+
 func main() {
-	if buildinfo.PrintVersion(os.Stdout, "platform-operator", os.Args[1:]) {
+	if buildinfo.Print(os.Stdout, "platform-operator", version, sourceRevision, os.Args[1:]) {
 		return
 	}
 	name := os.Getenv("NODE_NAME")

@@ -20,8 +20,14 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
+// Set by release builds.
+var (
+	version        = "dev"
+	sourceRevision = "unknown"
+)
+
 func main() {
-	if buildinfo.PrintVersion(os.Stdout, "platform-agent", os.Args[1:]) {
+	if buildinfo.Print(os.Stdout, "platform-agent", version, sourceRevision, os.Args[1:]) {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "imageguard-hook" {
