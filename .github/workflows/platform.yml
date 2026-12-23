@@ -22,7 +22,7 @@ jobs:
   plan:
     permissions:
       contents: write
-    uses: sphr2k/ci/.github/workflows/release-plan.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/release-plan.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       product: platform
       approve-v1: ${{ inputs.approve_v1 == true }}
@@ -36,7 +36,7 @@ jobs:
     if: github.event_name == 'pull_request'
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-affected.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       directory: projects/platform
       products: >-
@@ -55,7 +55,7 @@ jobs:
     if: needs.changes.outputs.check != '[]' && !contains(fromJSON(needs.changes.outputs.build), 'platformctl')
     permissions:
       contents: read
-    uses: sphr2k/ci/.github/workflows/go-check.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/go-check.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       directory: projects/platform
 
@@ -67,7 +67,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       directory: projects/platform
   # Build and smoke-test beside the proof; only the cli call below waits for it.
@@ -79,7 +79,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       binary: platformctl
       directory: projects/platform
@@ -98,7 +98,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-cli.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       binary: platformctl
       directory: projects/platform
@@ -115,7 +115,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       directory: projects/platform
       target: ./cmd/platform-operator
@@ -131,7 +131,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       directory: projects/platform
       target: ./cmd/platform-agent
@@ -152,7 +152,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/release-finalize.yml@5e1cbadbaccf816bbc7f07f14428bd788e02533f
+    uses: sphr2k/ci/.github/workflows/release-finalize.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       binary: platformctl
       product: platform
