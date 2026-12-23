@@ -1,9 +1,0 @@
-apiVersion: example.test/v1
-kind: Widget
-metadata:
-  annotations:
-    argocd.argoproj.io/sync-wave: "20"
-  name: example
-  namespace: demo
-spec:
-  enabled: true

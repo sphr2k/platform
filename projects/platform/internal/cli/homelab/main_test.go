@@ -171,6 +171,7 @@ func TestVersionFlagUsesBuildMetadata(t *testing.T) {
 const testPlatform = `
 targets:
   test-target:
+    context: tcp-test-cluster
     kubernetesVersion: 1.34.3
     clusterNetwork:
       pods: 10.244.0.0/16
@@ -232,29 +233,6 @@ func writePlatform(t *testing.T) (string, string, string) {
 	dir := t.TempDir()
 	path := filepath.Join(dir, "platform.yaml")
 	if err := os.WriteFile(path, []byte(testPlatform), 0o600); err != nil {
-		t.Fatal(err)
-	}
-	kluctl := `
-discriminator: "homelab-test"
-
-targets:
-  - name: test-target
-    context: tcp-test-cluster
-    args:
-      targetConfig:
-        controlPlaneProvider: clastix
-        networkOwner: repository
-        publicIngressMode: cilium-lb-ipam
-        dnsScope: production
-        rehearsal: false
-        placement:
-          label: homelab.sphr2k.io/location
-          cloud: cloud
-          local: local
-args:
-  - name: targetConfig
-`
-	if err := os.WriteFile(filepath.Join(dir, ".kluctl.yaml"), []byte(kluctl), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	kubeconfig := filepath.Join(dir, "kubeconfig.yaml")

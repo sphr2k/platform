@@ -99,7 +99,7 @@ func TestApplyChangesRejectsTargetChangedAfterPlan(t *testing.T) {
 
 func TestAppsOperationBuildsPlanFromNativeReportReceiver(t *testing.T) {
 	root := t.TempDir()
-	path := filepath.Join(root, "kluctl", "apps", "10-example", "values.yaml")
+	path := filepath.Join(root, "cluster", "apps", "10-example", "values.yaml")
 	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		t.Fatal(err)
 	}

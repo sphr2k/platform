@@ -10,11 +10,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/sphr2k/platform/projects/platform/internal/gitops"
 	"github.com/sphr2k/platform/projects/platform/internal/kube"
 )
 
-func TestArgoRefreshRunsApplicationSetsBeforeApplications(t *testing.T) {
+func TestArgoRefreshPatchesApplications(t *testing.T) {
 	var calls []string
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		calls = append(calls, r.Method+" "+r.URL.Path)
@@ -49,15 +48,11 @@ users:
 		t.Fatal(err)
 	}
 
-	refresh := argoRefresh{client: client, targets: gitops.ArgoRefreshTargets{
-		Applications:    []string{"existing"},
-		ApplicationSets: []string{"apps"},
-	}}
+	refresh := argoRefresh{client: client, applications: []string{"existing"}}
 	if err := refresh.run(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	want := []string{
-		"PATCH /apis/argoproj.io/v1alpha1/namespaces/argocd/applicationsets/apps",
 		"PATCH /apis/argoproj.io/v1alpha1/namespaces/argocd/applications/existing",
 	}
 	if !reflect.DeepEqual(calls, want) {

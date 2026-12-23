@@ -185,8 +185,8 @@ func TestAppsApplyFailureLeavesCheckoutUnchangedAndRetrySucceeds(t *testing.T) {
 	writeFixtureFile(t, root, "vendir.lock.yml", "old lock\n")
 	writeFixtureFile(t, root, "vendor/charts/example/chart/Chart.yaml", "old chart\n")
 	writeFixtureFile(t, root, "vendor/charts/example/chart/obsolete.yaml", "obsolete CRD\n")
-	writeFixtureFile(t, root, "kluctl/apps/example/values.yaml", "tag: 1.2.3\n")
-	plan.Changes = append(plan.Changes, Change{Marker: Marker{File: "kluctl/apps/example/values.yaml", Line: 1, FieldKind: FieldTag, Current: "1.2.3"}, Latest: "1.2.4"})
+	writeFixtureFile(t, root, "cluster/apps/example/values.yaml", "tag: 1.2.3\n")
+	plan.Changes = append(plan.Changes, Change{Marker: Marker{File: "cluster/apps/example/values.yaml", Line: 1, FieldKind: FieldTag, Current: "1.2.3"}, Latest: "1.2.4"})
 	before, err := snapshotPlatformTree(root)
 	if err != nil {
 		t.Fatal(err)
@@ -223,7 +223,7 @@ func TestAppsApplyFailureLeavesCheckoutUnchangedAndRetrySucceeds(t *testing.T) {
 		"vendor/charts/example/chart/Chart.yaml":        "new chart\n",
 		"vendor/charts/example/chart/crds/example.yaml": "new CRD\n",
 		"vendir.lock.yml":                          "new lock\n",
-		"kluctl/apps/example/values.yaml":          "tag: 1.2.4\n",
+		"cluster/apps/example/values.yaml":         "tag: 1.2.4\n",
 		"vendor/charts/example/unrelated/keep.txt": "untouched",
 	} {
 		data, err := os.ReadFile(filepath.Join(root, path))

@@ -53,7 +53,7 @@ func TestPublishUsesPreparedRenderWithoutRenderingAgain(t *testing.T) {
 	renderer := &countingRenderer{}
 	operation := Operation{
 		RepoRoot: source, GitOpsCheckout: checkout, Renderer: renderer,
-		Target: "test", GitOpsRepo: "https://example.invalid/gitops.git", KubernetesVersion: "1.34.3",
+		KubernetesVersion: "1.34.3",
 	}
 	prepared, err := operation.Prepare(context.Background())
 	if err != nil {
@@ -199,11 +199,11 @@ func gitTestAt(t *testing.T, directory string, arguments ...string) {
 }
 
 func TestPublishRejectsRemoteAdvanceAfterReview(t *testing.T) {
-	remote, local, producer := upstreamFixture(t)
+	_, local, producer := upstreamFixture(t)
 	ctx := context.Background()
 	operation := Operation{
 		RepoRoot: local, GitOpsCheckout: local, Renderer: &countingRenderer{},
-		Target: "test", GitOpsRepo: remote, KubernetesVersion: "1.37.0",
+		KubernetesVersion: "1.37.0",
 		SyncLocalCheckout: true,
 	}
 	prepared, err := operation.Prepare(ctx)
@@ -237,11 +237,11 @@ func TestPublishRejectsRemoteAdvanceAfterReview(t *testing.T) {
 }
 
 func TestPublishRejectsRemoteAdvanceDuringPush(t *testing.T) {
-	remote, local, producer := upstreamFixture(t)
+	_, local, producer := upstreamFixture(t)
 	ctx := context.Background()
 	operation := Operation{
 		RepoRoot: local, GitOpsCheckout: local, Renderer: &countingRenderer{},
-		Target: "test", GitOpsRepo: remote, KubernetesVersion: "1.37.0",
+		KubernetesVersion: "1.37.0",
 		SyncLocalCheckout: true,
 	}
 	prepared, err := operation.Prepare(ctx)
@@ -272,11 +272,11 @@ func TestPublishRejectsRemoteAdvanceDuringPush(t *testing.T) {
 }
 
 func TestPublishRejectsChangedReviewedArtifacts(t *testing.T) {
-	remote, local, _ := upstreamFixture(t)
+	_, local, _ := upstreamFixture(t)
 	ctx := context.Background()
 	operation := Operation{
 		RepoRoot: local, GitOpsCheckout: local, Renderer: &countingRenderer{},
-		Target: "test", GitOpsRepo: remote, KubernetesVersion: "1.37.0",
+		KubernetesVersion: "1.37.0",
 		SyncLocalCheckout: true,
 	}
 	prepared, err := operation.Prepare(ctx)

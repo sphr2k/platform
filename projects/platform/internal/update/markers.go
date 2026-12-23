@@ -2,6 +2,7 @@ package update
 
 import (
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -75,11 +76,6 @@ func DiscoverMarkers(repoRoot string) ([]Marker, error) {
 			if err != nil {
 				return fmt.Errorf("parse update target in %s:%d: %w", path, targetIndex+1, err)
 			}
-			// Template expressions refer to configuration owned elsewhere and must
-			// never be treated as literal versions or replaced by an update.
-			if strings.Contains(value, "{{") || strings.Contains(value, "{%") {
-				continue
-			}
 			kind := detectFieldKind(parts[2], value, values["source"], values["dep"])
 			if kind == "" {
 				continue
@@ -104,7 +100,7 @@ func DiscoverMarkers(repoRoot string) ([]Marker, error) {
 		}
 		return nil
 	}
-	root := filepath.Join(repoRoot, "kluctl")
+	root := filepath.Join(repoRoot, "cluster")
 	err := filepath.WalkDir(root, func(path string, entry os.DirEntry, err error) error {
 		if err != nil {
 			return err
@@ -112,6 +108,14 @@ func DiscoverMarkers(repoRoot string) ([]Marker, error) {
 		if entry.IsDir() || (filepath.Ext(path) != ".yaml" && filepath.Ext(path) != ".yml") {
 			return nil
 		}
+		if strings.Contains(path, string(filepath.Separator)+"files"+string(filepath.Separator)) {
+			return nil
+		}
+		found, err := blockMarkers(repoRoot, path)
+		if err != nil {
+			return err
+		}
+		raw = append(raw, found...)
 		return collect(path)
 	})
 	if err != nil && !os.IsNotExist(err) {
@@ -138,6 +142,67 @@ func DiscoverMarkers(repoRoot string) ([]Marker, error) {
 		raw[index].SourceID = sourceID
 	}
 	return raw, nil
+}
+
+// blockMarkers finds the versions with a fixed place in cluster/: charts and
+// workload images with a plain version tag. Anything else needs a comment.
+func blockMarkers(repoRoot, path string) ([]Marker, error) {
+	relative, err := filepath.Rel(repoRoot, path)
+	if err != nil {
+		return nil, err
+	}
+	file, err := os.Open(path)
+	if err != nil {
+		return nil, err
+	}
+	defer file.Close()
+	var markers []Marker
+	decoder := yaml.NewDecoder(file)
+	for {
+		var document struct {
+			Kind   string `yaml:"kind"`
+			Charts map[string]struct {
+				Repo    string    `yaml:"repo"`
+				Chart   string    `yaml:"chart"`
+				Version yaml.Node `yaml:"version"`
+			} `yaml:"charts"`
+			Workloads map[string]struct {
+				Image yaml.Node `yaml:"image"`
+			} `yaml:"workloads"`
+		}
+		if err := decoder.Decode(&document); err == io.EOF {
+			return markers, nil
+		} else if err != nil {
+			return nil, fmt.Errorf("parse %s: %w", relative, err)
+		}
+		if document.Kind != "" {
+			continue
+		}
+		add := func(node yaml.Node, marker Marker) {
+			marker.File, marker.Line, marker.Category = filepath.ToSlash(relative), node.Line, categoryFor(marker.FieldKind)
+			marker.Quoted = node.Style&(yaml.DoubleQuotedStyle|yaml.SingleQuotedStyle) != 0
+			markers = append(markers, marker)
+		}
+		for name, chart := range document.Charts {
+			if chart.Repo == "" {
+				continue
+			}
+			marker := Marker{Name: name, Datasource: "helm", Dependency: name, Registry: chart.Repo, FieldKind: FieldChartVersion, Current: chart.Version.Value}
+			if chart.Chart != "" {
+				marker.Dependency = chart.Chart
+			}
+			if image, ok := strings.CutPrefix(chart.Repo, "oci://"); ok {
+				marker.Datasource, marker.Dependency, marker.Registry = "docker", image, ""
+			}
+			add(chart.Version, marker)
+		}
+		for name, workload := range document.Workloads {
+			image, tag, _ := strings.Cut(workload.Image.Value, ":")
+			if semverPattern.MatchString(tag) {
+				add(workload.Image, Marker{Name: name, Datasource: "docker", Dependency: image, FieldKind: FieldImageRef, Current: tag})
+			}
+		}
+	}
 }
 
 func BuildManifest(markers []Marker) ([]byte, error) {

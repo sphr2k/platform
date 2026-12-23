@@ -303,7 +303,7 @@ metadata: {name: homelab-root, namespace: argocd}
 `,
 }
 
-func (f *fakeRenderer) RenderBootstrap(_ context.Context, _, _, _, _ string) (RenderResult, error) {
+func (f *fakeRenderer) RenderBootstrap(_ context.Context, _ string) (RenderResult, error) {
 	f.calls++
 	if f.fail {
 		return RenderResult{}, fmt.Errorf("render boom")

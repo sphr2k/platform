@@ -137,7 +137,7 @@ func newDescribeGitOpsCommand(state *commandState) *cobra.Command {
 			if err != nil {
 				return err
 			}
-			domain, err := nativeGitOps(state, io.Discard, charmrender.New(io.Discard))
+			target, err := gitOpsTarget(state)
 			if err != nil {
 				return err
 			}
@@ -145,7 +145,7 @@ func newDescribeGitOpsCommand(state *commandState) *cobra.Command {
 			value := gitOpsDetail{
 				SourceRevision: summary.SourceRevision, Checkout: gitopsCheckout(state.repoRoot),
 				CheckoutRevision: summary.CheckoutRevision, Branch: summary.Branch, Worktree: summary.Worktree,
-				Repository: domain.GitOpsRepo, Revision: domain.GitOpsRevision,
+				Repository: target.Gitops.Repository, Revision: target.Gitops.Revision,
 			}
 			return charmoutput.Write(state.runtime.Streams.Out, format, value, charmoutput.Renderers[gitOpsDetail]{Human: renderGitOpsDetail})
 		},
@@ -468,8 +468,7 @@ func newApplyGitOpsCommand(state *commandState) *cobra.Command {
 			if refresh {
 				message = "GitOps change applied and Argo refresh requested"
 				fields = append(fields,
-					charmui.Field{Label: "application refresh requested", Value: refreshTargetNames(argo.targets.Applications)},
-					charmui.Field{Label: "ApplicationSet refresh requested", Value: refreshTargetNames(argo.targets.ApplicationSets)},
+					charmui.Field{Label: "application refresh requested", Value: refreshTargetNames(argo.applications)},
 				)
 			}
 			charmui.PrintOperationResult(state.runtime.Streams.Out, outRenderer, charmui.OperationResult{OK: true, Message: message, Fields: fields})
@@ -478,7 +477,7 @@ func newApplyGitOpsCommand(state *commandState) *cobra.Command {
 	}
 	cmd.Flags().BoolVarP(&yes, "yes", "y", false, "Confirm without a terminal prompt")
 	cmd.Flags().BoolVar(&details, "details", false, "Show rendered component phases")
-	cmd.Flags().BoolVar(&refresh, "refresh", false, "Refresh affected Argo Applications and ApplicationSets")
+	cmd.Flags().BoolVar(&refresh, "refresh", false, "Refresh affected Argo Applications")
 	cmd.Flags().BoolVar(&allowMassDeletions, "allow-mass-deletions", false, "Override the GitOps render deletion limit for this invocation")
 	return cmd
 }
