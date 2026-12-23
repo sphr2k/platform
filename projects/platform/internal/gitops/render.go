@@ -91,6 +91,7 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 
 	result := RenderResult{Output: options.Output}
 	rendered := map[string][]map[string]any{}
+	var all []origin
 	for _, item := range sources {
 		component := Component{Scope: item.scope, Name: item.dir, Namespace: item.app.Namespace}
 		directory := filepath.Join(item.scope, item.dir)
@@ -104,6 +105,7 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 				if err := compressUserData(object); err != nil {
 					return RenderResult{}, fmt.Errorf("%s: %w", file.path, err)
 				}
+				all = append(all, origin{file.path, object})
 			}
 			rendered[directory] = append(rendered[directory], objects...)
 			component.Phases = append(component.Phases, file.phase)
@@ -116,6 +118,17 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 	}
 	rendered[filepath.Join("platform", applicationsDir)] = applications
 	result.Components = append(result.Components, Component{Scope: "platform", Name: applicationsDir, Namespace: "argocd"})
+
+	for _, object := range append([]map[string]any{rootApplication}, applications...) {
+		all = append(all, origin{"blocks", object})
+	}
+	unchecked, err := checkSchemas(all)
+	if err != nil {
+		return RenderResult{}, err
+	}
+	if len(unchecked) > 0 {
+		r.report("info", "kinds without a schema", strings.Join(unchecked, ", "))
+	}
 
 	if err := os.RemoveAll(filepath.Join(options.Output, "rendered")); err != nil {
 		return RenderResult{}, err

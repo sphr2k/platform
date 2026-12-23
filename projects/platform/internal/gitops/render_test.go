@@ -189,6 +189,60 @@ func TestRenderNamesTheSourceLineOfAMistake(t *testing.T) {
 	}
 }
 
+func TestRenderChecksObjectsAgainstTheirSchema(t *testing.T) {
+	const crd = `apiVersion: apiextensions.k8s.io/v1
+kind: CustomResourceDefinition
+metadata: {name: widgets.example.com}
+spec:
+  group: example.com
+  scope: Namespaced
+  names: {kind: Widget, plural: widgets, singular: widget}
+  versions:
+  - name: v1
+    served: true
+    storage: true
+    schema:
+      openAPIV3Schema:
+        type: object
+        required: [spec]
+        properties:
+          spec:
+            type: object
+            required: [size]
+            properties:
+              size: {type: integer, maximum: 5}
+              mode: {type: string, enum: [a, b]}
+              free: {type: object, x-kubernetes-preserve-unknown-fields: true}
+              port: {anyOf: [{type: integer}, {type: string}], x-kubernetes-int-or-string: true}
+          status: {type: object, properties: {ready: {type: boolean}}}
+`
+	widget := func(spec string) string {
+		return "apiVersion: example.com/v1\nkind: Widget\nmetadata: {name: w}\nspec: " + spec + "\n"
+	}
+	for name, test := range map[string]struct{ content, want string }{
+		"valid":            {widget("{size: 1, mode: a, free: {any: [1]}, port: http}"), ""},
+		"unknown field":    {widget("{size: 1, sise: 2}"), "20-demo.yaml: Widget/w: spec.sise: field not allowed"},
+		"missing field":    {widget("{mode: a}"), "Widget/w: spec.size"},
+		"enum":             {widget("{size: 1, mode: c}"), "Widget/w: spec.mode"},
+		"limit":            {widget("{size: 6}"), "Widget/w: spec.size"},
+		"version":          {strings.Replace(widget("{size: 1}"), "/v1", "/v2", 1), "the CRD has no version v2"},
+		"built-in valid":   {"apiVersion: v1\nkind: Service\nmetadata: {name: s}\nspec: {ports: [{port: 80, targetPort: http}]}\n", ""},
+		"built-in unknown": {"apiVersion: v1\nkind: Service\nmetadata: {name: s}\nspec: {prots: []}\n", `Service/s: unknown field "spec.prots"`},
+		"built-in type":    {"apiVersion: v1\nkind: ConfigMap\nmetadata: {name: c}\ndata: {port: 80}\n", "ConfigMap/c: "},
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := renderTest(t, map[string]string{
+				"cluster/platform/10-demo/00-namespace.yaml": "namespace: demo\n",
+				"cluster/platform/10-demo/10-crds.yaml":      crd,
+				"cluster/platform/10-demo/20-demo.yaml":      test.content,
+			})
+			if (err == nil) != (test.want == "") || err != nil && !strings.Contains(err.Error(), test.want) {
+				t.Fatalf("error = %v, want %q", err, test.want)
+			}
+		})
+	}
+}
+
 func TestReferenceKeepsTheType(t *testing.T) {
 	var platform, document yaml.Node
 	if err := yaml.Unmarshal([]byte("a: &a [1, true]\nb: *a\n"), &platform); err != nil {
