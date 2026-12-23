@@ -38,7 +38,7 @@ func TestEdgeToolStaging(t *testing.T) {
 		t.Fatal(calls)
 	}
 	for _, cmd := range calls {
-		if strings.HasPrefix(cmd, "systemctl ") && cmd != "systemctl daemon-reload" && cmd != "systemctl is-enabled --quiet kairos-upgrade.timer" {
+		if strings.HasPrefix(cmd, "systemctl ") && cmd != "systemctl daemon-reload" {
 			t.Fatal(cmd)
 		}
 	}

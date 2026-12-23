@@ -43,7 +43,7 @@ var (
 )
 
 func (j Journal) valid() bool {
-	if edgeImage.MatchString(j.Installed.Image) || legacyEdgeImage.MatchString(j.Installed.Image) {
+	if edgeImage.MatchString(j.Installed.Image) {
 		return j.validEdge()
 	}
 	if !image.MatchString(j.Installed.Image) || j.Installed.Sequence == 0 || !hash.MatchString(j.SlotHash) {

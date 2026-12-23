@@ -33,8 +33,7 @@ OnUnitActiveSec=15min
 WantedBy=timers.target
 `
 
-// Stage the first edge-capable CLI independently of the older cluster CLI pin.
-// Only the verified handoff operation may transfer timer ownership.
+// Stage the edge CLI independently of the cluster CLI pin.
 func installEdgeTools(run remote, dir, cliSHA string) error {
 	var pins map[string]map[string]string
 	if dir == "" || !slotDigest.MatchString(cliSHA) || json.Unmarshal(bootstrapPins, &pins) != nil {
@@ -57,9 +56,6 @@ func stageEdgeTools(run remote, dir string, pins map[string]string) error {
 		files = append(files, artifact{"/usr/local/bin/" + name, "0755", data})
 	}
 	files = append(files, artifact{"/etc/systemd/system/platform-edge-update.service", "0644", []byte(edgeService)}, artifact{"/etc/systemd/system/platform-edge-update.timer", "0644", []byte(edgeTimer)})
-	if _, err := run("systemctl is-enabled --quiet kairos-upgrade.timer", nil); err != nil {
-		return errors.New("edge staging requires the legacy timer")
-	}
 	for _, f := range files {
 		tmp := f.path + ".stage"
 		if _, err := run("install -m "+f.mode+" /dev/stdin "+tmp, f.data); err != nil {

@@ -3,7 +3,6 @@ package hostupdate
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -19,13 +18,8 @@ import (
 
 const edgePin = "4a76a86b50c6473b9b832408f3effe7bd3a75c9a"
 const edgeRepo = "ghcr.io/sphr2k/platform/kairos-edge"
-const legacyEdgeRepo = "ghcr.io/sphr2k/incus-ops/kairos-ingress"
-const oldDir = "/var/lib/kairos/upgrade"
-const edgeTimer = "platform-edge-update.timer"
-const oldTimer = "kairos-upgrade.timer"
 
 var edgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(edgeRepo) + "@sha256:[0-9a-f]{64}$")
-var legacyEdgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(legacyEdgeRepo) + "@sha256:[0-9a-f]{64}$")
 
 type edgeConfig struct {
 	Name, Model, Architecture, Image, KairosMinor, Timezone, Window, WireguardInterface, IngressService string
@@ -61,7 +55,7 @@ func edgeIndex(raw []byte) bool {
 }
 
 func (j Journal) validEdge() bool {
-	if !hash.MatchString(j.SlotHash) || (j.Installed.Sequence == 0) != legacyEdgeImage.MatchString(j.Installed.Image) {
+	if !hash.MatchString(j.SlotHash) || j.Installed.Sequence == 0 {
 		return false
 	}
 	p := j.Pending
@@ -105,26 +99,6 @@ func (c edgeConfig) healthy(run runner) error {
 	return nil
 }
 
-// The old updater recorded a verified digest and slot under its own sequence.
-// The first edge approval starts an independent monotonic sequence.
-func legacyBaseline(raw []byte, boot Boot) (Journal, error) {
-	var old struct {
-		Installed struct {
-			Digest, SlotHash string
-			Sequence         uint64
-		}
-		Pending json.RawMessage
-	}
-	if json.Unmarshal(raw, &old) != nil || string(old.Pending) != "null" || !boot.Active || old.Installed.Sequence == 0 || old.Installed.SlotHash != boot.SlotHash {
-		return Journal{}, blocked
-	}
-	j := Journal{Installed: Release{Image: legacyEdgeRepo + "@" + old.Installed.Digest}, SlotHash: boot.SlotHash}
-	if !legacyEdgeImage.MatchString(j.Installed.Image) || !j.valid() {
-		return Journal{}, blocked
-	}
-	return j, nil
-}
-
 func edgeLock(dir string) (*os.File, error) {
 	info, e := os.Lstat(dir)
 	if e != nil || !info.IsDir() || info.Mode().Perm() != 0700 || info.Sys().(*syscall.Stat_t).Uid != 0 {
@@ -141,83 +115,8 @@ func edgeLock(dir string) (*os.File, error) {
 	return lock, nil
 }
 
-func timerOff(run runner) bool {
-	state := func(field string) string {
-		b, err := run("systemctl", "show", "--value", "-p", field, oldTimer)
-		if err != nil {
-			return ""
-		}
-		return strings.TrimSpace(string(b))
-	}
-	return state("ActiveState") == "inactive" && (state("UnitFileState") == "disabled" || state("LoadState") == "not-found")
-}
-
-func transferTimer(run runner) error {
-	restore := func(cause error) error {
-		_, err := run("systemctl", "enable", "--now", oldTimer, "kairos-upgrade-boot-check.service")
-		return errors.Join(cause, err)
-	}
-	if _, err := run("systemctl", "disable", "--now", oldTimer, "kairos-upgrade-boot-check.service"); err != nil {
-		return restore(err)
-	}
-	if !timerOff(run) {
-		return restore(blocked)
-	}
-	if _, err := run("systemctl", "enable", "--now", edgeTimer); err != nil {
-		if _, stop := run("systemctl", "disable", "--now", edgeTimer); stop != nil {
-			return errors.Join(err, stop)
-		}
-		return restore(err)
-	}
-	return nil
-}
-
-func (c edgeConfig) handoff(ctx context.Context, run runner, path string) error {
-	if _, e := time.LoadLocation(c.Timezone); e != nil || c.Timezone == "" {
-		return blocked
-	}
-	if _, e := time.Parse("15:04", c.Window); e != nil {
-		return blocked
-	}
-	if _, e := c.verify(ctx, c.Image); e != nil {
-		return e
-	}
-	if _, e := run("systemctl", "cat", edgeTimer, "platform-edge-update.service"); e != nil {
-		return e
-	}
-	old, e := edgeLock(oldDir)
-	if e != nil {
-		return e
-	}
-	defer old.Close()
-	host, e := os.Hostname()
-	if e != nil || readValue("/etc/sysconfig/kairos-upgrade") != "KAIROS_UPGRADE_PROFILE=ingress\nKAIROS_UPGRADE_HOST="+host {
-		return blocked
-	}
-	info, e := os.Lstat(oldDir + "/state.json")
-	if e != nil || !info.Mode().IsRegular() || info.Mode().Perm() != 0600 || info.Sys().(*syscall.Stat_t).Uid != 0 {
-		return blocked
-	}
-	b, e := observeSlot()
-	if e != nil {
-		return e
-	}
-	j, e := legacyBaseline([]byte(readValue(oldDir+"/state.json")), b)
-	if e != nil {
-		return e
-	}
-	if _, e = os.Lstat(path); os.IsNotExist(e) {
-		if e = j.Save(path); e != nil {
-			return e
-		}
-	} else if current, e := Load(path); e != nil || current != j {
-		return blocked
-	}
-	return transferTimer(run)
-}
-
 // EdgeUpdate owns only the standalone edge journal and never calls Kubernetes.
-func EdgeUpdate(ctx context.Context, mode string) error {
+func EdgeUpdate(ctx context.Context) error {
 	var c edgeConfig
 	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 ||
 		!strings.Contains("\n"+readValue("/etc/kairos-release")+"\n", "\nKAIROS_MODEL=\"generic\"\n") {
@@ -252,14 +151,8 @@ func EdgeUpdate(ctx context.Context, mode string) error {
 	if e = c.healthy(run); e != nil {
 		return e
 	}
-	if mode == "handoff" && c.Enabled {
-		return c.handoff(ctx, run, path)
-	}
-	if mode != "scheduled" || !timerOff(run) {
-		return blocked
-	}
 	j, e := Load(path)
-	if e != nil || !(edgeImage.MatchString(j.Installed.Image) || legacyEdgeImage.MatchString(j.Installed.Image)) {
+	if e != nil || !edgeImage.MatchString(j.Installed.Image) {
 		return blocked
 	}
 	if j.Pending != nil {
@@ -277,13 +170,7 @@ func EdgeUpdate(ctx context.Context, mode string) error {
 	if !c.inWindow(time.Now()) {
 		return nil
 	}
-	var target Release
-	if legacyEdgeImage.MatchString(j.Installed.Image) {
-		// The first transition must use exactly the replacement approved for handoff.
-		target, e = c.verify(ctx, c.Image)
-	} else {
-		target, e = discoverProfile(ctx, "kairos-edge.yml", edgeRepo, c.verify)
-	}
+	target, e := discoverProfile(ctx, "kairos-edge.yml", edgeRepo, c.verify)
 	if e != nil {
 		return e
 	}
@@ -293,7 +180,7 @@ func EdgeUpdate(ctx context.Context, mode string) error {
 	step := transition{
 		observe: observeSlot,
 		eligible: func(Release) error {
-			if !c.inWindow(time.Now()) || !timerOff(run) {
+			if !c.inWindow(time.Now()) {
 				return blocked
 			}
 			return c.healthy(run)
