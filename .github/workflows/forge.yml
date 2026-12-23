@@ -26,9 +26,9 @@ jobs:
     with:
       product: forge
       approve-v1: ${{ inputs.approve_v1 == true }}
-      # A merge that changes one of these paths releases a version.
+      # A merge that changes one of these paths releases a version. A new ci pin alone does not.
       shipped-paths: >-
-        [".github/workflows/forge.yml", "projects/forge", ":(exclude,glob)projects/forge/**/*_test.go",
+        ["projects/forge", ":(exclude,glob)projects/forge/**/*_test.go",
          ":(exclude,glob)projects/forge/**/*.md", ":(exclude)projects/forge/test", ":(exclude)projects/forge/config",
          ":(exclude)projects/forge/mise.toml", ":(exclude)projects/forge/mise.lock", ":(exclude)projects/forge/.gitignore"]
   image:
