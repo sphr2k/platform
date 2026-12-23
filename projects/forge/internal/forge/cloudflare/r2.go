@@ -179,6 +179,19 @@ func CoversR2(grants []R2Grant, requested R2Grant) bool {
 	return false
 }
 
+// CoveredR2Actions returns every action the grants allow on the whole requested path.
+func CoveredR2Actions(grants []R2Grant, bucket, prefix string) []string {
+	var actions []string
+	for _, g := range grants {
+		for _, action := range g.Actions {
+			if !slices.Contains(actions, action) && CoversR2(grants, R2Grant{bucket, prefix, []string{action}}) {
+				actions = append(actions, action)
+			}
+		}
+	}
+	return actions
+}
+
 type R2 struct {
 	accountID, accessKeyID, secretAccessKey string
 	now                                     func() time.Time
@@ -191,7 +204,8 @@ func NewR2(accountID, accessKeyID, secretAccessKey string) (*R2, error) {
 	return &R2{accountID: accountID, accessKeyID: accessKeyID, secretAccessKey: secretAccessKey, now: time.Now}, nil
 }
 
-type r2Credentials struct {
+// R2Credentials is one temporary session. All three values authenticate a request.
+type R2Credentials struct {
 	AccessKeyID     string    `json:"access_key_id"`
 	SecretAccessKey string    `json:"secret_access_key"`
 	SessionToken    string    `json:"session_token"`
@@ -250,7 +264,7 @@ func (r *R2) issue(requested R2Grant, ttl time.Duration) (any, error) {
 	mac.Write([]byte(input))
 	signed := input + "." + encode(mac.Sum(nil))
 	digest := sha256.Sum256([]byte(signed))
-	return r2Credentials{
+	return R2Credentials{
 		AccessKeyID:     r.accessKeyID,
 		SecretAccessKey: hex.EncodeToString(digest[:]),
 		SessionToken:    base64.StdEncoding.EncodeToString([]byte("jwt/" + signed)),

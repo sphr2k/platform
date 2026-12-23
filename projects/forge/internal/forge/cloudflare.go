@@ -18,7 +18,38 @@ import (
 const (
 	apiPath = "/v1/sts/cloudflare/token"
 	r2Path  = "/v1/sts/cloudflare/r2"
+	// r2ContainerPrefix precedes BUCKET/PREFIX/ in the endpoint that AWS SDKs load container credentials from.
+	// They send a GET with the bare identity token, keep only the path of the URL and refresh before expiry.
+	// https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html
+	r2ContainerPrefix = r2Path + "/"
+	// r2ContainerTTL lets running workloads survive a Forge outage. r2MaxTTL can lower it.
+	r2ContainerTTL = 12 * time.Hour
 )
+
+type containerCredentials struct {
+	AccessKeyID     string    `json:"AccessKeyId"`
+	SecretAccessKey string    `json:"SecretAccessKey"`
+	Token           string    `json:"Token"`
+	Expiration      time.Time `json:"Expiration"`
+}
+
+// containerRequest reads the only two parameters an SDK can send. Policy decides the actions.
+func containerRequest(r *http.Request, cfg *CloudflareConfig) (exchangeRequest, time.Duration) {
+	bucket, prefix, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, r2ContainerPrefix), "/")
+	return exchangeRequest{Account: cfg.Account, R2: &cloudflare.R2Grant{Bucket: bucket, Prefix: prefix}},
+		min(r2ContainerTTL, cfg.R2MaxTTL)
+}
+
+// r2Actions returns every action the principals may use on the requested path.
+func (a *Auth) r2Actions(ids []string, requested cloudflare.R2Grant) []string {
+	var grants []cloudflare.R2Grant
+	for _, g := range a.grants {
+		if g.Cloudflare != nil && g.Cloudflare.R2 != nil && contains(ids, g.Principal) {
+			grants = append(grants, g.Cloudflare.R2.Grants()...)
+		}
+	}
+	return cloudflare.CoveredR2Actions(grants, requested.Bucket, requested.Prefix)
+}
 
 type CloudflareConfig struct {
 	APIBoundary cloudflare.APIBoundary `yaml:"apiBoundary"`
@@ -245,10 +276,15 @@ func (a *Auth) coversCloudflare(ids []string, q exchangeRequest, ttl time.Durati
 func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) {
 	b := h.cf
 	usage := apiUsage
-	if r.URL.Path == r2Path {
+	container := strings.HasPrefix(r.URL.Path, r2ContainerPrefix)
+	method := http.MethodPost
+	if container {
+		method = http.MethodGet
+	}
+	if r.URL.Path == r2Path || container {
 		usage = r2Usage
 	}
-	if r.Method != http.MethodPost || b == nil || usage == apiUsage && b.api == nil || usage == r2Usage && b.r2 == nil {
+	if r.Method != method || b == nil || usage == apiUsage && b.api == nil || usage == r2Usage && b.r2 == nil {
 		errorJSON(w, 404, "invalid_request")
 		return
 	}
@@ -268,7 +304,11 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 		}
 		errorJSON(w, status, code)
 	}
-	raw, access, ok := credentialsFromHeader(r.Header)
+	header := r.Header
+	if vals := header.Values("Authorization"); container && len(vals) == 1 {
+		header = http.Header{"Authorization": {"Bearer " + vals[0]}}
+	}
+	raw, access, ok := credentialsFromHeader(header)
 	if !ok {
 		fail(401, "invalid_identity")
 		return
@@ -279,7 +319,13 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 		defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
 	}
 	var q exchangeRequest
-	ttl, valid := q.decode(w, r, h.auth.cloudflare, usage)
+	var ttl time.Duration
+	valid := true
+	if container {
+		q, ttl = containerRequest(r, h.auth.cloudflare)
+	} else {
+		ttl, valid = q.decode(w, r, h.auth.cloudflare, usage)
+	}
 	if !valid {
 		fail(400, "invalid_request")
 		return
@@ -292,6 +338,9 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 	ids = h.auth.PrincipalIDs(ctx, ident)
 	ctx, expire := context.WithDeadline(ctx, ident.Expires)
 	defer expire()
+	if container {
+		q.R2.Actions = h.auth.r2Actions(ids, *q.R2)
+	}
 	if !h.auth.coversCloudflare(ids, q, ttl) {
 		fail(403, "permission_denied")
 		return
@@ -329,6 +378,9 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 	if err != nil || issued == nil {
 		fail(502, "cloudflare_upstream_error")
 		return
+	}
+	if c, ok := issued.(cloudflare.R2Credentials); ok && container {
+		issued = containerCredentials{c.AccessKeyID, c.SecretAccessKey, c.SessionToken, c.ExpiresAt}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if json.NewEncoder(w).Encode(issued) == nil {
