@@ -1,0 +1,169 @@
+name: platform
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - .github/workflows/platform.yml
+      - projects/platform/**
+  # No path filter: the plan decides whether this product needs a release, and finishes an interrupted one.
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      approve_v1:
+        description: Release v1.0.0
+        type: boolean
+        default: false
+concurrency:
+  group: platform-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions: {}
+jobs:
+  plan:
+    permissions:
+      contents: write
+    uses: sphr2k/ci/.github/workflows/release-plan.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      product: platform
+      approve-v1: ${{ inputs.approve_v1 == true }}
+      # A merge that changes one of these paths releases a version.
+      shipped-paths: >-
+        [".github/workflows/platform.yml", "projects/platform", ":(exclude,glob)projects/platform/**/*_test.go",
+         ":(exclude,glob)projects/platform/**/*.md", ":(exclude)projects/platform/.golangci.yml"]
+
+  # Pull requests check and build only what they affect.
+  changes:
+    if: github.event_name == 'pull_request'
+    permissions:
+      contents: read
+    uses: sphr2k/ci/.github/workflows/go-affected.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      directory: projects/platform
+      products: >-
+        [{"name":"platformctl","target":"./cmd/platformctl",
+          "platforms":["linux/amd64","linux/arm64","darwin/amd64","darwin/arm64"],
+          "inputs":[".github/workflows/platform.yml","projects/platform/.golangci.yml"]},
+         {"name":"platform-operator","kind":"image","target":"./cmd/platform-operator",
+          "platforms":["linux/amd64","linux/arm64"],
+          "inputs":[".github/workflows/platform.yml"]},
+         {"name":"platform-agent","kind":"image","target":"./cmd/platform-agent",
+          "platforms":["linux/amd64","linux/arm64"],
+          "inputs":[".github/workflows/platform.yml"]}]
+  checks:
+    needs: changes
+    # The CLI workflow already runs the module checks.
+    if: needs.changes.outputs.check != '[]' && !contains(fromJSON(needs.changes.outputs.build), 'platformctl')
+    permissions:
+      contents: read
+    uses: sphr2k/ci/.github/workflows/go-check.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      directory: projects/platform
+
+  # A release builds CLI, operator and agent from one commit and checks the module once.
+  proof:
+    needs: plan
+    if: needs.plan.outputs.mode == 'build'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go-module-proof.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      directory: projects/platform
+  # Build and smoke-test beside the proof; only the cli call below waits for it.
+  cli-build:
+    needs: plan
+    if: needs.plan.outputs.mode == 'build'
+    # GitHub checks every job of the called workflow against these, also skipped ones.
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      binary: platformctl
+      directory: projects/platform
+      target: ./cmd/platformctl
+      build-only: true
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+  cli:
+    needs: [plan, changes, proof, cli-build]
+    if: >-
+      !cancelled() &&
+      ((needs.changes.result == 'success' && contains(fromJSON(needs.changes.outputs.build), 'platformctl')) ||
+       (needs.proof.result == 'success' && needs.cli-build.result == 'success'))
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go-cli.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      binary: platformctl
+      directory: projects/platform
+      target: ./cmd/platformctl
+      archives-id: ${{ needs.cli-build.outputs.archives-id }}
+      require-source-check-proof: ${{ github.event_name != 'pull_request' }}
+      source-check-proof: ${{ needs.proof.outputs.proof }}
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+  operator:
+    needs: [plan, proof]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      directory: projects/platform
+      target: ./cmd/platform-operator
+      image-name: platform-operator
+      require-source-check-proof: true
+      source-check-proof: ${{ needs.proof.outputs.proof }}
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+  agent:
+    needs: [plan, proof]
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      directory: projects/platform
+      target: ./cmd/platform-agent
+      image-name: platform-agent
+      require-source-check-proof: true
+      source-check-proof: ${{ needs.proof.outputs.proof }}
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+  release:
+    needs: [plan, cli, operator, agent]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.mode == 'recover' ||
+       (needs.plan.outputs.mode == 'build' && needs.cli.result == 'success' &&
+        needs.operator.result == 'success' && needs.agent.result == 'success'))
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/release-finalize.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      binary: platformctl
+      product: platform
+      artifacts: cli
+      cli-image: ${{ needs.cli.outputs.candidate-image }}
+      cli-digest: ${{ needs.cli.outputs.candidate-digest }}
+      images: >-
+        {"platform-operator":"${{ needs.operator.outputs.candidate-digest }}",
+         "platform-agent":"${{ needs.agent.outputs.candidate-digest }}"}
+      version: ${{ needs.plan.outputs.version }}
+      release-id: ${{ needs.plan.outputs.release-id }}
+      previous-version: ${{ needs.plan.outputs.previous-version }}
+      breaking: ${{ needs.plan.outputs.breaking }}
+      notes: ${{ needs.plan.outputs.notes }}

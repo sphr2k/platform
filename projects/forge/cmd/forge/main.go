@@ -2,12 +2,13 @@ package main
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 	"log/slog"
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime/debug"
+	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -16,15 +17,23 @@ import (
 	"github.com/sphr2k/forge/internal/forge/githubapp"
 )
 
+// Set by release builds.
+var (
+	version        = "dev"
+	sourceRevision = "unknown"
+)
+
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		info, ok := debug.ReadBuildInfo()
-		if !ok {
-			os.Exit(1)
-		}
-		fmt.Println("forge", info.Main.Version, info.GoVersion)
+		fmt.Println("forge", version, runtime.Version())
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == "--build-info" {
+		_ = json.NewEncoder(os.Stdout).Encode(map[string]string{
+			"name": "forge", "version": version, "sourceRevision": sourceRevision,
+		})
 		return
 	}
 	if len(os.Args) > 1 {
@@ -36,7 +45,7 @@ func main() {
 			logger.Info("policy validated", "file", os.Args[2])
 			return
 		}
-		fmt.Fprintln(os.Stderr, "usage: forge [--version | validate <policy-file>]")
+		fmt.Fprintln(os.Stderr, "usage: forge [--version | --build-info | validate <policy-file>]")
 		os.Exit(2)
 	}
 	ctx, cancel := signal.NotifyContext(context.Background(), syscall.SIGTERM, syscall.SIGINT)

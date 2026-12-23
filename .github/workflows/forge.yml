@@ -1,27 +1,71 @@
-name: Forge source checks
+name: forge
 on:
   pull_request:
+    types: [opened, synchronize, reopened, edited]
     paths:
-      - projects/forge/**
       - .github/workflows/forge.yml
+      - projects/forge/**
+  # No path filter: the plan decides whether this product needs a release, and finishes an interrupted one.
   push:
     branches: [main]
-    paths:
-      - projects/forge/**
-      - .github/workflows/forge.yml
+  workflow_dispatch:
+    inputs:
+      approve_v1:
+        description: Release v1.0.0
+        type: boolean
+        default: false
 concurrency:
-  group: forge-caller-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: true
+  group: forge-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 permissions: {}
 jobs:
-  check:
+  plan:
+    permissions:
+      contents: write
+    uses: sphr2k/ci/.github/workflows/release-plan.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      product: forge
+      approve-v1: ${{ inputs.approve_v1 == true }}
+      # A merge that changes one of these paths releases a version.
+      shipped-paths: >-
+        [".github/workflows/forge.yml", "projects/forge", ":(exclude,glob)projects/forge/**/*_test.go",
+         ":(exclude,glob)projects/forge/**/*.md", ":(exclude)projects/forge/test", ":(exclude)projects/forge/config",
+         ":(exclude)projects/forge/mise.toml", ":(exclude)projects/forge/mise.lock", ":(exclude)projects/forge/.gitignore"]
+  image:
+    needs: plan
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (github.event_name == 'pull_request' || needs.plan.outputs.mode == 'build')
     permissions:
       contents: read
       packages: write
       id-token: write
-      attestations: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@18233fbd89e151e6567efc6b57c570d433aec9fd
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
     with:
       directory: projects/forge
       target: ./cmd/forge
       image-name: forge
+      coordinated-release: true
+      verify-in-finalizer: true
+      version: ${{ needs.plan.outputs.version }}
+  release:
+    needs: [plan, image]
+    if: >-
+      !cancelled() && needs.plan.result == 'success' &&
+      (needs.plan.outputs.mode == 'recover' ||
+       (needs.plan.outputs.mode == 'build' && needs.image.result == 'success'))
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/release-finalize.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    with:
+      binary: forge
+      product: forge
+      artifacts: ''
+      images: '{"forge":"${{ needs.image.outputs.candidate-digest }}"}'
+      version: ${{ needs.plan.outputs.version }}
+      release-id: ${{ needs.plan.outputs.release-id }}
+      previous-version: ${{ needs.plan.outputs.previous-version }}
+      breaking: ${{ needs.plan.outputs.breaking }}
+      notes: ${{ needs.plan.outputs.notes }}
