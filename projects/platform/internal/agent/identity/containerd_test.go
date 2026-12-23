@@ -23,15 +23,17 @@ func TestCRIBinding(t *testing.T) {
 	index := put(`{"schemaVersion":2,"manifests":[` + item + `]}`)
 	duplicate := put(`{"schemaVersion":2,"manifests":[` + item + "," + item + `]}`)
 	for _, root := range []string{manifest, index} {
-		if err := bind(root, config, "arm64", read); err != nil {
+		if _, err := bind(root, config, "arm64", read); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if bind(index, put("other"), "arm64", read) == nil || bind(index, config, "amd64", read) == nil || bind(duplicate, config, "arm64", read) == nil {
-		t.Fatal("unbound identity")
+	for name, args := range map[string][3]string{"config": {index, put("other"), "arm64"}, "platform": {index, config, "amd64"}, "duplicate": {duplicate, config, "arm64"}} {
+		if _, err := bind(args[0], args[1], args[2], read); err == nil {
+			t.Fatal("unbound identity", name)
+		}
 	}
 	objects[manifest] = []byte("tampered")
-	if bind(index, config, "arm64", read) == nil {
+	if _, err := bind(index, config, "arm64", read); err == nil {
 		t.Fatal("corrupt content")
 	}
 	raw := fmt.Sprintf(`{"Version":"v1","Metadata":{"ID":"abc","Config":{"image":{"image":"docker.io/library/busybox:1.37"}},"ImageRef":%q}}`, config)

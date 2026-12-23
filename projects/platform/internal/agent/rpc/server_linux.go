@@ -14,13 +14,32 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sphr2k/platform/projects/platform/internal/agent/peer"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
-type authorized struct{}
+type caller struct{}
 
-// Serve answers connections that authorize accepts and rejects all others.
-func Serve(ctx context.Context, l net.Listener, authorize func(net.Conn) error, status protocol.Status, path string, connected func() bool) error {
+// ErrInstalled ends Serve so that systemd starts the installed agent.
+var ErrInstalled = errors.New("agent update installed, restarting")
+
+// only passes requests of one container on. Each endpoint has a single caller.
+func only(want peer.Container, next func(http.ResponseWriter, *http.Request, peer.Caller)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		c, _ := r.Context().Value(caller{}).(peer.Caller)
+		if c.Container != want {
+			log.Printf("container %s/%s may not call %s", c.Namespace, c.Name, r.URL.Path)
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+		next(w, r, c)
+	}
+}
+
+// Serve answers the containers that identify names. install puts the agent from
+// the image of the given container in place and reports whether it differs from
+// the running one.
+func Serve(ctx context.Context, l net.Listener, identify func(net.Conn) (peer.Caller, error), install func(context.Context, string) (bool, error), status protocol.Status, path string, connected func() bool) error {
 	defer l.Close()
 	cached, err := imageguard.Load(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -37,20 +56,12 @@ func Serve(ctx context.Context, l net.Listener, authorize func(net.Conn) error, 
 		_ = json.NewEncoder(w).Encode(status)
 	}
 	mux := http.NewServeMux()
-	mux.HandleFunc("GET "+protocol.StatusPath, func(w http.ResponseWriter, r *http.Request) {
-		if r.Context().Value(authorized{}) != true {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
+	mux.HandleFunc("GET "+protocol.StatusPath, only(peer.Operator, func(w http.ResponseWriter, _ *http.Request, _ peer.Caller) {
 		mu.Lock()
 		defer mu.Unlock()
 		respond(w)
-	})
-	mux.HandleFunc("PUT "+protocol.PolicyPath, func(w http.ResponseWriter, r *http.Request) {
-		if r.Context().Value(authorized{}) != true {
-			http.Error(w, "forbidden", http.StatusForbidden)
-			return
-		}
+	}))
+	mux.HandleFunc("PUT "+protocol.PolicyPath, only(peer.Operator, func(w http.ResponseWriter, r *http.Request, _ peer.Caller) {
 		var s imageguard.Snapshot
 		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
 		dec.DisallowUnknownFields()
@@ -67,18 +78,55 @@ func Serve(ctx context.Context, l net.Listener, authorize func(net.Conn) error, 
 		status.Cached = s.Revision
 		status.Mode = s.Spec.Mode
 		respond(w)
-	})
+	}))
+	var installMu sync.Mutex
+	installed := make(chan struct{}, 1)
+	mux.HandleFunc("POST "+protocol.InstallPath, only(peer.Installer, func(w http.ResponseWriter, r *http.Request, c peer.Caller) {
+		// The answer stays open until the agent restarts.
+		conn := http.NewResponseController(w)
+		if errors.Join(conn.SetReadDeadline(time.Time{}), conn.SetWriteDeadline(time.Time{})) != nil {
+			http.Error(w, "cannot hold connection", http.StatusInternalServerError)
+			return
+		}
+		installMu.Lock()
+		updated, err := install(r.Context(), c.ID)
+		installMu.Unlock()
+		if err != nil {
+			log.Printf("rejected agent update from container %s: %v", c.ID, err)
+			http.Error(w, err.Error(), http.StatusUnprocessableEntity)
+			return
+		}
+		if updated {
+			_, _ = io.WriteString(w, "installing\n")
+			_ = conn.Flush()
+			select {
+			case installed <- struct{}{}:
+			default:
+			}
+			return
+		}
+		_, _ = io.WriteString(w, "current\n")
+		_ = conn.Flush()
+		<-r.Context().Done()
+	}))
 	srv := &http.Server{Handler: mux, ReadTimeout: 5 * time.Second, WriteTimeout: 5 * time.Second, IdleTimeout: 10 * time.Second, MaxHeaderBytes: 8192,
 		ConnContext: func(ctx context.Context, c net.Conn) context.Context {
-			err := authorize(c)
+			got, err := identify(c)
 			if err != nil {
 				log.Printf("rejected agent call: %v", err)
 			}
-			return context.WithValue(ctx, authorized{}, err == nil)
+			return context.WithValue(ctx, caller{}, got)
 		}}
 	stop := context.AfterFunc(ctx, func() { _ = srv.Close() })
 	defer stop()
-	err = srv.Serve(l)
+	served := make(chan error, 1)
+	go func() { served <- srv.Serve(l) }()
+	select {
+	case <-installed:
+		_ = srv.Close()
+		return ErrInstalled
+	case err = <-served:
+	}
 	if errors.Is(err, http.ErrServerClosed) && ctx.Err() != nil {
 		return nil
 	}

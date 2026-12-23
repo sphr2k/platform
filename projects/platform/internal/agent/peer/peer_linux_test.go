@@ -9,31 +9,34 @@ import (
 
 const pod = "0::/kubepods.slice/kubepods-burstable.slice/kubepods-burstable-pod9044.slice/"
 
-func TestAuthorize(t *testing.T) {
+func TestIdentify(t *testing.T) {
 	var r Registry
 	r.Replace(map[string]Container{"stale": Operator})
 	r.Replace(map[string]Container{"other": {Namespace: "default", Name: "operator"}, "sidecar": {Namespace: "platform-operator", Name: "proxy"}})
 	r.Add("op", Operator)
+	r.Add("in", Installer)
 	r.Add("gone", Operator)
 	r.Remove("gone")
 	for name, test := range map[string]struct {
 		cgroup string
-		ok     bool
+		want   Caller
 	}{
-		"operator":         {pod + "cri-containerd-op.scope\n", true},
-		"operator child":   {pod + "cri-containerd-op.scope/init\n", true},
-		"other namespace":  {pod + "cri-containerd-other.scope\n", false},
-		"other container":  {pod + "cri-containerd-sidecar.scope\n", false},
-		"removed":          {pod + "cri-containerd-gone.scope\n", false},
-		"before replace":   {pod + "cri-containerd-stale.scope\n", false},
-		"nested imitation": {pod + "cri-containerd-other.scope/cri-containerd-op.scope\n", false},
-		"host service":     {"0::/system.slice/cri-containerd-op.scope\n", false},
-		"pod slice only":   {pod + "\n", false},
-		"empty":            {"", false},
+		"operator":         {pod + "cri-containerd-op.scope\n", Caller{"op", Operator}},
+		"operator child":   {pod + "cri-containerd-op.scope/init\n", Caller{"op", Operator}},
+		"installer":        {pod + "cri-containerd-in.scope\n", Caller{"in", Installer}},
+		"other namespace":  {pod + "cri-containerd-other.scope\n", Caller{"other", Container{"default", "operator"}}},
+		"other container":  {pod + "cri-containerd-sidecar.scope\n", Caller{"sidecar", Container{"platform-operator", "proxy"}}},
+		"removed":          {pod + "cri-containerd-gone.scope\n", Caller{}},
+		"before replace":   {pod + "cri-containerd-stale.scope\n", Caller{}},
+		"nested imitation": {pod + "cri-containerd-other.scope/cri-containerd-op.scope\n", Caller{"other", Container{"default", "operator"}}},
+		"host service":     {"0::/system.slice/cri-containerd-op.scope\n", Caller{}},
+		"pod slice only":   {pod + "\n", Caller{}},
+		"empty":            {"", Caller{}},
 	} {
 		t.Run(name, func(t *testing.T) {
-			if err := r.authorize(test.cgroup); (err == nil) != test.ok {
-				t.Fatalf("authorize: %v", err)
+			got, err := r.identify(test.cgroup)
+			if got != test.want || (err == nil) != (test.want != Caller{}) {
+				t.Fatalf("identify: %+v, %v", got, err)
 			}
 		})
 	}

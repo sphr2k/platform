@@ -22,12 +22,19 @@ import (
 	"oras.land/oras-go/v2/registry"
 )
 
+const maxManifest = 8 << 20
+
 const extension = "io.cri-containerd.container.metadata"
 
 var digestPattern = regexp.MustCompile("^sha256:[a-f0-9]{64}$")
 var mismatch = errors.New("container image identity mismatch")
 
-type Image struct{ Repository, Digest, ConfigDigest string }
+type Image struct {
+	Repository, Digest, ConfigDigest string
+
+	// layers of the platform manifest that Resolve bound to Digest.
+	layers []v1.Descriptor
+}
 
 // Resolve requires the container ID supplied by the runtime. Never select the
 // first alias returned by CRI ImageStatus or accept pod annotations as identity.
@@ -50,31 +57,56 @@ func Resolve(ctx context.Context, conn grpc.ClientConnInterface, id string) (Ima
 	if !digestPattern.MatchString(digest) || (strings.Contains(c.GetImage(), "@") && source.Reference != digest) {
 		return Image{}, mismatch
 	}
-	client := content.NewContentClient(conn)
-	err = bind(digest, config, runtime.GOARCH, func(key string) ([]byte, error) {
-		stream, err := client.Read(ctx, &content.ReadContentRequest{Digest: key})
+	layers, err := bind(digest, config, runtime.GOARCH, func(key string) ([]byte, error) {
+		blob, err := open(ctx, conn, key)
 		if err != nil {
 			return nil, err
 		}
-		var data []byte
-		for {
-			part, e := stream.Recv()
-			if errors.Is(e, io.EOF) {
-				return data, nil
-			}
-			if e != nil {
-				return nil, e
-			}
-			if part.GetOffset() != int64(len(data)) || len(data)+len(part.GetData()) > 8<<20 {
-				return nil, mismatch
-			}
-			data = append(data, part.GetData()...)
+		data, err := io.ReadAll(io.LimitReader(blob, maxManifest+1))
+		if err != nil {
+			return nil, err
 		}
+		if len(data) > maxManifest {
+			return nil, mismatch
+		}
+		return data, nil
 	})
 	if err != nil {
 		return Image{}, err
 	}
-	return Image{Repository: source.Registry + "/" + source.Repository, Digest: digest, ConfigDigest: config}, nil
+	return Image{Repository: source.Registry + "/" + source.Repository, Digest: digest, ConfigDigest: config, layers: layers}, nil
+}
+
+// blob streams one object from the containerd content store.
+type blob struct {
+	stream content.Content_ReadClient
+	offset int64
+	rest   []byte
+}
+
+func open(ctx context.Context, conn grpc.ClientConnInterface, digest string) (*blob, error) {
+	stream, err := content.NewContentClient(conn).Read(ctx, &content.ReadContentRequest{Digest: digest})
+	if err != nil {
+		return nil, err
+	}
+	return &blob{stream: stream}, nil
+}
+
+func (b *blob) Read(p []byte) (int, error) {
+	for len(b.rest) == 0 {
+		part, err := b.stream.Recv()
+		if err != nil {
+			return 0, err
+		}
+		if part.GetOffset() != b.offset {
+			return 0, mismatch
+		}
+		b.rest = part.GetData()
+		b.offset += int64(len(b.rest))
+	}
+	n := copy(p, b.rest)
+	b.rest = b.rest[n:]
+	return n, nil
 }
 
 func record(c *containers.Container, id, root string) (registry.Reference, string, error) {
@@ -119,46 +151,48 @@ func record(c *containers.Container, id, root string) (registry.Reference, strin
 }
 
 // Verify index -> platform manifest -> immutable CRI config. A moved tag is
-// insufficient even if its new target carries a valid signature.
-func bind(root, config, arch string, read func(string) ([]byte, error)) error {
+// insufficient even if its new target carries a valid signature. It returns the
+// layers of the platform manifest.
+func bind(root, config, arch string, read func(string) ([]byte, error)) ([]v1.Descriptor, error) {
 	for depth := 0; depth < 2; depth++ {
 		if !digestPattern.MatchString(root) || !digestPattern.MatchString(config) {
-			return mismatch
+			return nil, mismatch
 		}
 		data, err := read(root)
 		if err != nil {
-			return err
+			return nil, err
 		}
 		if fmt.Sprintf("sha256:%x", sha256.Sum256(data)) != root {
-			return mismatch
+			return nil, mismatch
 		}
 		var doc struct {
 			SchemaVersion int
 			Config        v1.Descriptor
+			Layers        []v1.Descriptor
 			Manifests     []v1.Descriptor
 		}
 		if json.Unmarshal(data, &doc) != nil || doc.SchemaVersion != 2 {
-			return mismatch
+			return nil, mismatch
 		}
 		if len(doc.Manifests) == 0 {
 			if doc.Config.Digest.String() != config {
-				return mismatch
+				return nil, mismatch
 			}
-			return nil
+			return doc.Layers, nil
 		}
 		if doc.Config.Digest != "" {
-			return mismatch
+			return nil, mismatch
 		}
 		var selected string
 		for _, m := range doc.Manifests {
 			if m.Platform != nil && m.Platform.OS == "linux" && m.Platform.Architecture == arch {
 				if selected != "" {
-					return mismatch
+					return nil, mismatch
 				}
 				selected = m.Digest.String()
 			}
 		}
 		root = selected
 	}
-	return mismatch
+	return nil, mismatch
 }

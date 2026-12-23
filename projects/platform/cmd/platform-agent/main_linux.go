@@ -42,11 +42,17 @@ func main() {
 		}
 		return
 	}
+	if len(os.Args) == 2 && os.Args[1] == "install" {
+		log.Fatal(protocol.Install(context.Background(), protocol.Socket, os.Stdout))
+	}
 	enableNRI := flag.Bool("imageguard-nri", false, "register ImageGuard on the local NRI socket")
 	gid := flag.Uint64("operator-gid", 0, "non-root GID that may open the agent socket")
 	flag.Parse()
 	if os.Geteuid() != 0 || *gid == 0 || *gid >= 1<<31 {
 		log.Fatal("require root and a valid non-root operator GID")
+	}
+	if err := startNext(); err != nil {
+		log.Printf("staying on this agent: %v", err)
 	}
 	data, err := os.ReadFile("/proc/sys/kernel/random/boot_id")
 	if err != nil {
@@ -59,7 +65,7 @@ func main() {
 	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer cancel()
 	var connected atomic.Bool
-	// Without the NRI plugin the registry stays empty and rejects every caller.
+	// Without the NRI plugin the registry stays empty and identifies no caller.
 	var peers peer.Registry
 	if *enableNRI {
 		exe, e := os.Executable()
@@ -79,7 +85,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, peers.Authorize, protocol.Status{BootID: id}, policyPath, connected.Load); err != nil {
+	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id}, policyPath, connected.Load); err != nil {
 		log.Fatal(err)
 	}
 }
