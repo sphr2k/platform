@@ -2,6 +2,7 @@ package observer
 
 import (
 	"context"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -17,24 +18,28 @@ func TestAgentVersionWarnsOnLastingDifference(t *testing.T) {
 	synctest.Test(t, func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		version, warnings := "v1", 0
-		c := &AgentVersion{Node: "worker", Want: "v2", Warn: func(string) { warnings++ },
-			Observe: func(context.Context) (protocol.Status, error) { return protocol.Status{Version: version}, nil }}
+		var version atomic.Value
+		var warnings atomic.Int32
+		version.Store("v1")
+		c := &AgentVersion{Node: "worker", Want: "v2", Warn: func(string) { warnings.Add(1) },
+			Observe: func(context.Context) (protocol.Status, error) {
+				return protocol.Status{Version: version.Load().(string)}, nil
+			}}
 		go func() { _ = c.Run(ctx, nil, zap.NewNop()) }()
 		time.Sleep(versionGrace - time.Second)
 		synctest.Wait()
-		if warnings != 0 {
+		if warnings.Load() != 0 {
 			t.Fatal("warned during a normal update")
 		}
 		time.Sleep(2 * time.Second)
 		synctest.Wait()
-		if warnings != 1 {
-			t.Fatalf("%d warnings after the grace period", warnings)
+		if n := warnings.Load(); n != 1 {
+			t.Fatalf("%d warnings after the grace period", n)
 		}
-		version = "v2"
+		version.Store("v2")
 		time.Sleep(2 * versionGrace)
 		synctest.Wait()
-		if warnings != 1 {
+		if warnings.Load() != 1 {
 			t.Fatal("warned after convergence")
 		}
 	})
