@@ -22,7 +22,7 @@ jobs:
   plan:
     permissions:
       contents: write
-    uses: sphr2k/ci/.github/workflows/release-plan.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    uses: sphr2k/ci/.github/workflows/release-plan.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       product: forge
       approve-v1: ${{ inputs.approve_v1 == true }}
@@ -40,7 +40,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go-oci.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    uses: sphr2k/ci/.github/workflows/go-oci.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       directory: projects/forge
       target: ./cmd/forge
@@ -58,7 +58,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/release-finalize.yml@f1b785bfd471eb9a50c2fcfb7b44f68e6e8f3a31
+    uses: sphr2k/ci/.github/workflows/release-finalize.yml@940e3629f6ac4a94065e127f8a8b48cb44e79b5a
     with:
       binary: forge
       product: forge
