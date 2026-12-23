@@ -21,8 +21,18 @@ type Container struct {
 	Name      string
 }
 
-// Operator is the only container that may call the agent.
-var Operator = Container{Namespace: "platform-operator", Name: "operator"}
+// Operator reads the status and delivers the policy. Installer only asks for an
+// agent update.
+var (
+	Operator  = Container{Namespace: "platform-operator", Name: "operator"}
+	Installer = Container{Namespace: "platform-operator", Name: "agent-installer"}
+)
+
+// Caller is a known container and its runtime ID.
+type Caller struct {
+	ID string
+	Container
+}
 
 // Registry maps runtime container IDs to their identity.
 type Registry struct {
@@ -62,28 +72,25 @@ func (r *Registry) Get(id string) (Container, bool) {
 	return c, ok
 }
 
-// Authorize accepts a connection opened by a process in the operator container.
-func (r *Registry) Authorize(c net.Conn) error {
+// Identify names the container whose process opened the connection.
+func (r *Registry) Identify(c net.Conn) (Caller, error) {
 	cgroup, err := peerCgroup(c)
 	if err != nil {
-		return err
+		return Caller{}, err
 	}
-	return r.authorize(cgroup)
+	return r.identify(cgroup)
 }
 
-func (r *Registry) authorize(cgroup string) error {
+func (r *Registry) identify(cgroup string) (Caller, error) {
 	id, err := containerID(cgroup)
 	if err != nil {
-		return err
+		return Caller{}, err
 	}
 	got, ok := r.Get(id)
 	if !ok {
-		return fmt.Errorf("unknown container %s", id)
+		return Caller{}, fmt.Errorf("unknown container %s", id)
 	}
-	if got != Operator {
-		return fmt.Errorf("container %s/%s may not call the agent", got.Namespace, got.Name)
-	}
-	return nil
+	return Caller{ID: id, Container: got}, nil
 }
 
 // peerCgroup returns the cgroup file of the process that opened the connection.

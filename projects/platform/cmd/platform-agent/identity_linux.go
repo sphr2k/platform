@@ -26,10 +26,29 @@ func inspectIdentity(id string, audit bool) error {
 	}
 	return inspectWithPolicy(id, snapshot, os.Stdout)
 }
+func containerd() (*grpc.ClientConn, error) {
+	return grpc.NewClient("unix:///run/k3s/containerd/containerd.sock", grpc.WithTransportCredentials(insecure.NewCredentials()))
+}
+
+// check verifies an image against the policy and prefers the cached evidence.
+func check(ctx context.Context, snapshot imageguard.Snapshot, img identity.Image) (string, error) {
+	policy, err := imageguard.Compile(snapshot.Spec)
+	if err != nil {
+		return "", err
+	}
+	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
+	defer cancel()
+	verifier, err := verify.New(ctx, "/var/lib/rancher/platform-agent/trust")
+	if err != nil {
+		return "", err
+	}
+	return verifier.CheckCached(ctx, policy, img.Repository, img.Digest)
+}
+
 func inspectWithPolicy(id string, snapshot imageguard.Snapshot, out io.Writer) error {
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
-	conn, err := grpc.NewClient("unix:///run/k3s/containerd/containerd.sock", grpc.WithTransportCredentials(insecure.NewCredentials()))
+	conn, err := containerd()
 	if err != nil {
 		return err
 	}
@@ -41,17 +60,7 @@ func inspectWithPolicy(id string, snapshot imageguard.Snapshot, out io.Writer) e
 	if snapshot.UID == "" {
 		return json.NewEncoder(out).Encode(img)
 	}
-	policy, err := imageguard.Compile(snapshot.Spec)
-	if err != nil {
-		return err
-	}
-	auditCtx, stop := context.WithTimeout(context.Background(), 45*time.Second)
-	defer stop()
-	verifier, err := verify.New(auditCtx, "/var/lib/rancher/platform-agent/trust")
-	if err != nil {
-		return err
-	}
-	decision, err := verifier.CheckCached(auditCtx, policy, img.Repository, img.Digest)
+	decision, err := check(context.Background(), snapshot, img)
 	if err != nil {
 		return err
 	}
