@@ -127,7 +127,7 @@ func EdgeCommand(load func() (Inventory, error), root *string, timeout *time.Dur
 	}}
 	if apply {
 		c.Short = "Reconcile the dedicated OCI ingress host"
-		c.Flags().StringVar(&tools, "tools-dir", "", "Optional verified tools for the edge updater handoff")
+		c.Flags().StringVar(&tools, "tools-dir", "", "Optional verified tools for the edge updater")
 	}
 	return c
 }
