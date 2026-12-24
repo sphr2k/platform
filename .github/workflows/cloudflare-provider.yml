@@ -1,0 +1,26 @@
+name: cloudflare-provider
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - .github/workflows/cloudflare-provider.yml
+      - projects/cloudflare-provider/**
+  # No path filter: the plan decides whether this product needs a release, and finishes an interrupted one.
+  push:
+    branches: [main]
+  workflow_dispatch:
+concurrency:
+  group: cloudflare-provider-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions: {}
+jobs:
+  provider:
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go.yml@aa3eb6c75ab09d254c6f8e1d761e0ea5fb4f61fb
+    with:
+      directory: projects/cloudflare-provider
+      product: cloudflare-provider
+      provider: cloudflare
