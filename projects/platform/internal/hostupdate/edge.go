@@ -134,7 +134,7 @@ func (c edgeConfig) valid(arch string) bool {
 	if !ok || !nodeName.MatchString(c.Name) || c.Model != "generic" || c.Architecture != arch || arch != host.arch {
 		return false
 	}
-	if host == edgeHost {
+	if host.variant == edgeHost.variant {
 		return interfaceName.MatchString(c.WireguardInterface) && serviceName.MatchString(c.IngressService)
 	}
 	return c.WireguardInterface == "" && c.IngressService == ""

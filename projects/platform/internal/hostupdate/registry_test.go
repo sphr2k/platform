@@ -27,7 +27,7 @@ func buildClaims() evidence.Claims {
 func TestVerifiedClaims(t *testing.T) {
 	c := buildClaims()
 	ref := c.Subjects[0].Name + "@sha256:" + c.Subjects[0].SHA256
-	build, err := accept(c, releaseWorkflow, buildType, ciRevision)
+	build, err := accept(c, releaseWorkflow, buildType, clusterHosts.revisions)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -70,7 +70,7 @@ func TestRulesRejectClaims(t *testing.T) {
 	} {
 		c := buildClaims()
 		change(&c)
-		if _, err := accept(c, releaseWorkflow, buildType, ciRevision); err == nil {
+		if _, err := accept(c, releaseWorkflow, buildType, clusterHosts.revisions); err == nil {
 			t.Error("accepted", name)
 		}
 	}
