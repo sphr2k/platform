@@ -8,8 +8,7 @@ ConditionPathExists=!/var/lib/incus
 [Service]
 Type=oneshot
 EnvironmentFile=/etc/platform-update.env
-Environment=PATH=/usr/lib/platform-update:/usr/bin:/bin
-ExecStart=/usr/lib/platform-update/platformctl host verify-update ${KAIROS_IMAGE}
+ExecStart=/usr/lib/platform-agent verify-update ${KAIROS_IMAGE}
 TimeoutStartSec=150
 DynamicUser=yes
 PrivateTmp=yes

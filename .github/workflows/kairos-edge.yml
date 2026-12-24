@@ -3,14 +3,12 @@ on:
   pull_request:
     paths:
       - projects/kairos/edge/**
-      - projects/kairos/install-verifiers
       - projects/kairos/docker-bake.hcl
       - .github/workflows/kairos-edge.yml
   push:
     branches: [main]
     paths:
       - projects/kairos/edge/**
-      - projects/kairos/install-verifiers
       - projects/kairos/docker-bake.hcl
       - .github/workflows/kairos-edge.yml
   workflow_dispatch:

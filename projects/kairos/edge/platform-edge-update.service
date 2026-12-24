@@ -10,6 +10,6 @@ ConditionPathExists=!/run/cos/live_mode
 [Service]
 Type=oneshot
 UMask=0077
-Environment=PATH=/usr/lib/platform-update:/usr/sbin:/usr/bin:/sbin:/bin
-ExecStart=/usr/lib/platform-update/platformctl host edge-update scheduled --timeout 50m
+Environment=PATH=/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/lib/platform-agent edge-update
 TimeoutStartSec=52min
