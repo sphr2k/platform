@@ -63,6 +63,9 @@ type PolicyConfig struct {
 	Issuers    []IssuerConfig    `yaml:"issuers"`
 	Principals []PrincipalConfig `yaml:"principals"`
 	Grants     []GrantConfig     `yaml:"grants"`
+	// Stacks are shorthand for the principals and grants of OpenTofu stacks, see expandStacks.
+	StackDefaults *StackDefaults         `yaml:"stackDefaults,omitempty"`
+	Stacks        map[string]StackConfig `yaml:"stacks,omitempty"`
 }
 type VerifiedIdentity struct {
 	Expires  time.Time
@@ -107,6 +110,9 @@ func ParsePolicy(data []byte) (*Auth, []IssuerConfig, error) {
 	}
 	if cfg.APIVersion != "forge/v1" {
 		return nil, nil, errors.New("unsupported policy apiVersion")
+	}
+	if err := cfg.expandStacks(); err != nil {
+		return nil, nil, err
 	}
 	if len(cfg.Issuers) == 0 || len(cfg.Principals) == 0 || len(cfg.Grants) == 0 {
 		return nil, nil, errors.New("issuers, principals and grants required")
