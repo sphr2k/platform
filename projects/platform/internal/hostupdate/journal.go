@@ -43,8 +43,8 @@ var (
 )
 
 func (j Journal) valid() bool {
-	if edgeImage.MatchString(j.Installed.Image) {
-		return j.validEdge()
+	if host, ok := standalone(j.Installed.Image); ok {
+		return j.validStandalone(host)
 	}
 	if !image.MatchString(j.Installed.Image) || j.Installed.Sequence == 0 || !hash.MatchString(j.SlotHash) {
 		return false
@@ -85,7 +85,7 @@ func (j Journal) Prepared(id, slot string) (Journal, error) {
 func (j Journal) Confirm(role string, boot Boot) (Journal, error) {
 	p := j.Pending
 	if !j.valid() || p == nil || p.SlotHash == "" || !bootID.MatchString(boot.ID) || boot.ID == p.BootID ||
-		!boot.Active || boot.SlotHash != p.SlotHash || !boot.ServiceReady || !((role == "edge" && edgeImage.MatchString(p.Target.Image)) || (image.MatchString(p.Target.Image) && boot.NodeReady && (role == "agent" || role == "server" && boot.APIReady))) {
+		!boot.Active || boot.SlotHash != p.SlotHash || !boot.ServiceReady || !((role == "edge" && standaloneImage.MatchString(p.Target.Image)) || (image.MatchString(p.Target.Image) && boot.NodeReady && (role == "agent" || role == "server" && boot.APIReady))) {
 		return j, blocked
 	}
 	return Journal{Installed: p.Target, SlotHash: p.SlotHash}, nil

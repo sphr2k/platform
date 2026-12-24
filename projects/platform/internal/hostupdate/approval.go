@@ -22,36 +22,37 @@ var (
 	positive = regexp.MustCompile("^[1-9][0-9]*$")
 )
 
-// ciRevision is the sphr2k/ci commit that builds and approves every Kairos image.
-const ciRevision = "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
+// The sphr2k/ci commits that build and approve the images. A host accepts only
+// the commit its own agent knows, so a move needs a release in between.
+const (
+	ciRevision     = "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
+	podmanRevision = "81de8513a6629bbd5a1fe2424949d7372233b0bc"
+)
+
 const workflowRoot = "sphr2k/ci/.github/workflows/platform-kairos-"
 
 func MatchApproval(build, signer Evidence, p Approval) (Release, error) {
-	return matchApproval(build, signer, p, false)
+	return matchApproval(build, signer, p, clusterHosts)
 }
 
-func matchApproval(build, signer Evidence, p Approval, edge bool) (Release, error) {
-	channel := "k3s"
-	if edge {
-		channel = "edge"
-	}
-	if edge && !edgeImage.MatchString(build.Image) || !edge && !image.MatchString(build.Image) {
+func matchApproval(build, signer Evidence, p Approval, host profile) (Release, error) {
+	if !host.owns(build.Image) {
 		return Release{}, blocked
 	}
 
 	if build.PredicateType != "https://slsa.dev/provenance/v1" ||
 		signer.PredicateType != "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1" ||
 		build.Image != signer.Image ||
-		build.Workflow != workflowRoot+"release.yml" || build.Revision != ciRevision ||
-		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != ciRevision {
+		build.Workflow != workflowRoot+"release.yml" || build.Revision != host.revision ||
+		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != host.revision {
 		return Release{}, blocked
 	}
-	variant := "generic"
+	channel, variant := "k3s", "generic"
 	if strings.Contains(build.Image, "-rpi4@") {
 		variant = "rpi4"
 	}
-	if edge {
-		variant = "edge"
+	if host.variant != "" {
+		channel, variant = host.variant, host.variant
 	}
 	if !commitID.MatchString(build.Source) || !positive.MatchString(build.Run) || !positive.MatchString(build.Attempt) ||
 		!positive.MatchString(signer.Run) || signer.Attempt != "1" ||

@@ -16,12 +16,10 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 )
 
-const edgeRepo = "ghcr.io/sphr2k/platform/kairos-edge"
-
-var edgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(edgeRepo) + "@sha256:[0-9a-f]{64}$")
-
 type runner func(string, ...string) ([]byte, error)
 
+// edgeConfig describes a host outside the cluster. Only the ingress edge has a
+// tunnel and an ingress service.
 type edgeConfig struct {
 	Name, Model, Architecture, Image, KairosMinor, Timezone, Window, WireguardInterface, IngressService string
 	Enabled                                                                                             bool
@@ -32,7 +30,8 @@ func (c edgeConfig) inWindow(now time.Time) bool {
 	return c.Enabled && w.Contains(now, false)
 }
 
-func edgeIndex(raw []byte) bool {
+// index reports whether the image has exactly the platform of this host.
+func (p profile) index(raw []byte) bool {
 	var index struct {
 		Manifests []struct {
 			Digest   string
@@ -47,7 +46,7 @@ func edgeIndex(raw []byte) bool {
 		if m.Platform.OS == "unknown" && m.Platform.Architecture == "unknown" {
 			continue
 		}
-		if found || m.Platform.OS != "linux" || m.Platform.Architecture != "amd64" || !edgeImage.MatchString(edgeRepo+"@"+m.Digest) {
+		if found || m.Platform.OS != "linux" || m.Platform.Architecture != p.arch || !p.owns(p.repo()+"@"+m.Digest) {
 			return false
 		}
 		found = true
@@ -55,33 +54,41 @@ func edgeIndex(raw []byte) bool {
 	return found
 }
 
-func (j Journal) validEdge() bool {
+func (j Journal) validStandalone(host profile) bool {
 	if !hash.MatchString(j.SlotHash) || j.Installed.Sequence == 0 {
 		return false
 	}
 	p := j.Pending
-	return p == nil || edgeImage.MatchString(p.Target.Image) && p.Target.Sequence > j.Installed.Sequence && p.Target.Image != j.Installed.Image && bootID.MatchString(p.BootID) && (p.SlotHash == "" || hash.MatchString(p.SlotHash) && p.SlotHash != j.SlotHash)
+	return p == nil || host.owns(p.Target.Image) && p.Target.Sequence > j.Installed.Sequence && p.Target.Image != j.Installed.Image && bootID.MatchString(p.BootID) && (p.SlotHash == "" || hash.MatchString(p.SlotHash) && p.SlotHash != j.SlotHash)
 }
 
 func (c edgeConfig) verify(ctx context.Context, ref string) (Release, error) {
-	if !edgeImage.MatchString(ref) {
+	host, ok := standalone(c.Image)
+	if !ok || !host.owns(ref) {
 		return Release{}, blocked
 	}
-	r, e := verifyProfile(ctx, ref, true)
+	r, e := verifyProfile(ctx, ref, host)
 	if e != nil {
 		return Release{}, e
 	}
-	if _, e = sourceDockerfile(ctx, r, c.KairosMinor, "edge/Dockerfile"); e != nil {
+	if _, e = sourceDockerfile(ctx, r, c.KairosMinor, host.variant+"/Dockerfile"); e != nil {
 		return Release{}, e
 	}
 	return r, nil
 }
 
 func (c edgeConfig) healthy(run runner) error {
-	for _, unit := range []string{"ssh.service", c.IngressService} {
+	units := []string{"ssh.service"}
+	if c.IngressService != "" {
+		units = append(units, c.IngressService)
+	}
+	for _, unit := range units {
 		if _, e := run("systemctl", "is-active", "--quiet", unit); e != nil {
 			return blocked
 		}
+	}
+	if c.WireguardInterface == "" {
+		return nil
 	}
 	var links []struct {
 		Flags []string
@@ -116,15 +123,31 @@ func edgeLock(dir string) (*os.File, error) {
 	return lock, nil
 }
 
-// EdgeUpdate owns only the standalone edge journal and never calls Kubernetes.
+var (
+	interfaceName = regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`)
+	serviceName   = regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*[.]service$`)
+)
+
+// valid checks the configuration for the host that runs on arch.
+func (c edgeConfig) valid(arch string) bool {
+	host, ok := standalone(c.Image)
+	if !ok || !nodeName.MatchString(c.Name) || c.Model != "generic" || c.Architecture != arch || arch != host.arch {
+		return false
+	}
+	if host == edgeHost {
+		return interfaceName.MatchString(c.WireguardInterface) && serviceName.MatchString(c.IngressService)
+	}
+	return c.WireguardInterface == "" && c.IngressService == ""
+}
+
+// EdgeUpdate owns only the journal of a host outside the cluster and never calls Kubernetes.
 func EdgeUpdate(ctx context.Context) error {
 	var c edgeConfig
-	if runtime.GOOS != "linux" || runtime.GOARCH != "amd64" || os.Geteuid() != 0 ||
+	if runtime.GOOS != "linux" || os.Geteuid() != 0 ||
 		!strings.Contains("\n"+readValue("/etc/kairos-release")+"\n", "\nKAIROS_MODEL=\"generic\"\n") {
 		return blocked
 	}
-	if json.Unmarshal([]byte(readValue("/etc/platform-edge-update.json")), &c) != nil || !nodeName.MatchString(c.Name) || c.Name != readValue("/etc/platform-host") || c.Model != "generic" || c.Architecture != "amd64" || !edgeImage.MatchString(c.Image) ||
-		!regexp.MustCompile(`^[a-zA-Z0-9_.-]{1,15}$`).MatchString(c.WireguardInterface) || !regexp.MustCompile(`^[a-zA-Z0-9][a-zA-Z0-9_.-]*[.]service$`).MatchString(c.IngressService) {
+	if json.Unmarshal([]byte(readValue("/etc/platform-edge-update.json")), &c) != nil || !c.valid(runtime.GOARCH) || c.Name != readValue("/etc/platform-host") {
 		return blocked
 	}
 	run := func(tool string, args ...string) ([]byte, error) {
@@ -148,12 +171,13 @@ func EdgeUpdate(ctx context.Context) error {
 		return e
 	}
 	defer lock.Close()
+	host, _ := standalone(c.Image)
 	path := filepath.Join(stateDir, "edge.json")
 	if e = c.healthy(run); e != nil {
 		return e
 	}
 	j, e := Load(path)
-	if e != nil || !edgeImage.MatchString(j.Installed.Image) {
+	if e != nil || !host.owns(j.Installed.Image) {
 		return blocked
 	}
 	if j.Pending != nil {
@@ -171,7 +195,7 @@ func EdgeUpdate(ctx context.Context) error {
 	if !c.inWindow(time.Now()) {
 		return nil
 	}
-	target, e := discoverProfile(ctx, "kairos-edge.yml", edgeRepo, c.verify)
+	target, e := discoverProfile(ctx, "kairos-edge.yml", host.repo(), c.verify)
 	if e != nil {
 		return e
 	}

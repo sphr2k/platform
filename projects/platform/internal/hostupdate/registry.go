@@ -27,10 +27,10 @@ func Verify(ctx context.Context, ref string) (Release, error) {
 	if !image.MatchString(ref) {
 		return Release{}, blocked
 	}
-	return verifyProfile(ctx, ref, false)
+	return verifyProfile(ctx, ref, clusterHosts)
 }
 
-func verifyProfile(ctx context.Context, ref string, edge bool) (Release, error) {
+func verifyProfile(ctx context.Context, ref string, host profile) (Release, error) {
 	dir, err := os.MkdirTemp("", "kairos-evidence-")
 	if err != nil {
 		return Release{}, err
@@ -43,10 +43,10 @@ func verifyProfile(ctx context.Context, ref string, edge bool) (Release, error) 
 	if err != nil {
 		return Release{}, err
 	}
-	return verifyRelease(ctx, client, trust, ref, edge)
+	return verifyRelease(ctx, client, trust, ref, host)
 }
 
-func verifyRelease(ctx context.Context, client evidence.Client, trust root.TrustedMaterial, ref string, edge bool) (Release, error) {
+func verifyRelease(ctx context.Context, client evidence.Client, trust root.TrustedMaterial, ref string, host profile) (Release, error) {
 	img, err := client.Open(ref)
 	if err != nil {
 		return Release{}, err
@@ -55,22 +55,22 @@ func verifyRelease(ctx context.Context, client evidence.Client, trust root.Trust
 	if err != nil {
 		return Release{}, err
 	}
-	if edge && !edgeIndex(manifest) {
+	if host.variant != "" && !host.index(manifest) {
 		return Release{}, blocked
 	}
 	bundles, err := collect(ctx, img)
 	if err != nil {
 		return Release{}, err
 	}
-	builds, err := check(ctx, img, bundles, trust, "release", buildType)
+	builds, err := check(ctx, img, bundles, trust, "release", buildType, host.revision)
 	if err != nil {
 		return Release{}, fmt.Errorf("build evidence: %w", err)
 	}
-	approvals, err := check(ctx, img, bundles, trust, "approve", approvalType)
+	approvals, err := check(ctx, img, bundles, trust, "approve", approvalType, host.revision)
 	if err != nil {
 		return Release{}, fmt.Errorf("approval evidence: %w", err)
 	}
-	return selectProfile(ref, builds, approvals, edge)
+	return selectProfile(ref, builds, approvals, host)
 }
 
 // collect rejects the whole set if one attached bundle is malformed.
@@ -110,7 +110,7 @@ func signerPattern(workflow string) string {
 	return "^" + regexp.QuoteMeta("https://github.com/"+workflow) + "@(refs/.*|[0-9a-f]+)$"
 }
 
-func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle, trust root.TrustedMaterial, kind, typ string) ([]claim, error) {
+func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle, trust root.TrustedMaterial, kind, typ, revision string) ([]claim, error) {
 	workflow := workflowRoot + kind + ".yml"
 	// GitHub's authority proves the signing time with a signed timestamp and
 	// writes no transparency log.
@@ -129,7 +129,7 @@ func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle,
 			problem = err
 			continue
 		}
-		c, err := accept(verified, workflow, typ)
+		c, err := accept(verified, workflow, typ, revision)
 		if err != nil {
 			problem = err
 			continue
@@ -143,14 +143,14 @@ func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle,
 }
 
 // accept applies every rule on who may build or approve a Kairos image.
-func accept(c evidence.Claims, workflow, typ string) (claim, error) {
+func accept(c evidence.Claims, workflow, typ, revision string) (claim, error) {
 	for _, rule := range []struct {
 		name string
 		ok   bool
 	}{
 		{"issuer", c.Issuer == issuer},
 		{"signer workflow", regexp.MustCompile(signerPattern(workflow)).MatchString(c.Signer)},
-		{"signer digest", c.SignerDigest == ciRevision},
+		{"signer digest", c.SignerDigest == revision},
 		{"runner environment", c.RunnerEnvironment == "github-hosted"},
 		{"source repository", c.SourceRepository == sourceRepo},
 		{"source ref", c.SourceRef == "refs/heads/main"},
@@ -169,7 +169,7 @@ func accept(c evidence.Claims, workflow, typ string) (claim, error) {
 	return claim{Evidence{sub.Name + "@sha256:" + sub.SHA256, workflow, c.SignerDigest, c.SourceDigest, run[1], run[2], typ}, c.Predicate}, nil
 }
 
-func selectProfile(ref string, builds, approvals []claim, edge bool) (Release, error) {
+func selectProfile(ref string, builds, approvals []claim, host profile) (Release, error) {
 	var best Release
 	for _, a := range approvals {
 		var p Approval
@@ -177,7 +177,7 @@ func selectProfile(ref string, builds, approvals []claim, edge bool) (Release, e
 			continue
 		}
 		for _, b := range builds {
-			r, err := matchApproval(b.Evidence, a.Evidence, p, edge)
+			r, err := matchApproval(b.Evidence, a.Evidence, p, host)
 			if err == nil && r.Image == ref && r.Sequence > best.Sequence {
 				best = r
 			}

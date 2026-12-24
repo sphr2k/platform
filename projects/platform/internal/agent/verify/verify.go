@@ -84,7 +84,7 @@ func (v Verifier) signer(ctx context.Context, rule imageguard.Rule) (evidence.Si
 	authority := evidence.Sigstore
 	switch trust.TrustRoot {
 	case "github":
-		if trust.SourceRepository == "" || trust.SourceRef == "" || trust.PredicateType != "https://slsa.dev/provenance/v1" {
+		if trust.SourceRepository == "" || trust.SourceRef == "" || trust.PredicateType == "" {
 			return s, errors.New("missing GitHub source constraints")
 		}
 		authority = evidence.GitHub
