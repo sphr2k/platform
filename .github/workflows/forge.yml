@@ -24,7 +24,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go.yml@aa3eb6c75ab09d254c6f8e1d761e0ea5fb4f61fb
+    uses: sphr2k/ci/.github/workflows/go.yml@d251a8408b430dfea791733d890a5f0968626ba9
     with:
       directory: projects/forge
       product: forge
