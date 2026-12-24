@@ -62,19 +62,17 @@ func verifyProfile(ctx context.Context, ref string, edge bool) (Release, error) 
 	if err = collect(dir, ref, run); err != nil {
 		return Release{}, err
 	}
-	buildPin, signPin := "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
 	if edge {
 		raw, e := os.ReadFile(filepath.Join(dir, "manifest.json"))
 		if e != nil || !edgeIndex(raw) {
 			return Release{}, blocked
 		}
-		buildPin, signPin = edgePin, edgePin
 	}
-	builds, err := check(run, "release", buildPin, "https://slsa.dev/provenance/v1")
+	builds, err := check(run, "release", ciRevision, "https://slsa.dev/provenance/v1")
 	if err != nil {
 		return Release{}, fmt.Errorf("build evidence: %w", err)
 	}
-	approvals, err := check(run, "approve", signPin, "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1")
+	approvals, err := check(run, "approve", ciRevision, "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1")
 	if err != nil {
 		return Release{}, fmt.Errorf("approval evidence: %w", err)
 	}

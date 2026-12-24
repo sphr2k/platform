@@ -12,6 +12,7 @@ target "rpi4" {
 }
 
 target "edge" {
-  context = "projects/kairos/edge"
+  context = "projects/kairos"
+  dockerfile = "edge/Dockerfile"
   platforms = ["linux/amd64"]
 }

@@ -8,8 +8,8 @@ import (
 func TestEdgeApprovalIsolation(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	ref := edgeRepo + "@" + digest
-	build := Evidence{ref, workflowRoot + "release.yml", edgePin, strings.Repeat("b", 40), "12", "2", "https://slsa.dev/provenance/v1"}
-	signer := Evidence{ref, workflowRoot + "approve.yml", edgePin, strings.Repeat("c", 40), "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
+	build := Evidence{ref, workflowRoot + "release.yml", ciRevision, strings.Repeat("b", 40), "12", "2", "https://slsa.dev/provenance/v1"}
+	signer := Evidence{ref, workflowRoot + "approve.yml", ciRevision, strings.Repeat("c", 40), "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
 	p := Approval{"edge", "edge", "https://github.com/sphr2k/platform/actions/runs/15", build.Source, "12", "2", 3}
 	if _, err := matchApproval(build, signer, p, true); err != nil {
 		t.Fatal(err)

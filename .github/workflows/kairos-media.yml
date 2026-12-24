@@ -24,24 +24,11 @@ on:
         required: true
 permissions: {}
 jobs:
-  k3s:
-    if: inputs.variant != 'edge'
+  media:
     permissions:
       contents: read
       packages: read
     uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
-    with:
-      variant: ${{ inputs.variant }}
-      digest: ${{ inputs.digest }}
-      source: ${{ inputs.source }}
-      run-id: ${{ inputs.run-id }}
-      attempt: ${{ inputs.attempt }}
-  edge:
-    if: inputs.variant == 'edge'
-    permissions:
-      contents: read
-      packages: read
-    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@4a76a86b50c6473b9b832408f3effe7bd3a75c9a
     with:
       variant: ${{ inputs.variant }}
       digest: ${{ inputs.digest }}
