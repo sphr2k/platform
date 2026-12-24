@@ -75,6 +75,7 @@ func main() {
 	}
 	sts := forge.NewSTSHandler(auth, issuer, maxConcurrent(), logger)
 	fatal(logger, "Doppler initialization", sts.ConfigureDoppler())
+	fatal(logger, "Oracle initialization", sts.ConfigureOracle())
 	fatal(logger, "Cloudflare initialization", sts.ConfigureCloudflare(ctx))
 	httpServer := &http.Server{
 		Addr:              env("HTTP_LISTEN", "0.0.0.0:8080"),

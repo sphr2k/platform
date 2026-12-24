@@ -1,0 +1,28 @@
+# Synthetic only. Let one workload exchange its GitHub token at one Oracle identity domain.
+# The rights of the issued token are IAM policies in Oracle.
+apiVersion: forge/v1
+oracle:
+  domain: https://idcs-00000000000000000000000000000000.identity.oraclecloud.com
+  clientId: example-client
+  resourceType: github
+issuers:
+  - id: actions
+    issuer: https://token.actions.githubusercontent.com
+    usages: [github-actions]
+    audiences: [forge-oracle]
+principals:
+  - id: plan
+    issuer: actions
+    actions:
+      ownerId: "123"
+      repositoryId: "456"
+      repository: example/infra
+      event: pull_request
+      ref: refs/heads/main
+      workflow: deploy.yml
+      mode: private-pr
+      reusable: example/ci/.github/workflows/shared.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+    condition: 'true'
+grants:
+  - principal: plan
+    oracle: true

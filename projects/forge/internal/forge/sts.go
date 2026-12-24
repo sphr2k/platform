@@ -18,6 +18,7 @@ import (
 )
 
 type STSHandler struct {
+	oracle   oracleIssuer
 	doppler  dopplerIssuer
 	cf       *cloudflareBroker
 	auth     *Auth
@@ -83,6 +84,10 @@ func requestID() string {
 func (h *STSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Pragma", "no-cache")
+	if r.URL.Path == oraclePath {
+		h.exchangeOracle(w, r)
+		return
+	}
 	if r.URL.Path == dopplerPath {
 		h.exchangeDoppler(w, r)
 		return

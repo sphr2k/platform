@@ -26,7 +26,7 @@ const (
 var actionsDomains = map[string]string{
 	"forge-github": githubUsage, ociAudience: "oci",
 	"forge-cloudflare-api": apiUsage, "forge-cloudflare-r2": r2Usage,
-	"forge-doppler": dopplerUsage,
+	"forge-doppler": dopplerUsage, "forge-oracle": oracleUsage,
 }
 
 type ActionsBinding struct {
@@ -193,6 +193,9 @@ func (b *ActionsBinding) trustedRevision(c map[string]any) bool {
 // readOnly reports whether a grant can only read. A private-pr job runs unreviewed
 // pull request code, so its grants never write.
 func (g GrantConfig) readOnly() bool {
+	if g.Oracle {
+		return true // Oracle grants by the signed event name, and a pull request gets read rights there.
+	}
 	if g.Doppler != nil {
 		return true // Doppler grants issue read-only service tokens.
 	}
