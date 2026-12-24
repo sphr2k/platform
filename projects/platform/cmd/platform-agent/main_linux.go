@@ -33,7 +33,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "imageguard-hook" {
-		if err := startHook(); err != nil {
+		if err := k3s.Hook(os.Stdin); err != nil {
 			log.Fatal(err)
 		}
 		return
@@ -47,8 +47,10 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "install" {
 		log.Fatal(protocol.Install(context.Background(), protocol.Socket, os.Stdout))
 	}
-	if len(os.Args) > 1 && slices.Contains([]string{"server-update", "edge-update", "verify-update"}, os.Args[1]) {
-		if updateCommands().Execute() != nil {
+	if len(os.Args) > 1 && slices.Contains([]string{"server-update", "edge-update", "verify-update", "imageguard"}, os.Args[1]) {
+		root := updateCommands()
+		root.AddCommand(imageguardCommands())
+		if root.Execute() != nil {
 			os.Exit(1)
 		}
 		return
@@ -93,7 +95,7 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id, Version: version, Kairos: kairosVersion()}, policyPath, connected.Load); err != nil {
+	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id, Version: version, Kairos: kairosVersion()}, k3s.PolicyPath(), connected.Load); err != nil {
 		log.Fatal(err)
 	}
 }

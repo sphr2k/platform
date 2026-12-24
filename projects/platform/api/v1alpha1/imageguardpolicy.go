@@ -1,6 +1,9 @@
 package v1alpha1
 
-import metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+import (
+	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
+	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+)
 
 // +kubebuilder:object:root=true
 // +kubebuilder:resource:scope=Cluster
@@ -53,15 +56,26 @@ type ImageGuardPolicySpec struct {
 	// +kubebuilder:validation:MaxProperties=64
 	Templates map[string]TrustTemplate `json:"templates"`
 	// +kubebuilder:validation:MaxProperties=256
-	Signers  map[string]Signer `json:"signers"`
-	Unsigned []UnsignedImage   `json:"unsigned,omitempty"`
+	Signers map[string]Signer `json:"signers"`
+	// +kubebuilder:validation:items:Pattern="^[^@ *]+(@sha256:[a-f0-9]{64})?$"
+	Unsigned []string `json:"unsigned,omitempty"`
 }
 
-// +kubebuilder:validation:Pattern="^[^@ *]+(@sha256:[a-f0-9]{64})?$"
-type UnsignedImage string
-
-// +kubebuilder:validation:Enum=required;disabled
-type Requirement string
+// Policy converts the resource into the policy that ImageGuard compiles.
+func (s ImageGuardPolicySpec) Policy() imageguard.Spec {
+	spec := imageguard.Spec{
+		Mode: s.Mode, Unsigned: s.Unsigned,
+		Templates: make(map[string]imageguard.Template, len(s.Templates)),
+		Signers:   make(map[string]imageguard.Signer, len(s.Signers)),
+	}
+	for name, t := range s.Templates {
+		spec.Templates[name] = imageguard.Template(t)
+	}
+	for name, signer := range s.Signers {
+		spec.Signers[name] = imageguard.Signer(signer)
+	}
+	return spec
+}
 
 // +kubebuilder:validation:XValidation:rule="has(self.publicKeyURL) != has(self.issuer)",message="choose one verification method"
 // +kubebuilder:validation:XValidation:rule="!has(self.spkiSHA256) || has(self.publicKeyURL)",message="a key pin requires a URL"
@@ -75,10 +89,12 @@ type TrustTemplate struct {
 	// +kubebuilder:validation:Pattern="^https://.+"
 	PublicKeyURL string `json:"publicKeyURL,omitempty"`
 	// +kubebuilder:validation:Pattern="^[a-f0-9]{64}$"
-	SPKISHA256              string      `json:"spkiSHA256,omitempty"`
-	TrustRoot               string      `json:"trustRoot,omitempty"`
-	TransparencyLog         Requirement `json:"transparencyLog"`
-	CertificateTransparency Requirement `json:"certificateTransparency"`
+	SPKISHA256 string `json:"spkiSHA256,omitempty"`
+	TrustRoot  string `json:"trustRoot,omitempty"`
+	// +kubebuilder:validation:Enum=required;disabled
+	TransparencyLog string `json:"transparencyLog"`
+	// +kubebuilder:validation:Enum=required;disabled
+	CertificateTransparency string `json:"certificateTransparency"`
 }
 
 type Signer struct {

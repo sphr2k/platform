@@ -134,7 +134,7 @@ func reportPlatform(ctx context.Context, client dynamic.Interface, out io.Writer
 
 // Kubernetes status is evidence of rule coverage only, never signature verification.
 func imageCoverage(ctx context.Context, client dynamic.Interface, out io.Writer, spec api.ImageGuardPolicySpec) error {
-	policy, err := imageguard.Compile(spec)
+	policy, err := imageguard.Compile(spec.Policy())
 	if err != nil {
 		return fmt.Errorf("invalid desired image policy: %w", err)
 	}

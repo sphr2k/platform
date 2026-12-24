@@ -102,7 +102,7 @@ func (in *ImageGuardPolicySpec) DeepCopyInto(out *ImageGuardPolicySpec) {
 	}
 	if in.Unsigned != nil {
 		in, out := &in.Unsigned, &out.Unsigned
-		*out = make([]UnsignedImage, len(*in))
+		*out = make([]string, len(*in))
 		copy(*out, *in)
 	}
 }

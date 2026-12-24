@@ -11,6 +11,7 @@ import (
 	"github.com/cosi-project/runtime/pkg/state"
 	"go.uber.org/zap"
 
+	api "github.com/sphr2k/platform/projects/platform/api/v1alpha1"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/resources"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
@@ -44,7 +45,7 @@ func (c *AuditSync) Run(ctx context.Context, rt controller.Runtime, log *zap.Log
 		if err != nil {
 			return err
 		}
-		if rev != last && rev.UID != "" {
+		if rev != last && rev.Digest != "" {
 			log.Info("agent cached audit policy", zap.String("digest", rev.Digest), zap.Int64("generation", rev.Generation))
 		}
 		last = rev
@@ -65,11 +66,15 @@ func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime, log *zap.Lo
 		return empty, err
 	}
 	spec := p.TypedSpec()
-	if spec.Problem != "" || spec.UID == "" {
+	if spec.Problem != "" || spec.Digest == "" {
 		return empty, nil
 	}
-	s := imageguard.Snapshot{Revision: imageguard.Revision{UID: spec.UID, Generation: spec.Generation, Digest: spec.Digest}}
-	if err := json.Unmarshal([]byte(spec.Document), &s.Spec); err != nil {
+	var desired api.ImageGuardPolicySpec
+	if err := json.Unmarshal([]byte(spec.Document), &desired); err != nil {
+		return empty, err
+	}
+	s, err := imageguard.New(desired.Policy(), spec.Generation)
+	if err != nil {
 		return empty, err
 	}
 	host, err := protocol.Observe(ctx, protocol.Socket)

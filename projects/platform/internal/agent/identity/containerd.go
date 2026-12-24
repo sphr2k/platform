@@ -1,4 +1,5 @@
-// Package identity resolves the image selected by the k3s CRI plugin at hook time.
+// Package identity finds out which image a container was created from, using
+// only state on the host.
 package identity
 
 import (
@@ -18,6 +19,7 @@ import (
 	"github.com/google/go-containerregistry/pkg/name"
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
 	"google.golang.org/grpc"
+	"google.golang.org/grpc/credentials/insecure"
 	"google.golang.org/grpc/metadata"
 	"oras.land/oras-go/v2/registry"
 )
@@ -36,9 +38,25 @@ type Image struct {
 	layers []v1.Descriptor
 }
 
+// Containerd resolves containers that the CRI plugin created.
+type Containerd struct{ Socket string }
+
+func (c Containerd) dial() (*grpc.ClientConn, error) {
+	return grpc.NewClient("unix://"+c.Socket, grpc.WithTransportCredentials(insecure.NewCredentials()))
+}
+
 // Resolve requires the container ID supplied by the runtime. Never select the
 // first alias returned by CRI ImageStatus or accept pod annotations as identity.
-func Resolve(ctx context.Context, conn grpc.ClientConnInterface, id string) (Image, error) {
+func (c Containerd) Resolve(ctx context.Context, id string) (Image, error) {
+	conn, err := c.dial()
+	if err != nil {
+		return Image{}, err
+	}
+	defer conn.Close()
+	return resolve(ctx, conn, id)
+}
+
+func resolve(ctx context.Context, conn grpc.ClientConnInterface, id string) (Image, error) {
 	ctx = metadata.NewOutgoingContext(ctx, metadata.Pairs("containerd-namespace", "k8s.io"))
 	result, err := containers.NewContainersClient(conn).Get(ctx, &containers.GetContainerRequest{ID: id})
 	if err != nil {

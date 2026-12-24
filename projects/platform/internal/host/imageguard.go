@@ -2,7 +2,6 @@ package host
 
 import (
 	"bytes"
-	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -54,16 +53,8 @@ func compileSeed(data []byte) ([]byte, error) {
 	if policy.APIVersion != "platform.sphr2k.io/v1alpha1" || policy.Kind != "ImageGuardPolicy" || policy.Name != "default" || policy.Namespace != "" {
 		return nil, errors.New("expected cluster ImageGuardPolicy/default")
 	}
-	compiled, err := imageguard.Compile(policy.Spec)
+	s, err := imageguard.New(policy.Spec.Policy(), 1)
 	if err != nil {
-		return nil, err
-	}
-	b, err = json.Marshal(compiled)
-	if err != nil {
-		return nil, err
-	}
-	s := imageguard.Snapshot{Revision: imageguard.Revision{UID: "bootstrap", Generation: 1, Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(b))}, Spec: policy.Spec}
-	if err = s.Validate(); err != nil {
 		return nil, err
 	}
 	return json.Marshal(s)
