@@ -35,6 +35,7 @@ func TestStackPolicy(t *testing.T) {
 		{"read: [DNS Read]", "read: []"},
 		{"write: [DNS Write]", "write: [Zone Write]"},
 		{"stateBucket: example-state", "stateBucket: ''"},
+		{"prefix: index/", "prefix: index"},
 		{"dopplerProject: infra", "dopplerProject: ''"},
 		{"workflow: stacks.yml", "workflow: ''"},
 		{"@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "@main"},
@@ -95,6 +96,7 @@ func TestStackGrantsList(t *testing.T) {
 		secrets + `,{"type":"cloudflare-api","request":{` + account + `,"ttl_seconds":1800,"api":[{"permissions":["Workers Scripts Read"]},{"zone":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","permissions":["DNS Read"]}]}}]}`
 	apply := `{"grants":[{"type":"cloudflare-r2","request":{` + account + `,"ttl_seconds":1800,"r2":{"bucket":"example-state","prefix":"web-app/","actions":["HeadObject","GetObject","PutObject","DeleteObject"]}}},` +
 		`{"type":"cloudflare-r2","request":{` + account + `,"r2":{"bucket":"example-state","prefix":"_backup/web-app/","actions":["PutObject"]}}},` +
+		`{"type":"cloudflare-r2","request":{` + account + `,"r2":{"bucket":"example-data","prefix":"index/","actions":["GetObject","PutObject"]}}},` +
 		secrets + `,{"type":"cloudflare-api","request":{` + account + `,"ttl_seconds":1800,"api":[{"permissions":["Workers Scripts Read","Workers Scripts Write"]},{"zone":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","permissions":["DNS Read","DNS Write"]}]}}]}`
 	for event, want := range map[string]string{pullRequestEvent: plan, pushAction: apply, manualEvent: apply} {
 		if got := send(http.MethodGet, "web-app", event, nil, http.StatusOK); got != want {
