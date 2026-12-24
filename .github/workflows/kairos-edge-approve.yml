@@ -1,14 +1,19 @@
-name: Approve standalone Kairos edge release
+name: Approve Kairos release outside the cluster
 on:
   workflow_dispatch:
     inputs:
-      source: {description: Edge main commit, type: string, required: true}
+      variant:
+        type: choice
+        options: [edge, podman]
+        required: true
+      source: {description: Main commit of the build, type: string, required: true}
       digest: {type: string, required: true}
       run-id: {type: string, required: true}
       attempt: {type: string, required: true}
 permissions: {}
 jobs:
   edge:
+    if: inputs.variant == 'edge'
     permissions:
       contents: read
       packages: write
@@ -16,6 +21,19 @@ jobs:
     uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
     with:
       variant: edge
+      digest: ${{ inputs.digest }}
+      source: ${{ inputs.source }}
+      run-id: ${{ inputs.run-id }}
+      attempt: ${{ inputs.attempt }}
+  podman:
+    if: inputs.variant == 'podman'
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@81de8513a6629bbd5a1fe2424949d7372233b0bc
+    with:
+      variant: podman
       digest: ${{ inputs.digest }}
       source: ${{ inputs.source }}
       run-id: ${{ inputs.run-id }}

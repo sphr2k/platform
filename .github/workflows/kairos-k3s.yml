@@ -4,12 +4,14 @@ on:
     paths:
       - projects/kairos/**
       - '!projects/kairos/edge/**'
+      - '!projects/kairos/podman/**'
       - .github/workflows/kairos-k3s.yml
   push:
     branches: [main]
     paths:
       - projects/kairos/**
       - '!projects/kairos/edge/**'
+      - '!projects/kairos/podman/**'
       - .github/workflows/kairos-k3s.yml
   workflow_dispatch:
 permissions: {}

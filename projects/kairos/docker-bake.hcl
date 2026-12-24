@@ -16,3 +16,9 @@ target "edge" {
   dockerfile = "edge/Dockerfile"
   platforms = ["linux/amd64"]
 }
+
+target "podman" {
+  context = "projects/kairos"
+  dockerfile = "podman/Dockerfile"
+  platforms = ["linux/arm64"]
+}
