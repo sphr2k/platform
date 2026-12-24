@@ -74,9 +74,6 @@ func run(parent context.Context, args []string, stdout, stderr io.Writer) int {
 			if err == nil {
 				return nil
 			}
-			if strings.Contains(err.Error(), "imageguard-only") {
-				return errors.New("--imageguard-only was retired; use homelabctl plan/apply host-service NAME --product=imageguard --action=recover")
-			}
 			return errors.New(redactor.String(err.Error()))
 		}),
 	)

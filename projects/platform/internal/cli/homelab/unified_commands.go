@@ -32,7 +32,7 @@ func configureUnifiedCommands(root *cobra.Command, state *commandState) {
 	}
 	if apply, _, err := root.Find([]string{"apply"}); err == nil {
 		apply.AddCommand(
-			newInfrastructureCommand(state, true), newHostServiceCommand(state, true),
+			newInfrastructureCommand(state, true),
 			newApplyGitOpsCommand(state), newApplyAppDependenciesCommand(state), newApplyPlatformComponentsCommand(state),
 		)
 	}
@@ -165,7 +165,7 @@ func newPlanCommand(state *commandState) *cobra.Command {
 	cmd := &cobra.Command{Use: "plan", Short: "Preview homelab convergence without persistent mutation"}
 	cmd.AddCommand(
 		newInfrastructureCommand(state, false),
-		newHostServiceCommand(state, false), newPlanClusterCommand(state), newPlanNodeCommand(state), newPlanGitOpsCommand(state),
+		newPlanClusterCommand(state), newPlanNodeCommand(state), newPlanGitOpsCommand(state),
 		newPlanAppDependenciesCommand(state), newPlanPlatformComponentsCommand(state),
 	)
 	return cmd

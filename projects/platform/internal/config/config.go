@@ -40,32 +40,11 @@ const (
 )
 
 type FabrikConfig struct {
-	ClusterID   string `yaml:"clusterID"`
 	AddressPool string `yaml:"addressPool"`
-}
-
-type ImageGuard struct {
-	Enabled      bool   `yaml:"enabled"`
-	ClusterID    string `yaml:"clusterID"`
-	PolicySeed   string `yaml:"policySeed"`
-	PolicySHA256 string `yaml:"policySHA256"`
-}
-
-func (config *ImageGuard) UnmarshalYAML(node *yaml.Node) error {
-	for i := 0; i+1 < len(node.Content); i += 2 {
-		switch node.Content[i].Value {
-		case "artifacts", "action", "allowRuntimeRestart", "acceptanceEvidence":
-			return fmt.Errorf("retired ImageGuard operator input %s; use target.hostServices and plan/apply host-service", node.Content[i].Value)
-		}
-	}
-	type plain ImageGuard
-	return node.Decode((*plain)(config))
 }
 
 type TargetConfig struct {
 	Infrastructure    *infrastructure.Config `yaml:"infrastructure"`
-	HostServices      map[string]HostService `yaml:"hostServices"`
-	ImageGuard        *ImageGuard            `yaml:"imageguard"`
 	Fabrik            *FabrikConfig          `yaml:"fabrik"`
 	OCI               *OCICluster            `yaml:"oci"`
 	KubernetesVersion string                 `yaml:"kubernetesVersion"`
@@ -264,11 +243,6 @@ func Load(r io.Reader) (Platform, error) {
 				ciliumIPv6PodCIDRs = append(ciliumIPv6PodCIDRs, prefix)
 			}
 			result.Nodes = append(result.Nodes, node)
-		}
-	}
-	for name, target := range raw.Targets {
-		if err := validateHostServices(target.HostServices); err != nil {
-			return Platform{}, fmt.Errorf("target %s: %w", name, err)
 		}
 	}
 	result.Targets = raw.Targets
