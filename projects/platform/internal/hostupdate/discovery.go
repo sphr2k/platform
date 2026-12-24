@@ -78,7 +78,7 @@ func choose(ctx context.Context, repo string, runs []buildRun, resolve func(stri
 		}
 		digest, err := resolve(fmt.Sprintf("%s:candidate-%d-%d", repo, run.ID, run.Attempt))
 		ref := repo + "@" + digest
-		if err != nil || !(image.MatchString(ref) || edgeImage.MatchString(ref)) || seen[ref] {
+		if err != nil || !(image.MatchString(ref) || standaloneImage.MatchString(ref)) || seen[ref] {
 			continue
 		}
 		seen[ref] = true

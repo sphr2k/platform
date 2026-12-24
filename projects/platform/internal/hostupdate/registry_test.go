@@ -27,21 +27,21 @@ func buildClaims() evidence.Claims {
 func TestVerifiedClaims(t *testing.T) {
 	c := buildClaims()
 	ref := c.Subjects[0].Name + "@sha256:" + c.Subjects[0].SHA256
-	build, err := accept(c, releaseWorkflow, buildType)
+	build, err := accept(c, releaseWorkflow, buildType, ciRevision)
 	if err != nil {
 		t.Fatal(err)
 	}
 	builds := []claim{build}
-	if _, err = selectProfile(ref, builds, nil, false); err == nil {
+	if _, err = selectProfile(ref, builds, nil, clusterHosts); err == nil {
 		t.Fatal("build alone authorized")
 	}
 	signer := Evidence{ref, workflowRoot + "approve.yml", ciRevision, c.SourceDigest, "15", "1", approvalType}
 	p := json.RawMessage(fmt.Sprintf(`{"channel":"k3s","variant":"generic","approvalRun":"https://github.com/sphr2k/platform/actions/runs/15","source":"%s","run":"12","attempt":"2","sequence":5}`, c.SourceDigest))
 	approvals := []claim{{signer, p}}
-	if got, err := selectProfile(ref, builds, approvals, false); err != nil || got.Sequence != 5 {
+	if got, err := selectProfile(ref, builds, approvals, clusterHosts); err != nil || got.Sequence != 5 {
 		t.Fatal(got, err)
 	}
-	if _, err = selectProfile(ref+"0", builds, approvals, false); err == nil {
+	if _, err = selectProfile(ref+"0", builds, approvals, clusterHosts); err == nil {
 		t.Fatal("wrong target")
 	}
 }
@@ -70,7 +70,7 @@ func TestRulesRejectClaims(t *testing.T) {
 	} {
 		c := buildClaims()
 		change(&c)
-		if _, err := accept(c, releaseWorkflow, buildType); err == nil {
+		if _, err := accept(c, releaseWorkflow, buildType, ciRevision); err == nil {
 			t.Error("accepted", name)
 		}
 	}
@@ -78,18 +78,18 @@ func TestRulesRejectClaims(t *testing.T) {
 
 func TestPublishedEdgeEvidence(t *testing.T) {
 	registry := evidencetest.New(t)
-	verify := func(ref string, edge bool) (Release, error) {
-		return verifyRelease(t.Context(), evidence.Client{Transport: registry}, evidencetest.Trust(t), ref, edge)
+	verify := func(ref string, host profile) (Release, error) {
+		return verifyRelease(t.Context(), evidence.Client{Transport: registry}, evidencetest.Trust(t), ref, host)
 	}
-	got, err := verify(evidencetest.Ref, true)
+	got, err := verify(evidencetest.Ref, edgeHost)
 	if err != nil || got.Image != evidencetest.Ref || got.Sequence != 2 || got.ApprovalRun != "51564001542" {
 		t.Fatal(got, err)
 	}
-	if _, err = verify(evidencetest.Ref, false); err == nil {
+	if _, err = verify(evidencetest.Ref, clusterHosts); err == nil {
 		t.Fatal("edge image accepted by k3s")
 	}
 	_, digest, _ := strings.Cut(evidencetest.Ref, "@")
-	if _, err = verify("ghcr.io/sphr2k/platform/kairos-k3s@"+digest, false); err == nil {
+	if _, err = verify("ghcr.io/sphr2k/platform/kairos-k3s@"+digest, clusterHosts); err == nil {
 		t.Fatal("evidence accepted for another repository")
 	}
 
@@ -111,15 +111,15 @@ func TestPublishedEdgeEvidence(t *testing.T) {
 		registry.Referrers, _ = json.Marshal(index)
 	}
 	attach(build, approval)
-	if _, err = verify(evidencetest.Ref, true); err != nil {
+	if _, err = verify(evidencetest.Ref, edgeHost); err != nil {
 		t.Fatal(err)
 	}
 	attach(build)
-	if _, err = verify(evidencetest.Ref, true); !errors.Is(err, evidence.SignatureMissing) {
+	if _, err = verify(evidencetest.Ref, edgeHost); !errors.Is(err, evidence.SignatureMissing) {
 		t.Fatal("accepted without approval", err)
 	}
 	attach()
-	if _, err = verify(evidencetest.Ref, true); !errors.Is(err, evidence.SignatureMissing) {
+	if _, err = verify(evidencetest.Ref, edgeHost); !errors.Is(err, evidence.SignatureMissing) {
 		t.Fatal("accepted without evidence", err)
 	}
 	// One malformed bundle spoils the valid ones beside it.
@@ -133,7 +133,7 @@ func TestPublishedEdgeEvidence(t *testing.T) {
 			t.Fatal("fixture does not contain", from)
 		}
 		attach(build, approval, changed)
-		if _, err = verify(evidencetest.Ref, true); !errors.Is(err, blocked) {
+		if _, err = verify(evidencetest.Ref, edgeHost); !errors.Is(err, blocked) {
 			t.Fatal("accepted beside a malformed bundle", err)
 		}
 	}
@@ -142,11 +142,11 @@ func TestPublishedEdgeEvidence(t *testing.T) {
 		many[i] = approval
 	}
 	attach(many...)
-	if _, err = verify(evidencetest.Ref, true); !errors.Is(err, blocked) {
+	if _, err = verify(evidencetest.Ref, edgeHost); !errors.Is(err, blocked) {
 		t.Fatal("accepted too many bundles", err)
 	}
 	registry.Content[digest] = []byte("bad")
-	if _, err = verify(evidencetest.Ref, true); !errors.Is(err, evidence.EvidenceInvalid) {
+	if _, err = verify(evidencetest.Ref, edgeHost); !errors.Is(err, evidence.EvidenceInvalid) {
 		t.Fatal("accepted a corrupt manifest", err)
 	}
 }

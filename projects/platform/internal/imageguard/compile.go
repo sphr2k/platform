@@ -29,7 +29,7 @@ var workflowFile = regexp.MustCompile("^[A-Za-z0-9_.-]+[.]ya?ml$")
 func validTrust(t Template) bool {
 	switch t.TrustRoot {
 	case "github":
-		if t.Issuer != "https://token.actions.githubusercontent.com" || !githubRepo.MatchString(t.SourceRepository) || !strings.HasPrefix(t.SourceRef, "refs/") || t.PredicateType != "https://slsa.dev/provenance/v1" || t.TransparencyLog != "disabled" || t.CertificateTransparency != "disabled" {
+		if t.Issuer != "https://token.actions.githubusercontent.com" || !githubRepo.MatchString(t.SourceRepository) || !strings.HasPrefix(t.SourceRef, "refs/") || t.PredicateType == "" || t.TransparencyLog != "disabled" || t.CertificateTransparency != "disabled" {
 			return false
 		}
 	case "", "sigstore":

@@ -36,7 +36,7 @@ func updateCommands() *cobra.Command {
 		},
 		&cobra.Command{
 			Use:   "edge-update",
-			Short: "Check a standalone edge release and install it inside its window",
+			Short: "Check a release for a host outside the cluster and install it inside its window",
 			Args:  cobra.NoArgs,
 			RunE: func(cmd *cobra.Command, _ []string) error {
 				ctx, cancel := context.WithTimeout(cmd.Context(), updateLimit)

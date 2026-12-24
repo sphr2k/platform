@@ -40,6 +40,15 @@ func TestGitHubSourceConstraints(t *testing.T) {
 	if !validTrust(template) {
 		t.Fatal("valid signed timestamp policy rejected")
 	}
+	template.PredicateType = "https://example.org/test-result/v1"
+	if !validTrust(template) {
+		t.Fatal("other signed statement rejected")
+	}
+	template.PredicateType = ""
+	if validTrust(template) {
+		t.Fatal("accepted unspecified statement")
+	}
+	template.PredicateType = "https://slsa.dev/provenance/v1"
 	template.SourceRepository = ""
 	if validTrust(template) {
 		t.Fatal("accepted shared workflow without caller constraint")
