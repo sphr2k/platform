@@ -1,20 +1,24 @@
-name: Kairos standalone edge image
+name: Kairos images outside the cluster
 on:
   pull_request:
     paths:
       - projects/kairos/edge/**
+      - projects/kairos/podman/**
+      - projects/kairos/arm64-audit
       - projects/kairos/docker-bake.hcl
       - .github/workflows/kairos-edge.yml
   push:
     branches: [main]
     paths:
       - projects/kairos/edge/**
+      - projects/kairos/podman/**
+      - projects/kairos/arm64-audit
       - projects/kairos/docker-bake.hcl
       - .github/workflows/kairos-edge.yml
   workflow_dispatch:
 permissions: {}
 jobs:
-  image:
+  edge:
     permissions:
       contents: read
       packages: write
@@ -22,3 +26,11 @@ jobs:
     uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
     with:
       variant: edge
+  podman:
+    permissions:
+      contents: read
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@81de8513a6629bbd5a1fe2424949d7372233b0bc
+    with:
+      variant: podman

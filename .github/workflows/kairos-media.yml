@@ -4,7 +4,7 @@ on:
     inputs:
       variant:
         type: choice
-        options: [generic, rpi4, edge]
+        options: [generic, rpi4, edge, podman]
         required: true
       digest:
         description: Signed OCI digest including sha256 prefix
@@ -25,10 +25,23 @@ on:
 permissions: {}
 jobs:
   media:
+    if: inputs.variant != 'podman'
     permissions:
       contents: read
       packages: read
     uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
+    with:
+      variant: ${{ inputs.variant }}
+      digest: ${{ inputs.digest }}
+      source: ${{ inputs.source }}
+      run-id: ${{ inputs.run-id }}
+      attempt: ${{ inputs.attempt }}
+  podman:
+    if: inputs.variant == 'podman'
+    permissions:
+      contents: read
+      packages: read
+    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@81de8513a6629bbd5a1fe2424949d7372233b0bc
     with:
       variant: ${{ inputs.variant }}
       digest: ${{ inputs.digest }}

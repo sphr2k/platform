@@ -1,0 +1,13 @@
+# Oracle offers only IPv4 here. Waiting for IPv6 would delay each boot by two minutes.
+[Match]
+Name=en*
+
+[Link]
+RequiredFamilyForOnline=ipv4
+
+[Network]
+DHCP=ipv4
+IPv6AcceptRA=no
+
+[DHCPv4]
+ClientIdentifier=mac
