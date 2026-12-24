@@ -336,6 +336,7 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 		fail(401, "invalid_identity")
 		return
 	}
+	ident.Stack = r.Header.Get(stackHeader)
 	ids = h.auth.PrincipalIDs(ctx, ident)
 	ctx, expire := context.WithDeadline(ctx, ident.Expires)
 	defer expire()

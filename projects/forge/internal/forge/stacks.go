@@ -15,21 +15,25 @@ import (
 // stackStateTTL covers one OpenTofu run.
 const stackStateTTL = 30 * time.Minute
 
+// stackHeader names the stack a job runs for. All stacks share one caller workflow, so GitHub's token does
+// not tell them apart. The header only selects among principals bound to the pinned OpenTofu workflow.
+const stackHeader = "Forge-Stack"
+
 var stackName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// StackDefaults holds what every stack shares: the repository that calls the pinned OpenTofu workflow,
+// StackDefaults holds what every stack shares: the workflow that calls the pinned OpenTofu workflow,
 // the bucket for the states and the Doppler project for the stacks' own configs.
 type StackDefaults struct {
 	OwnerID        string `yaml:"ownerId"`
 	RepositoryID   string `yaml:"repositoryId"`
 	Repository     string `yaml:"repository"`
+	Workflow       string `yaml:"workflow"`
 	Reusable       string `yaml:"reusable"`
 	StateBucket    string `yaml:"stateBucket"`
 	DopplerProject string `yaml:"dopplerProject"`
 }
 
-// StackConfig lists what one stack needs beyond its state and its Doppler config. The caller workflow is
-// named after the stack.
+// StackConfig lists what one stack needs beyond its state and its Doppler config.
 type StackConfig struct {
 	// Dispatch also lets a manual or automated run on main plan and apply.
 	Dispatch   bool              `yaml:"dispatch,omitempty"`
@@ -80,9 +84,9 @@ func (cfg *PolicyConfig) addStackRole(name string, stack StackConfig, issuer, ro
 		mode, actions = privateMainMode, append(actions, "PutObject", "DeleteObject")
 	}
 	id := name + "-" + role
-	cfg.Principals = append(cfg.Principals, PrincipalConfig{ID: id, Issuer: issuer, Condition: "true", Actions: &ActionsBinding{
+	cfg.Principals = append(cfg.Principals, PrincipalConfig{ID: id, stack: name, Issuer: issuer, Condition: "true", Actions: &ActionsBinding{
 		Mode: mode, OwnerID: defaults.OwnerID, RepositoryID: defaults.RepositoryID, Repository: defaults.Repository,
-		Event: event, Ref: "refs/heads/main", Workflow: name + ".yml", Reusable: defaults.Reusable,
+		Event: event, Ref: "refs/heads/main", Workflow: defaults.Workflow, Reusable: defaults.Reusable,
 	}})
 	add := func(g GrantConfig) {
 		g.Principal = id
