@@ -83,10 +83,8 @@ func (b *ActionsBinding) validate(issuer IssuerConfig) error {
 	default:
 		return errors.New("invalid GitHub Actions binding mode")
 	}
+	// Without a list, every runner class is accepted.
 	if b.RunnerEnvironments == nil {
-		if b.Mode != "" || b.Event == scheduledEvent {
-			return errors.New("explicit runnerEnvironments required for private modes and schedule")
-		}
 		return nil
 	}
 	// GitHub's signed runner_environment identifies a class, and gives Forge
