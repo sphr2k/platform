@@ -1,0 +1,21 @@
+name: cloudflare-provider
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - .github/workflows/cloudflare-provider.yml
+      - projects/cloudflare-provider/**
+  # No path filter: the plan decides whether this product needs a release, and finishes an interrupted one.
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+jobs:
+  provider:
+    uses: sphr2k/ci/.github/workflows/go.yml@28d276963341eec7c09e062300585b40ec0e72ba
+    with:
+      directory: projects/cloudflare-provider
+      product: cloudflare-provider
+      provider: cloudflare

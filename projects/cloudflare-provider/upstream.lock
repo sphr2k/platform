@@ -1,0 +1,3 @@
+repository=https://github.com/cloudflare/terraform-provider-cloudflare.git
+commit=8e7a366035f75193ac78ef5b0470dac41add9efb
+version=v5.29.0

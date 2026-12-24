@@ -1,0 +1,31 @@
+package zero_trust_access_ai_controls_mcp_portal
+
+import (
+	"testing"
+
+	"github.com/hashicorp/terraform-plugin-framework/types"
+)
+
+func TestPortalReadback(t *testing.T) {
+	var envelope ZeroTrustAccessAIControlsMcpPortalResultEnvelope
+	body := []byte(`{"result":{"servers":[{"server_id":"example","updated_tools":[
+  {"name":"route","portal_description":"Portal description","server_description":"Server description","portal_enabled":false,"enabled":true},
+  {"name":"station","server_description":"Server description","server_alias":"inherited","enabled":true}
+ ],"updated_prompts":[{"name":"directions","portal_alias":"travel","portal_enabled":true}]}]}}`)
+	if err := unmarshalPortalState(body, &envelope); err != nil {
+		t.Fatal(err)
+	}
+	server := envelope.Result.Servers.Elements()[0].(types.Object).Attributes()
+	tools := server["updated_tools"].(types.List).Elements()
+	if len(tools) != 1 {
+		t.Fatal("inherited overrides slipped into the portal state")
+	}
+	route := tools[0].(types.Object).Attributes()
+	if !route["description"].Equal(types.StringValue("Portal description")) || !route["enabled"].Equal(types.BoolValue(false)) {
+		t.Fatal("portal overrides were not read back, including explicit false")
+	}
+	prompt := server["updated_prompts"].(types.List).Elements()[0].(types.Object).Attributes()
+	if !prompt["alias"].Equal(types.StringValue("travel")) || !prompt["enabled"].Equal(types.BoolValue(true)) {
+		t.Fatal("prompt overrides were not read back")
+	}
+}

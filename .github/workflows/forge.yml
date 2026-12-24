@@ -8,26 +8,15 @@ on:
   # No path filter: the plan decides whether this product needs a release, and finishes an interrupted one.
   push:
     branches: [main]
-  workflow_dispatch:
-    inputs:
-      approve_v1:
-        description: Release v1.0.0
-        type: boolean
-        default: false
-concurrency:
-  group: forge-${{ github.event.pull_request.number || github.ref }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
-permissions: {}
+permissions:
+  contents: write
+  packages: write
+  id-token: write
 jobs:
   forge:
-    permissions:
-      contents: write
-      packages: write
-      id-token: write
-    uses: sphr2k/ci/.github/workflows/go.yml@d251a8408b430dfea791733d890a5f0968626ba9
+    uses: sphr2k/ci/.github/workflows/go.yml@28d276963341eec7c09e062300585b40ec0e72ba
     with:
       directory: projects/forge
       product: forge
       images: ./cmd/forge
       not-shipped: test config
-      approve-v1: ${{ inputs.approve_v1 == true }}
