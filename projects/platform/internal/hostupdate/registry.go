@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"os"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
@@ -62,11 +63,11 @@ func verifyRelease(ctx context.Context, client evidence.Client, trust root.Trust
 	if err != nil {
 		return Release{}, err
 	}
-	builds, err := check(ctx, img, bundles, trust, "release", buildType, host.revision)
+	builds, err := check(ctx, img, bundles, trust, "release", buildType, host.revisions)
 	if err != nil {
 		return Release{}, fmt.Errorf("build evidence: %w", err)
 	}
-	approvals, err := check(ctx, img, bundles, trust, "approve", approvalType, host.revision)
+	approvals, err := check(ctx, img, bundles, trust, "approve", approvalType, host.revisions)
 	if err != nil {
 		return Release{}, fmt.Errorf("approval evidence: %w", err)
 	}
@@ -110,7 +111,7 @@ func signerPattern(workflow string) string {
 	return "^" + regexp.QuoteMeta("https://github.com/"+workflow) + "@(refs/.*|[0-9a-f]+)$"
 }
 
-func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle, trust root.TrustedMaterial, kind, typ, revision string) ([]claim, error) {
+func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle, trust root.TrustedMaterial, kind, typ string, revisions []string) ([]claim, error) {
 	workflow := workflowRoot + kind + ".yml"
 	// GitHub's authority proves the signing time with a signed timestamp and
 	// writes no transparency log.
@@ -129,7 +130,7 @@ func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle,
 			problem = err
 			continue
 		}
-		c, err := accept(verified, workflow, typ, revision)
+		c, err := accept(verified, workflow, typ, revisions)
 		if err != nil {
 			problem = err
 			continue
@@ -143,14 +144,14 @@ func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle,
 }
 
 // accept applies every rule on who may build or approve a Kairos image.
-func accept(c evidence.Claims, workflow, typ, revision string) (claim, error) {
+func accept(c evidence.Claims, workflow, typ string, revisions []string) (claim, error) {
 	for _, rule := range []struct {
 		name string
 		ok   bool
 	}{
 		{"issuer", c.Issuer == issuer},
 		{"signer workflow", regexp.MustCompile(signerPattern(workflow)).MatchString(c.Signer)},
-		{"signer digest", c.SignerDigest == revision},
+		{"signer digest", slices.Contains(revisions, c.SignerDigest)},
 		{"runner environment", c.RunnerEnvironment == "github-hosted"},
 		{"source repository", c.SourceRepository == sourceRepo},
 		{"source ref", c.SourceRef == "refs/heads/main"},

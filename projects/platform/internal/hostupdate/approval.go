@@ -2,6 +2,7 @@ package hostupdate
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -23,10 +24,11 @@ var (
 )
 
 // The sphr2k/ci commits that build and approve the images. A host accepts only
-// the commit its own agent knows, so a move needs a release in between.
+// the commits its own agent knows, so a move needs a release that knows both.
 const (
-	ciRevision     = "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
-	podmanRevision = "81de8513a6629bbd5a1fe2424949d7372233b0bc"
+	ciRevision      = "6f17e2d88ee73be74aa3d239d5132a1cba8d11ab"
+	clusterRevision = "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
+	podmanRevision  = "81de8513a6629bbd5a1fe2424949d7372233b0bc"
 )
 
 const workflowRoot = "sphr2k/ci/.github/workflows/platform-kairos-"
@@ -43,8 +45,8 @@ func matchApproval(build, signer Evidence, p Approval, host profile) (Release, e
 	if build.PredicateType != "https://slsa.dev/provenance/v1" ||
 		signer.PredicateType != "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1" ||
 		build.Image != signer.Image ||
-		build.Workflow != workflowRoot+"release.yml" || build.Revision != host.revision ||
-		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != host.revision {
+		build.Workflow != workflowRoot+"release.yml" || !slices.Contains(host.revisions, build.Revision) ||
+		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != build.Revision {
 		return Release{}, blocked
 	}
 	channel, variant := "k3s", "generic"

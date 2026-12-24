@@ -7,12 +7,15 @@ import (
 
 // profile names the evidence that one kind of host image needs. The zero
 // variant stands for the cluster images.
-type profile struct{ variant, revision, arch string }
+type profile struct {
+	variant, arch string
+	revisions     []string
+}
 
 var (
-	clusterHosts = profile{revision: ciRevision}
-	edgeHost     = profile{"edge", ciRevision, "amd64"}
-	podmanHost   = profile{"podman", podmanRevision, "arm64"}
+	clusterHosts = profile{revisions: []string{ciRevision, clusterRevision}}
+	edgeHost     = profile{"edge", "amd64", []string{ciRevision, clusterRevision}}
+	podmanHost   = profile{"podman", "arm64", []string{ciRevision, podmanRevision}}
 )
 
 var standaloneImage = regexp.MustCompile(`^ghcr\.io/sphr2k/platform/kairos-(edge|podman)@sha256:[0-9a-f]{64}$`)

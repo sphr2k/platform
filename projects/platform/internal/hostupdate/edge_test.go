@@ -9,8 +9,8 @@ func TestStandaloneApprovalIsolation(t *testing.T) {
 	digest := "sha256:" + strings.Repeat("a", 64)
 	for _, host := range []profile{edgeHost, podmanHost} {
 		ref := host.repo() + "@" + digest
-		build := Evidence{ref, workflowRoot + "release.yml", host.revision, strings.Repeat("b", 40), "12", "2", "https://slsa.dev/provenance/v1"}
-		signer := Evidence{ref, workflowRoot + "approve.yml", host.revision, strings.Repeat("c", 40), "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
+		build := Evidence{ref, workflowRoot + "release.yml", host.revisions[0], strings.Repeat("b", 40), "12", "2", "https://slsa.dev/provenance/v1"}
+		signer := Evidence{ref, workflowRoot + "approve.yml", host.revisions[0], strings.Repeat("c", 40), "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
 		p := Approval{host.variant, host.variant, "https://github.com/sphr2k/platform/actions/runs/15", build.Source, "12", "2", 3}
 		if _, err := matchApproval(build, signer, p, host); err != nil {
 			t.Fatal(err)

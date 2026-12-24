@@ -33,37 +33,55 @@ func Discover(ctx context.Context, model string) (Release, error) {
 	}
 	return discoverProfile(ctx, workflow, repo, Verify)
 }
-func discoverProfile(ctx context.Context, workflow, repo string, verify func(context.Context, string) (Release, error)) (Release, error) {
-	api := "https://api.github.com/repos/sphr2k/platform/actions/workflows/" + workflow + "/runs?branch=main&status=success&per_page=30"
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
-	if err != nil {
-		return Release{}, err
-	}
-	client := http.Client{Timeout: 20 * time.Second}
-	response, err := client.Do(req)
-	if err != nil {
-		return Release{}, err
-	}
-	defer response.Body.Close()
-	if response.StatusCode != http.StatusOK {
-		return Release{}, fmt.Errorf("candidate listing: HTTP %d", response.StatusCode)
-	}
-	var listing struct {
-		Runs []buildRun `json:"workflow_runs"`
-	}
-	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&listing); err != nil {
-		return Release{}, err
+
+// discoverProfile also reads the former workflow of the images until every host has left it.
+func discoverProfile(ctx context.Context, former, repo string, verify func(context.Context, string) (Release, error)) (Release, error) {
+	var runs []buildRun
+	for _, workflow := range []string{"kairos.yml", former} {
+		listed, err := listBuilds(ctx, workflow)
+		if err != nil {
+			return Release{}, err
+		}
+		runs = append(runs, listed...)
 	}
 	resolve := func(tag string) (string, error) {
 		limited, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
 		return evidence.Client{}.Resolve(limited, tag)
 	}
-	return choose(ctx, repo, listing.Runs, resolve, verify)
+	return choose(ctx, repo, runs, resolve, verify)
+}
+
+// listBuilds returns nothing for a workflow that does not exist.
+func listBuilds(ctx context.Context, workflow string) ([]buildRun, error) {
+	api := "https://api.github.com/repos/sphr2k/platform/actions/workflows/" + workflow + "/runs?branch=main&status=success&per_page=30"
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, api, nil)
+	if err != nil {
+		return nil, err
+	}
+	client := http.Client{Timeout: 20 * time.Second}
+	response, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer response.Body.Close()
+	if response.StatusCode == http.StatusNotFound {
+		return nil, nil
+	}
+	if response.StatusCode != http.StatusOK {
+		return nil, fmt.Errorf("candidate listing: HTTP %d", response.StatusCode)
+	}
+	var listing struct {
+		Runs []buildRun `json:"workflow_runs"`
+	}
+	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&listing); err != nil {
+		return nil, err
+	}
+	return listing.Runs, nil
 }
 
 func choose(ctx context.Context, repo string, runs []buildRun, resolve func(string) (string, error), verify func(context.Context, string) (Release, error)) (Release, error) {
-	if len(runs) > 30 {
+	if len(runs) > 60 {
 		return Release{}, blocked
 	}
 	seen := map[string]bool{}
