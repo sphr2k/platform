@@ -81,7 +81,7 @@ func (t Topology) eligibleServer(now time.Time, installed, target string, setup 
 	return nil
 }
 
-// ServerUpdate retains the original command name for existing server units.
+// ServerUpdate runs one step of the update journal for the role of this node.
 func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	var t Topology
 	if json.Unmarshal([]byte(readValue("/etc/platform-update.json")), &t) != nil || !t.valid() || t.Name != readValue("/etc/platform-host") {

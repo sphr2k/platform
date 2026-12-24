@@ -12,7 +12,6 @@
         "model": {"const": "generic"},
         "architecture": {"const": "amd64"},
         "image": {"type": "string", "pattern": "^ghcr[.]io/sphr2k/platform/kairos-edge@sha256:[a-f0-9]{64}$"},
-        "bootstrapCliSHA256": {"type": "string", "pattern": "^[a-f0-9]{64}$"},
         "wireguardPrivateKey": {"$ref": "#/$defs/secret"},
         "maintenanceWindow": {
           "type": "object", "additionalProperties": false, "required": ["timezone", "start"],

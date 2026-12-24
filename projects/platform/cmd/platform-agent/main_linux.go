@@ -1,4 +1,5 @@
-// Command platform-agent serves local Kairos observations.
+// Command platform-agent runs on every managed host. It serves local Kairos
+// observations, verifies containers in the OCI hook and applies Kairos updates.
 package main
 
 import (
@@ -8,6 +9,7 @@ import (
 	"net"
 	"os"
 	"os/signal"
+	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
@@ -44,6 +46,12 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "install" {
 		log.Fatal(protocol.Install(context.Background(), protocol.Socket, os.Stdout))
+	}
+	if len(os.Args) > 1 && slices.Contains([]string{"server-update", "edge-update", "verify-update"}, os.Args[1]) {
+		if updateCommands().Execute() != nil {
+			os.Exit(1)
+		}
+		return
 	}
 	enableNRI := flag.Bool("imageguard-nri", false, "register ImageGuard on the local NRI socket")
 	gid := flag.Uint64("operator-gid", 0, "non-root GID that may open the agent socket")
