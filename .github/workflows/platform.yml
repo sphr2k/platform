@@ -24,7 +24,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go.yml@02697d4516a192aeef7b47cc636bbb5023ec50ae
+    uses: sphr2k/ci/.github/workflows/go.yml@d251a8408b430dfea791733d890a5f0968626ba9
     with:
       directory: projects/platform
       product: platform
