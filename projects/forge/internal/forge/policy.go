@@ -41,6 +41,8 @@ type PrincipalConfig struct {
 	ID        string          `yaml:"id"`
 	Issuer    string          `yaml:"issuer"`
 	Condition string          `yaml:"condition"`
+	// stack is set by expandStacks. Only a job that names this stack is the principal.
+	stack string
 }
 type OCIGrant struct {
 	Repositories []string `yaml:"repositories"`
@@ -71,6 +73,8 @@ type VerifiedIdentity struct {
 	Expires  time.Time
 	Claims   map[string]any
 	IssuerID string
+	// Stack is what the job named in stackHeader. GitHub does not sign it.
+	Stack string
 }
 type compiledPrincipal struct {
 	cfg     PrincipalConfig
@@ -316,7 +320,7 @@ func (a *Auth) matched(ctx context.Context, ident *VerifiedIdentity) map[string]
 		return result
 	}
 	for _, p := range a.principals {
-		if p.cfg.Issuer != ident.IssuerID || !p.cfg.Actions.matches(ident.Claims) {
+		if p.cfg.Issuer != ident.IssuerID || p.cfg.stack != ident.Stack || !p.cfg.Actions.matches(ident.Claims) {
 			continue
 		}
 		out, _, err := p.program.ContextEval(ctx, map[string]any{"claims": ident.Claims})

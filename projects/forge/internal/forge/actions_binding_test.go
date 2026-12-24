@@ -109,6 +109,7 @@ func TestPrivateMainActionsPolicy(t *testing.T) {
 		{"mode: private-main", "mode: unknown"},
 		{"refs/heads/main", "refs/heads/other"},
 		{"      reusable: " + testReusableRef + "\n", ""},
+		{"@" + testReusableSHA, ""},
 		{testReusableSHA, "refs/heads/main"},
 		{testReusableSHA, "v1"},
 		{testReusableSHA, testReusableSHA[:7]},
@@ -186,6 +187,39 @@ func TestPrivateMainActionsExchange(t *testing.T) {
 	f.exchange(t, claims, testGitHubPath, testGitHubBody, http.StatusOK)
 	if f.issuer.calls.Load() != 1 {
 		t.Fatal("unexpected installation token issuance")
+	}
+}
+
+// A reviewed caller on a protected branch decides which commit of the reusable workflow runs.
+func TestProtectedCallerMayLeaveOutTheReusableCommit(t *testing.T) {
+	workflow := strings.TrimSuffix(testReusableRef, "@"+testReusableSHA)
+	reusable := "      reusable: " + workflow + "\n"
+	pinnedJob := "      commit: " + testReusableSHA + "\n"
+	if _, _, err := ParsePolicy([]byte(actionsGitHubPolicy(manualEvent, reusable+pinnedJob))); err == nil {
+		t.Error("accepted an unpinned reusable workflow for a pinned manual job")
+	}
+	f := newActionsGitHubFixture(t, actionsGitHubPolicy(pushAction, reusable))
+	other := strings.Repeat("b", 40)
+	for _, tc := range []struct {
+		ref, sha  any
+		protected string
+		status    int
+	}{
+		{testReusableRef, testReusableSHA, "true", http.StatusOK},
+		{workflow + "@" + other, other, "true", http.StatusOK},
+		{testReusableRef, testReusableSHA, "false", http.StatusForbidden},
+		{testReusableRef, other, "true", http.StatusForbidden},
+		{workflow + "@refs/heads/main", testReusableSHA, "true", http.StatusForbidden},
+		{workflow + "@", "", "true", http.StatusForbidden},
+		{strings.Replace(testReusableRef, "shared", "other", 1), testReusableSHA, "true", http.StatusForbidden},
+		{nil, nil, "true", http.StatusForbidden},
+	} {
+		claims := actionsClaims()
+		claims[audClaim], claims["event_name"], claims["ref_protected"] = "forge-github", pushAction, tc.protected
+		if tc.ref != nil {
+			claims["job_workflow_ref"], claims["job_workflow_sha"] = tc.ref, tc.sha
+		}
+		f.exchange(t, claims, testGitHubPath, testGitHubBody, tc.status)
 	}
 }
 

@@ -116,6 +116,7 @@ func (h *STSHandler) exchangeDoppler(w http.ResponseWriter, r *http.Request) {
 		fail(401, "invalid_identity")
 		return
 	}
+	ident.Stack = r.Header.Get(stackHeader)
 	ids = h.auth.PrincipalIDs(ctx, ident)
 	if !h.auth.coversDoppler(ids, scope) {
 		fail(403, "permission_denied")

@@ -88,6 +88,7 @@ func (h *STSHandler) listGrants(w http.ResponseWriter, r *http.Request) {
 		fail(http.StatusUnauthorized, "invalid_identity")
 		return
 	}
+	ident.Stack = r.Header.Get(stackHeader)
 	ids = h.auth.PrincipalIDs(ctx, ident)
 	if len(ids) == 0 {
 		fail(http.StatusForbidden, "permission_denied")

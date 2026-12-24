@@ -22,11 +22,12 @@ stackDefaults:
   ownerId: "123"
   repositoryId: "456"
   repository: example/infra
+  # The one caller of the pinned OpenTofu workflow. Its jobs name their stack in the Forge-Stack header.
+  workflow: stacks.yml
   reusable: example/ci/.github/workflows/shared.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
   stateBucket: example-state
   dopplerProject: infra
 stacks:
-  # Called by example/infra/.github/workflows/web-app.yml.
   web-app:
     dispatch: true
     cloudflare:

@@ -31,15 +31,17 @@ var actionsDomains = map[string]string{
 }
 
 type ActionsBinding struct {
-	Mode               string   `yaml:"mode,omitempty"`
-	Commit             string   `yaml:"commit,omitempty"`
-	OwnerID            string   `yaml:"ownerId"`
-	RepositoryID       string   `yaml:"repositoryId"`
-	Repository         string   `yaml:"repository"`
-	Event              string   `yaml:"event"`
-	Ref                string   `yaml:"ref"`
-	Workflow           string   `yaml:"workflow"`
-	Environment        string   `yaml:"environment,omitempty"`
+	Mode         string `yaml:"mode,omitempty"`
+	Commit       string `yaml:"commit,omitempty"`
+	OwnerID      string `yaml:"ownerId"`
+	RepositoryID string `yaml:"repositoryId"`
+	Repository   string `yaml:"repository"`
+	Event        string `yaml:"event"`
+	Ref          string `yaml:"ref"`
+	Workflow     string `yaml:"workflow"`
+	Environment  string `yaml:"environment,omitempty"`
+	// Reusable is OWNER/REPO/.github/workflows/FILE@COMMIT. A caller on a protected branch may leave out
+	// the commit, because its reviewed source already decides which one runs.
 	Reusable           string   `yaml:"reusable,omitempty"`
 	RunnerEnvironments []string `yaml:"runnerEnvironments,omitempty"`
 }
@@ -50,7 +52,7 @@ var (
 	numericID        = regexp.MustCompile("^[1-9][0-9]*$")
 	repositoryName   = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
 	workflowName     = regexp.MustCompile(`^[a-zA-Z0-9_.-]+\.ya?ml$`)
-	reusableWorkflow = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/\.github/workflows/[a-zA-Z0-9_.-]+\.ya?ml@[0-9a-f]{40}$`)
+	reusableWorkflow = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/\.github/workflows/[a-zA-Z0-9_.-]+\.ya?ml(@[0-9a-f]{40})?$`)
 )
 
 func (b *ActionsBinding) validate(issuer IssuerConfig) error {
@@ -64,17 +66,18 @@ func (b *ActionsBinding) validate(issuer IssuerConfig) error {
 		!repositoryName.MatchString(b.Repository) || !workflowName.MatchString(b.Workflow) ||
 		!strings.HasPrefix(b.Ref, "refs/heads/") || len(b.Ref) == len("refs/heads/") || strings.ContainsAny(b.Ref, "*?[] ") ||
 		(b.Event != pushAction && b.Event != manualEvent && b.Event != scheduledEvent && b.Event != pullRequestEvent) ||
-		(b.Reusable != "" && !reusableWorkflow.MatchString(b.Reusable)) {
+		(b.Reusable != "" && !reusableWorkflow.MatchString(b.Reusable)) ||
+		(b.Reusable != "" && b.Commit != "" && !b.reusablePinned()) {
 		return errors.New("invalid or missing GitHub Actions binding")
 	}
 	switch b.Mode {
 	case privateMainMode:
-		if b.Ref != "refs/heads/main" || b.Reusable == "" || b.Commit != "" || b.Event == pullRequestEvent {
+		if b.Ref != "refs/heads/main" || !b.reusablePinned() || b.Commit != "" || b.Event == pullRequestEvent {
 			return errors.New("private-main binding requires main and a pinned reusable workflow")
 		}
 	case privatePRMode:
 		// ref names the pull request's base branch; the job itself runs on refs/pull/<n>/merge.
-		if b.Event != pullRequestEvent || b.Ref != "refs/heads/main" || b.Reusable == "" || b.Commit != "" || b.Environment != "" {
+		if b.Event != pullRequestEvent || b.Ref != "refs/heads/main" || !b.reusablePinned() || b.Commit != "" || b.Environment != "" {
 			return errors.New("private-pr binding requires pull_request into main and a pinned reusable workflow")
 		}
 	case "":
@@ -131,7 +134,15 @@ func (b *ActionsBinding) matches(c map[string]any) bool {
 	if b.Reusable == "" {
 		return !present || job == caller
 	}
-	return job == b.Reusable && c["job_workflow_sha"] == b.Reusable[len(b.Reusable)-40:]
+	workflow, commit, pinned := strings.Cut(b.Reusable, "@")
+	if !pinned {
+		commit, _ = c["job_workflow_sha"].(string)
+	}
+	return revision.MatchString(commit) && c["job_workflow_sha"] == commit && job == workflow+"@"+commit
+}
+
+func (b *ActionsBinding) reusablePinned() bool {
+	return strings.Contains(b.Reusable, "@")
 }
 
 func (c IssuerConfig) actions() bool {
