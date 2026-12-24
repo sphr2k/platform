@@ -1,10 +1,13 @@
 package verify
 
 import (
+	"errors"
 	"regexp"
 	"strings"
 	"testing"
 
+	"github.com/sphr2k/platform/projects/platform/internal/evidence"
+	"github.com/sphr2k/platform/projects/platform/internal/evidence/evidencetest"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 )
 
@@ -32,23 +35,13 @@ func TestUnsignedIsExactAndNeverFallback(t *testing.T) {
 	}
 }
 
-func TestBundlePredicateFromPayload(t *testing.T) {
-	if !matchesPredicate([]byte(`{"predicateType":"https://sigstore.dev/cosign/sign/v1"}`), sign) {
-		t.Fatal("missing registry annotations must not hide a Cosign statement")
-	}
-	for _, raw := range []string{`{"predicateType":"https://slsa.dev/provenance/v1"}`, `{}`, `null`, `{`} {
-		if matchesPredicate([]byte(raw), sign) {
-			t.Fatal("unrelated or malformed payload selected", raw)
-		}
-	}
-}
-
 func TestSubjectWildcard(t *testing.T) {
 	const workflow = "https://github.com/org/ci/.github/workflows/release.yml@"
-	if id := subject("issuer", workflow+"refs/tags/v1"); id.Subject != workflow+"refs/tags/v1" || id.SubjectRegExp != "" {
-		t.Fatal(id)
+	if exact, pattern := subject(workflow + "refs/tags/v1"); exact != workflow+"refs/tags/v1" || pattern != "" {
+		t.Fatal(exact, pattern)
 	}
-	match := regexp.MustCompile(subject("issuer", workflow+"refs/tags/v*").SubjectRegExp).MatchString
+	_, pattern := subject(workflow + "refs/tags/v*")
+	match := regexp.MustCompile(pattern).MatchString
 	for id, want := range map[string]bool{
 		workflow + "refs/tags/v1.2.3": true,
 		workflow + "refs/heads/v1":    false,
@@ -58,5 +51,29 @@ func TestSubjectWildcard(t *testing.T) {
 		if match(id) != want {
 			t.Error(id)
 		}
+	}
+}
+
+func TestBundlesSelectPredicateAndSigner(t *testing.T) {
+	image, err := evidence.Client{Transport: evidencetest.New(t)}.Open(evidencetest.Ref)
+	if err != nil {
+		t.Fatal(err)
+	}
+	const workflow = "https://github.com/sphr2k/ci/.github/workflows/platform-kairos-release.yml@"
+	signer := evidence.Signer{
+		Trust: evidencetest.Trust(t), Issuer: "https://token.actions.githubusercontent.com",
+		SourceRepository: "sphr2k/platform", SourceRef: "refs/heads/main",
+		SignedTimestamps: true, SkipTransparencyLog: true, SkipCertificateTransparency: true,
+	}
+	signer.Subject, signer.SubjectRegExp = subject(workflow + "*")
+	if err = bundles(t.Context(), image, signer, "https://slsa.dev/provenance/v1"); err != nil {
+		t.Fatal(err)
+	}
+	if err = bundles(t.Context(), image, signer, sign); !errors.Is(err, evidence.SignatureMissing) {
+		t.Fatal(err)
+	}
+	signer.SourceRef = "refs/heads/other"
+	if err = bundles(t.Context(), image, signer, "https://slsa.dev/provenance/v1"); !errors.Is(err, evidence.SignerMismatch) {
+		t.Fatal(err)
 	}
 }
