@@ -12,7 +12,7 @@ RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176b
     /kairos-init validate
 RUN --mount=type=bind,source=arm64-audit,target=/tmp/arm64-audit \
     sh /tmp/arm64-audit
-COPY --from=ghcr.io/sphr2k/platform/platform-agent@sha256:5ad7d0d5f8d49f3ddaf7ddd154214aafc418ab20db08bdaae7460638ec71b013 --chmod=0755 /ko-app/platform-agent /usr/lib/platform-agent
+COPY --from=ghcr.io/sphr2k/platform/platform-agent@sha256:cdedaddb800e5d98189dbd9ae9b729a7fecf86388b08b63ebc4de3eb50de84a3 --chmod=0755 /ko-app/platform-agent /usr/lib/platform-agent
 # Oracle's serial console is the PL011 UART.
 RUN sed -i 's/set baseExtraConsole="console=ttyS0"$/set baseExtraConsole="console=ttyAMA0,115200"/' /etc/cos/bootargs.cfg && \
     grep -q ttyAMA0,115200 /etc/cos/bootargs.cfg

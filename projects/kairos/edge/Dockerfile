@@ -13,7 +13,7 @@ RUN wg --version && \
     test ! -e /usr/bin/k3s && test ! -e /usr/bin/incus && test ! -e /etc/init.d/apparmor
 RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176be66d40c21ab58200c62c84d42907cec2f5bbf53a774ddd702421,src=/kairos-init,dst=/kairos-init \
     /kairos-init validate
-COPY --from=ghcr.io/sphr2k/platform/platform-agent@sha256:990b124e651c993d636b68e745da3e1deabec1ec73884ed05f1495ce59ffd9a5 --chmod=0755 /ko-app/platform-agent /usr/lib/platform-agent
+COPY --from=ghcr.io/sphr2k/platform/platform-agent@sha256:cdedaddb800e5d98189dbd9ae9b729a7fecf86388b08b63ebc4de3eb50de84a3 --chmod=0755 /ko-app/platform-agent /usr/lib/platform-agent
 RUN --mount=type=bind,source=edge,target=/update-src \
     /usr/lib/platform-agent edge-update --help >/dev/null && \
     install -m 0644 -t /usr/lib/systemd/system /update-src/*.service /update-src/*.timer && \
