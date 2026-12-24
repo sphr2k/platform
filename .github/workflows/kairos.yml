@@ -12,4 +12,4 @@ permissions:
   id-token: write
 jobs:
   kairos:
-    uses: sphr2k/ci/.github/workflows/platform-kairos-build.yml@ef03d1a1424e577a128f50b69ee1cea31e6aa009
+    uses: sphr2k/ci/.github/workflows/platform-kairos-build.yml@6f17e2d88ee73be74aa3d239d5132a1cba8d11ab
