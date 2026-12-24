@@ -81,7 +81,7 @@ func prepare(source, output, version string, check bool) error {
 	if err := os.MkdirAll(filepath.Dir(output), 0o755); err != nil {
 		return err
 	}
-	return run(root, "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-ldflags", "-X main.version="+version, "-o", output, ".")
+	return run(root, "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-gcflags=all=-dwarf=false", "-ldflags", "-s -w -X main.version="+version, "-o", output, ".")
 }
 
 func run(dir, tool string, args ...string) error {
