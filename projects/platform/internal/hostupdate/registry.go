@@ -2,42 +2,27 @@ package hostupdate
 
 import (
 	"context"
-	"crypto/sha256"
 	"encoding/json"
 	"fmt"
 	"os"
-	"os/exec"
-	"path/filepath"
 	"regexp"
-	"strings"
 	"time"
+
+	"github.com/sigstore/sigstore-go/pkg/root"
+	"github.com/sphr2k/platform/projects/platform/internal/evidence"
 )
 
-const bundleType = "application/vnd.dev.sigstore.bundle.v0.3+json"
+const (
+	bundleType   = "application/vnd.dev.sigstore.bundle.v0.3+json"
+	buildType    = "https://slsa.dev/provenance/v1"
+	approvalType = "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"
+	issuer       = "https://token.actions.githubusercontent.com"
+	sourceRepo   = "https://github.com/sphr2k/platform"
+)
 
 var invocation = regexp.MustCompile(`^https://github\.com/sphr2k/platform/actions/runs/([1-9][0-9]*)/attempts/([1-9][0-9]*)$`)
 
-type descriptor struct{ Digest, MediaType string }
-type verified struct {
-	VerificationResult struct {
-		Signature struct {
-			Certificate struct{ SourceRepositoryDigest, RunInvocationURI string }
-		}
-		Statement struct {
-			Subject []struct {
-				Name   string
-				Digest struct{ SHA256 string }
-			}
-			PredicateType string
-			Predicate     json.RawMessage
-		}
-	}
-}
-
-type runner func(string, ...string) ([]byte, error)
-
-// Verify uses anonymous registry access and an isolated CLI configuration.
-// The host supplies trusted gh and oras executables on its system PATH.
+// Verify uses anonymous registry access and a fresh trust root.
 func Verify(ctx context.Context, ref string) (Release, error) {
 	if !image.MatchString(ref) {
 		return Release{}, blocked
@@ -53,93 +38,65 @@ func verifyProfile(ctx context.Context, ref string, edge bool) (Release, error) 
 	defer os.RemoveAll(dir)
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	run := func(tool string, args ...string) ([]byte, error) {
-		cmd := exec.CommandContext(ctx, tool, args...)
-		cmd.Dir = dir
-		cmd.Env = []string{"HOME=" + dir, "GH_CONFIG_DIR=" + filepath.Join(dir, "gh"), "DOCKER_CONFIG=" + filepath.Join(dir, "docker"), "GH_NO_UPDATE_NOTIFIER=1"}
-		return cmd.Output()
-	}
-	if err = collect(dir, ref, run); err != nil {
+	client := evidence.Client{Cache: dir}
+	trust, err := client.Trust(ctx, evidence.GitHub)
+	if err != nil {
 		return Release{}, err
 	}
-	if edge {
-		raw, e := os.ReadFile(filepath.Join(dir, "manifest.json"))
-		if e != nil || !edgeIndex(raw) {
-			return Release{}, blocked
-		}
+	return verifyRelease(ctx, client, trust, ref, edge)
+}
+
+func verifyRelease(ctx context.Context, client evidence.Client, trust root.TrustedMaterial, ref string, edge bool) (Release, error) {
+	img, err := client.Open(ref)
+	if err != nil {
+		return Release{}, err
 	}
-	builds, err := check(run, "release", ciRevision, "https://slsa.dev/provenance/v1")
+	manifest, err := img.Manifest(ctx)
+	if err != nil {
+		return Release{}, err
+	}
+	if edge && !edgeIndex(manifest) {
+		return Release{}, blocked
+	}
+	bundles, err := collect(ctx, img)
+	if err != nil {
+		return Release{}, err
+	}
+	builds, err := check(ctx, img, bundles, trust, "release", buildType)
 	if err != nil {
 		return Release{}, fmt.Errorf("build evidence: %w", err)
 	}
-	approvals, err := check(run, "approve", ciRevision, "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1")
+	approvals, err := check(ctx, img, bundles, trust, "approve", approvalType)
 	if err != nil {
 		return Release{}, fmt.Errorf("approval evidence: %w", err)
 	}
 	return selectProfile(ref, builds, approvals, edge)
 }
 
-func collect(dir, ref string, run runner) error {
-	repo, digest, _ := strings.Cut(ref, "@")
-	fetch := func(kind, id string) ([]byte, error) {
-		if !strings.HasPrefix(id, "sha256:") || !hash.MatchString(strings.TrimPrefix(id, "sha256:")) {
-			return nil, blocked
-		}
-		b, err := run("oras", kind, "fetch", "--output", "-", repo+"@"+id)
+// collect rejects the whole set if one attached bundle is malformed.
+func collect(ctx context.Context, img *evidence.Image) ([]*evidence.Bundle, error) {
+	referrers, err := img.Referrers(ctx, bundleType)
+	if err != nil {
+		return nil, err
+	}
+	if len(referrers) == 0 {
+		return nil, evidence.SignatureMissing
+	}
+	if len(referrers) > 64 {
+		return nil, blocked
+	}
+	var bundles []*evidence.Bundle
+	for _, r := range referrers {
+		b, err := img.Bundle(ctx, r)
 		if err != nil {
 			return nil, err
 		}
-		if fmt.Sprintf("sha256:%x", sha256.Sum256(b)) != id {
+		if b.Subject != img.Digest() || b.ArtifactType != bundleType || b.MediaType != bundleType {
 			return nil, blocked
 		}
-		return b, nil
+		bundles = append(bundles, b)
 	}
-	manifest, err := fetch("manifest", digest)
-	if err != nil {
-		return err
-	}
-	if err = os.WriteFile(filepath.Join(dir, "manifest.json"), manifest, 0600); err != nil {
-		return err
-	}
-	data, err := run("oras", "discover", "--depth", "1", "--format", "json", "--artifact-type", bundleType, ref)
-	if err != nil {
-		return err
-	}
-	var refs struct {
-		Digest    string
-		Referrers []descriptor
-	}
-	if json.Unmarshal(data, &refs) != nil || refs.Digest != digest || len(refs.Referrers) == 0 || len(refs.Referrers) > 64 {
-		return blocked
-	}
-	f, err := os.OpenFile(filepath.Join(dir, "bundles.jsonl"), os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0600)
-	if err != nil {
-		return err
-	}
-	defer f.Close()
-	enc := json.NewEncoder(f)
-	for _, r := range refs.Referrers {
-		raw, err := fetch("manifest", r.Digest)
-		if err != nil {
-			return err
-		}
-		var m struct {
-			Subject      descriptor
-			ArtifactType string
-			Layers       []descriptor
-		}
-		if json.Unmarshal(raw, &m) != nil || m.Subject.Digest != digest || m.ArtifactType != bundleType || len(m.Layers) != 1 || m.Layers[0].MediaType != bundleType {
-			return blocked
-		}
-		blob, err := fetch("blob", m.Layers[0].Digest)
-		if err != nil {
-			return err
-		}
-		if err = enc.Encode(json.RawMessage(blob)); err != nil {
-			return err
-		}
-	}
-	return f.Sync()
+	return bundles, nil
 }
 
 type claim struct {
@@ -147,36 +104,71 @@ type claim struct {
 	predicate json.RawMessage
 }
 
-func check(run runner, kind, pin, typ string) ([]claim, error) {
+// signerPattern matches the certificate identity of one workflow file at any
+// ref. accept pins the commit through the signer digest.
+func signerPattern(workflow string) string {
+	return "^" + regexp.QuoteMeta("https://github.com/"+workflow) + "@(refs/.*|[0-9a-f]+)$"
+}
+
+func check(ctx context.Context, img *evidence.Image, bundles []*evidence.Bundle, trust root.TrustedMaterial, kind, typ string) ([]claim, error) {
 	workflow := workflowRoot + kind + ".yml"
-	raw, err := run("gh", "attestation", "verify", "manifest.json", "--bundle", "bundles.jsonl", "--repo", "sphr2k/platform", "--source-ref", "refs/heads/main", "--signer-workflow", workflow, "--signer-digest", pin, "--deny-self-hosted-runners", "--cert-oidc-issuer", "https://token.actions.githubusercontent.com", "--predicate-type", typ, "--format", "json")
-	if err != nil {
-		return nil, err
-	}
-	var rows []verified
-	if json.Unmarshal(raw, &rows) != nil {
-		return nil, blocked
+	// GitHub's authority proves the signing time with a signed timestamp and
+	// writes no transparency log.
+	signer := evidence.Signer{
+		Trust: trust, Issuer: issuer, SubjectRegExp: signerPattern(workflow),
+		SignedTimestamps: true, SkipTransparencyLog: true, SkipCertificateTransparency: true,
 	}
 	var claims []claim
-	for _, row := range rows {
-		cert := row.VerificationResult.Signature.Certificate
-		s := row.VerificationResult.Statement
-		ids := invocation.FindStringSubmatch(cert.RunInvocationURI)
-		if ids == nil || len(s.Subject) != 1 || s.PredicateType != typ || !commitID.MatchString(cert.SourceRepositoryDigest) {
+	var problem error = evidence.SignatureMissing
+	for _, b := range bundles {
+		if b.PredicateType != typ {
 			continue
 		}
-		sub := s.Subject[0]
-		claims = append(claims, claim{Evidence{sub.Name + "@sha256:" + sub.Digest.SHA256, workflow, pin, cert.SourceRepositoryDigest, ids[1], ids[2], typ}, s.Predicate})
+		verified, err := img.Verify(ctx, b, signer)
+		if err != nil {
+			problem = err
+			continue
+		}
+		c, err := accept(verified, workflow, typ)
+		if err != nil {
+			problem = err
+			continue
+		}
+		claims = append(claims, c)
 	}
 	if len(claims) == 0 {
-		return nil, blocked
+		return nil, problem
 	}
 	return claims, nil
 }
 
-func selectRelease(ref string, builds, approvals []claim) (Release, error) {
-	return selectProfile(ref, builds, approvals, false)
+// accept applies every rule on who may build or approve a Kairos image.
+func accept(c evidence.Claims, workflow, typ string) (claim, error) {
+	for _, rule := range []struct {
+		name string
+		ok   bool
+	}{
+		{"issuer", c.Issuer == issuer},
+		{"signer workflow", regexp.MustCompile(signerPattern(workflow)).MatchString(c.Signer)},
+		{"signer digest", c.SignerDigest == ciRevision},
+		{"runner environment", c.RunnerEnvironment == "github-hosted"},
+		{"source repository", c.SourceRepository == sourceRepo},
+		{"source ref", c.SourceRef == "refs/heads/main"},
+		{"source commit", commitID.MatchString(c.SourceDigest)},
+		{"run invocation", invocation.MatchString(c.RunInvocation)},
+	} {
+		if !rule.ok {
+			return claim{}, fmt.Errorf("%w: %s", evidence.SignerMismatch, rule.name)
+		}
+	}
+	if c.PredicateType != typ || len(c.Subjects) != 1 {
+		return claim{}, fmt.Errorf("%w: statement", evidence.EvidenceInvalid)
+	}
+	run := invocation.FindStringSubmatch(c.RunInvocation)
+	sub := c.Subjects[0]
+	return claim{Evidence{sub.Name + "@sha256:" + sub.SHA256, workflow, c.SignerDigest, c.SourceDigest, run[1], run[2], typ}, c.Predicate}, nil
 }
+
 func selectProfile(ref string, builds, approvals []claim, edge bool) (Release, error) {
 	var best Release
 	for _, a := range approvals {

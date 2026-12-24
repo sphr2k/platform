@@ -1,4 +1,4 @@
-package verify
+package evidence
 
 import (
 	"bytes"
@@ -14,10 +14,10 @@ import (
 const maxEvidenceBytes = 16 << 20
 const maxEvidenceItems = 128
 
-// Evidence contains only registry responses consumed by the verifier, never
+// responses contains only registry responses consumed by the verifier, never
 // request headers, token endpoints, redirect URLs or registry credentials.
-type Evidence map[string]EvidenceResponse
-type EvidenceResponse struct {
+type responses map[string]recorded
+type recorded struct {
 	Status int         `json:"status"`
 	Header http.Header `json:"header"`
 	Body   []byte      `json:"body"`
@@ -27,20 +27,20 @@ type evidenceTransport struct {
 	mu        sync.Mutex
 	base      http.RoundTripper
 	offline   bool
-	responses Evidence
+	responses responses
 	bytes     int
 }
 
-func newEvidenceTransport(base http.RoundTripper, evidence Evidence, offline bool) *evidenceTransport {
+func newEvidenceTransport(base http.RoundTripper, evidence responses, offline bool) *evidenceTransport {
 	if base == nil {
 		base = http.DefaultTransport
 	}
-	t := &evidenceTransport{base: base, offline: offline, responses: make(Evidence)}
+	t := &evidenceTransport{base: base, offline: offline, responses: make(responses)}
 	for key, item := range evidence {
 		if len(t.responses) >= maxEvidenceItems || t.bytes+len(item.Body) > maxEvidenceBytes {
 			break
 		}
-		t.responses[key] = EvidenceResponse{Status: item.Status, Header: proofHeaders(item.Header), Body: bytes.Clone(item.Body)}
+		t.responses[key] = recorded{Status: item.Status, Header: proofHeaders(item.Header), Body: bytes.Clone(item.Body)}
 		t.bytes += len(item.Body)
 	}
 	return t
@@ -56,12 +56,12 @@ func proofHeaders(input http.Header) http.Header {
 	return result
 }
 
-func (t *evidenceTransport) snapshot() Evidence {
+func (t *evidenceTransport) snapshot() responses {
 	t.mu.Lock()
 	defer t.mu.Unlock()
-	result := make(Evidence, len(t.responses))
+	result := make(responses, len(t.responses))
 	for key, value := range t.responses {
-		result[key] = EvidenceResponse{Status: value.Status, Header: value.Header.Clone(), Body: bytes.Clone(value.Body)}
+		result[key] = recorded{Status: value.Status, Header: value.Header.Clone(), Body: bytes.Clone(value.Body)}
 	}
 	return result
 }
@@ -128,9 +128,10 @@ func (t *evidenceTransport) roundTrip(request *http.Request, base http.RoundTrip
 		return nil, errors.New("registry evidence exceeds cache limit")
 	}
 	response.Body = io.NopCloser(bytes.NewReader(data))
+	response.ContentLength = int64(len(data))
 	t.mu.Lock()
 	if _, ok := t.responses[key]; !ok && len(t.responses) < maxEvidenceItems && t.bytes+len(data) <= maxEvidenceBytes {
-		t.responses[key] = EvidenceResponse{Status: response.StatusCode, Header: proofHeaders(response.Header), Body: data}
+		t.responses[key] = recorded{Status: response.StatusCode, Header: proofHeaders(response.Header), Body: data}
 		t.bytes += len(data)
 	}
 	t.mu.Unlock()

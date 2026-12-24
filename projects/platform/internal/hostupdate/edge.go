@@ -20,6 +20,8 @@ const edgeRepo = "ghcr.io/sphr2k/platform/kairos-edge"
 
 var edgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(edgeRepo) + "@sha256:[0-9a-f]{64}$")
 
+type runner func(string, ...string) ([]byte, error)
+
 type edgeConfig struct {
 	Name, Model, Architecture, Image, KairosMinor, Timezone, Window, WireguardInterface, IngressService string
 	Enabled                                                                                             bool

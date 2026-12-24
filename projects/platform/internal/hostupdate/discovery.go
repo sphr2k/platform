@@ -7,11 +7,9 @@ import (
 	"fmt"
 	"io"
 	"net/http"
-	"os"
-	"os/exec"
-	"path/filepath"
-	"strings"
 	"time"
+
+	"github.com/sphr2k/platform/projects/platform/internal/evidence"
 )
 
 type buildRun struct {
@@ -56,19 +54,10 @@ func discoverProfile(ctx context.Context, workflow, repo string, verify func(con
 	if err := json.NewDecoder(io.LimitReader(response.Body, 4<<20)).Decode(&listing); err != nil {
 		return Release{}, err
 	}
-	dir, err := os.MkdirTemp("", "kairos-discovery-")
-	if err != nil {
-		return Release{}, err
-	}
-	defer os.RemoveAll(dir)
 	resolve := func(tag string) (string, error) {
 		limited, cancel := context.WithTimeout(ctx, 20*time.Second)
 		defer cancel()
-		cmd := exec.CommandContext(limited, "oras", "resolve", tag)
-		cmd.Dir = dir
-		cmd.Env = []string{"HOME=" + dir, "DOCKER_CONFIG=" + filepath.Join(dir, "docker")}
-		data, err := cmd.Output()
-		return strings.TrimSpace(string(data)), err
+		return evidence.Client{}.Resolve(limited, tag)
 	}
 	return choose(ctx, repo, listing.Runs, resolve, verify)
 }

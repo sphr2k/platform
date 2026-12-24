@@ -38,7 +38,7 @@ func check(ctx context.Context, snapshot imageguard.Snapshot, img identity.Image
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	verifier, err := verify.New(ctx, "/var/lib/rancher/platform-agent/trust")
+	verifier, err := verify.New("/var/lib/rancher/platform-agent/trust")
 	if err != nil {
 		return "", err
 	}
