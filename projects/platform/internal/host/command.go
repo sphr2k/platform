@@ -16,28 +16,11 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 	var known, source, user, commit, checkout string
 	var activate bool
 	var recovery credentialRecovery
-	var toolsDir, slotSHA, receipt string
+	var slotSHA, receipt string
 	h := &cobra.Command{Use: "host", Short: "Manage Kairos bootstrap and OEM configuration"}
 	h.PersistentFlags().StringVar(&known, "known-hosts", "", "Verified OpenSSH host key file (defaults to ~/.ssh/known_hosts)")
 	oem := &cobra.Command{Use: "oem", Short: "Compare or activate managed boot stages"}
 	h.AddCommand(oem)
-	h.AddCommand(&cobra.Command{Use: "edge-update scheduled", Short: "Check a standalone edge release", ValidArgs: []string{"scheduled"}, Args: cobra.MatchAll(cobra.ExactArgs(1), cobra.OnlyValidArgs), RunE: func(cmd *cobra.Command, _ []string) error {
-		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
-		defer cancel()
-		return hostupdate.EdgeUpdate(ctx)
-	}})
-	h.AddCommand(&cobra.Command{Use: "server-update initialize|apply|confirm|request|coordinate|tick [INSTALLED_IMAGE]", Short: "Run the local role-specific update journal under a host lock", Args: cobra.RangeArgs(1, 2), RunE: func(cmd *cobra.Command, args []string) error {
-		var baseline string
-		if (args[0] == "initialize") != (len(args) == 2) {
-			return errors.New("only initialize requires the installed approved image")
-		}
-		if len(args) == 2 {
-			baseline = args[1]
-		}
-		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
-		defer cancel()
-		return hostupdate.ServerUpdate(ctx, args[0], baseline)
-	}})
 	h.AddCommand(&cobra.Command{Use: "discover-update MODEL", Short: "Find the highest verified approval among recent generic or rpi4 builds", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
 		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
 		defer cancel()
@@ -111,7 +94,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 				if err != nil {
 					return err
 				}
-				return bootstrapUpdater(run, id, n, toolsDir, slotSHA)
+				return bootstrapUpdater(run, id, n, slotSHA)
 			}
 			run, err := connect(ctx, n, settings, known)
 			if err != nil {
@@ -146,8 +129,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			c.Flags().BoolVar(&activate, "apply", false, "Install the initial seeds on an unmanaged server")
 		}
 		if op == "bootstrap-updater" {
-			c.Short = "Initialize an approved node baseline using transient, pinned tools"
-			c.Flags().StringVar(&toolsDir, "tools-dir", "", "Directory containing verified Linux tools for the target architecture")
+			c.Short = "Start the update journal of a new node through the agent in its image"
 			c.Flags().StringVar(&slotSHA, "slot-sha256", "", "Independent SHA256 of the installed active slot")
 		}
 		if op == "record-restore" {

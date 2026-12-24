@@ -22,7 +22,6 @@ import (
 
 type Edge struct {
 	Name, Model, Architecture, Image string
-	BootstrapCLI                     string                           `yaml:"bootstrapCliSHA256"`
 	Key                              secretref.Value                  `yaml:"wireguardPrivateKey"`
 	Window                           struct{ Timezone, Start string } `yaml:"maintenanceWindow"`
 	OCI                              struct {
@@ -80,7 +79,6 @@ func (i Inventory) checkAttachment(ctx context.Context) error {
 }
 
 func EdgeCommand(load func() (Inventory, error), root *string, timeout *time.Duration, apply bool) *cobra.Command {
-	var tools string
 	c := &cobra.Command{Use: "edge", Short: "Check the dedicated OCI ingress host", Args: cobra.NoArgs, RunE: func(cmd *cobra.Command, _ []string) error {
 		i, err := load()
 		if err != nil {
@@ -90,9 +88,6 @@ func EdgeCommand(load func() (Inventory, error), root *string, timeout *time.Dur
 			return errors.New("edge bootstrap inventory required")
 		}
 		e := i.Edge
-		if tools != "" && !slotDigest.MatchString(e.BootstrapCLI) {
-			return errors.New("verified edge bootstrap CLI pin required")
-		}
 		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
 		defer cancel()
 		if err = i.checkAttachment(ctx); err != nil {
@@ -117,17 +112,10 @@ func EdgeCommand(load func() (Inventory, error), root *string, timeout *time.Dur
 		if err != nil {
 			return err
 		}
-		if err = i.reconcileEdge(ctx, *root, apply, run, secretref.Doppler, cmd.OutOrStdout()); err != nil {
-			return err
-		}
-		if tools != "" {
-			return installEdgeTools(run, tools, e.BootstrapCLI)
-		}
-		return nil
+		return i.reconcileEdge(ctx, *root, apply, run, secretref.Doppler, cmd.OutOrStdout())
 	}}
 	if apply {
 		c.Short = "Reconcile the dedicated OCI ingress host"
-		c.Flags().StringVar(&tools, "tools-dir", "", "Optional verified tools for the edge updater")
 	}
 	return c
 }

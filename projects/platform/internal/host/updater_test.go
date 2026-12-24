@@ -1,11 +1,8 @@
 package host
 
 import (
-	"crypto/sha256"
 	"errors"
 	"fmt"
-	"os"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -16,44 +13,36 @@ func TestBootstrapUpdaterRejectsInvalidInput(t *testing.T) {
 	node := Node{Model: "rpi4", Role: "server", Architecture: "arm64", Image: piImage + digest}
 	never := func(string, []byte) (string, error) { t.Fatal("unexpected remote operation"); return "", nil }
 	for _, slot := range []string{"", digest + ";id", strings.Repeat("g", 64)} {
-		if bootstrapUpdater(never, "pi", node, "tools", slot) == nil {
+		if bootstrapUpdater(never, "pi", node, slot) == nil {
 			t.Fatal("accepted invalid slot")
 		}
 	}
 	for _, change := range []func(*Node){func(n *Node) { n.Role = "unknown" }, func(n *Node) { n.Model = "generic" }, func(n *Node) { n.Image = piImage + digest + ";id" }} {
 		other := node
 		change(&other)
-		if bootstrapUpdater(never, "pi", other, "tools", digest) == nil {
+		if bootstrapUpdater(never, "pi", other, digest) == nil {
 			t.Fatal("accepted invalid host")
 		}
 	}
-	calls := 0
-	mismatch := errors.New("slot mismatch")
-	run := func(command string, b []byte) (string, error) {
-		calls++
-		if !strings.Contains(command, digest) || len(b) != 0 || strings.Contains(command, "mkdir") {
-			t.Fatal("unexpected mutation before slot verification")
-		}
-		return "", mismatch
-	}
-	if !errors.Is(bootstrapUpdater(run, "pi", node, "tools", digest), mismatch) || calls != 1 {
-		t.Fatal("ignored slot mismatch")
-	}
 }
 
-func TestBootstrapUpdaterMissingTool(t *testing.T) {
-	digest := strings.Repeat("b", 64)
-	node := Node{Model: "rpi4", Role: "server", Architecture: "arm64", Image: piImage + digest}
-	var commands []string
+func TestBootstrapUpdater(t *testing.T) {
+	image, slot := strings.Repeat("a", 64), strings.Repeat("b", 64)
+	node := Node{Model: "rpi4", Role: "server", Architecture: "arm64", Image: piImage + image}
+	failed := errors.New("slot mismatch")
+	calls := 0
 	run := func(command string, b []byte) (string, error) {
-		commands = append(commands, command)
-		if len(b) > 0 || strings.Contains(command, "server-update initialize") {
-			t.Fatal("unverified tool reached host")
+		calls++
+		// The remote shell runs with -e, so each check guards the last line.
+		checks, start, ok := strings.Cut(command, "\n/usr/lib/platform-agent server-update initialize ")
+		if !ok || start != node.Image || len(b) != 0 || strings.Contains(command, "'") ||
+			!strings.Contains(checks, "test ! -e /usr/local/var/lib/platform-update/state.json") || !strings.Contains(checks, `= "`+slot+`"`) {
+			t.Fatal(command)
 		}
-		return "", nil
+		return "", failed
 	}
-	if installBootstrapTools(run, "pi", node, t.TempDir(), digest, map[string]string{"gh": digest, "oras": digest, "platformctl": digest}) == nil || len(commands) != 3 || !strings.Contains(commands[2], "rmdir -- /run/platform-updater") {
-		t.Fatal("expected failure and cleanup")
+	if !errors.Is(bootstrapUpdater(run, "pi", node, slot), failed) || calls != 1 {
+		t.Fatal("ignored failed initialization")
 	}
 }
 
@@ -72,7 +61,7 @@ func TestRecordRestore(t *testing.T) {
 		if b == nil {
 			return fmt.Sprintf(`{"Installed":{"Image":%q,"Sequence":1},"SlotHash":%q,"Pending":%s}`, node.Image, hash, pending), nil
 		}
-		if strings.Contains(command, "--on-calendar=") || !strings.Contains(command, "platform-first-update.timer") || !strings.Contains(command, "flock -n") || !strings.Contains(command, "mv -fT") || string(b) != string(evidence) {
+		if !strings.Contains(command, "systemctl is-active --quiet platform-server-update.timer") || !strings.Contains(command, "flock -n") || !strings.Contains(command, "mv -fT") || string(b) != string(evidence) {
 			t.Fatal("invalid timer or receipt")
 		}
 		return "", nil
@@ -90,7 +79,7 @@ func TestRecordRestore(t *testing.T) {
 	}
 }
 
-func TestWorkerBootstrapTick(t *testing.T) {
+func TestBootstrapTarget(t *testing.T) {
 	digest := strings.Repeat("c", 64)
 	node := Node{Model: "generic", Role: "agent", Architecture: "amd64", Image: genericImage + digest}
 	if !bootstrapTarget("edge-worker", node) {
@@ -100,28 +89,5 @@ func TestWorkerBootstrapTick(t *testing.T) {
 	other.Image = piImage + digest
 	if bootstrapTarget("edge-worker", other) {
 		t.Fatal("mismatched model accepted")
-	}
-	dir := t.TempDir()
-	pins := map[string]string{}
-	for _, name := range []string{"gh", "oras", "platformctl"} {
-		if err := os.WriteFile(filepath.Join(dir, name), []byte(name), 0600); err != nil {
-			t.Fatal(err)
-		}
-		pins[name] = fmt.Sprintf("%x", sha256.Sum256([]byte(name)))
-	}
-	var cmds []string
-	run := func(command string, b []byte) (string, error) {
-		cmds = append(cmds, command)
-		return "", nil
-	}
-	if err := installBootstrapTools(run, "edge-worker", node, dir, digest, nil); err == nil || len(cmds) != 1 {
-		t.Fatal("missing pins allowed mutation")
-	}
-	cmds = nil
-	if err := installBootstrapTools(run, "edge-worker", node, dir, digest, pins); err != nil {
-		t.Fatal(err)
-	}
-	if len(cmds) != 7 || !strings.Contains(cmds[5], "initialize "+node.Image) || !strings.Contains(cmds[6], "server-update tick") || !strings.Contains(cmds[6], "--on-calendar=") {
-		t.Fatal(cmds)
 	}
 }
