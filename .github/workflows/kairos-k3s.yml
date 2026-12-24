@@ -19,6 +19,6 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@6cb7aab24ea3315227292527f102932b284f2961
+    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@aaf34831b5c0f35dff4287edd7ddd72b2bf0ac5e
     with:
       variant: generic
