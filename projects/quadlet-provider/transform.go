@@ -102,7 +102,7 @@ func checkImagesBeforeChange(file *dst.File) error {
 			continue
 		}
 		if index != -1 {
-			return fmt.Errorf("Apply claims ownership more than once")
+			return fmt.Errorf("ownership claimed more than once in Apply")
 		}
 		index = i
 	}

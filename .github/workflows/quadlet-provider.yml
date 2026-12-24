@@ -1,0 +1,32 @@
+name: quadlet-provider
+on:
+  pull_request:
+    types: [opened, synchronize, reopened, edited]
+    paths:
+      - .github/workflows/quadlet-provider.yml
+      - projects/quadlet-provider/**
+  # No path filter: the plan decides whether this product needs a release, and finishes an interrupted one.
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      approve_v1:
+        description: Release v1.0.0
+        type: boolean
+        default: false
+concurrency:
+  group: quadlet-provider-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+permissions: {}
+jobs:
+  provider:
+    permissions:
+      contents: write
+      packages: write
+      id-token: write
+    uses: sphr2k/ci/.github/workflows/go.yml@8b0f9d4d6cd1e01a36fbf116b5be2996a723346a
+    with:
+      directory: projects/quadlet-provider
+      product: quadlet-provider
+      provider: quadlet
+      approve-v1: ${{ inputs.approve_v1 == true }}
