@@ -113,7 +113,6 @@ func TestPrivateMainActionsPolicy(t *testing.T) {
 		{testReusableSHA, "v1"},
 		{testReusableSHA, testReusableSHA[:7]},
 		{"event: push", "event: workflow_dispatch\n      commit: " + testReusableSHA},
-		{testRunnerRule, ""},
 		{testRunnerRule, "      runnerEnvironments: []\n"},
 		{"[github-hosted]", "[other]"},
 		{"[github-hosted]", "[github-hosted, self-hosted]"},
@@ -128,6 +127,25 @@ func TestPrivateMainAcceptsOneSelfHostedRunnerClass(t *testing.T) {
 	policy := strings.Replace(privateMainPolicy(), "[github-hosted]", "[self-hosted]", 1)
 	if _, _, err := ParsePolicy([]byte(policy)); err != nil {
 		t.Fatalf("rejected a self-hosted private-main policy: %v", err)
+	}
+}
+
+func TestRunnerListIsOptional(t *testing.T) {
+	for name, policy := range map[string]string{
+		"private-main": strings.Replace(privateMainPolicy(), testRunnerRule, "", 1),
+		"private-pr":   strings.Replace(privatePRPolicy(), "      runnerEnvironments: [self-hosted]\n", "", 1),
+		"schedule":     actionsGitHubPolicy(scheduledEvent, ""),
+	} {
+		if _, _, err := ParsePolicy([]byte(policy)); err != nil {
+			t.Errorf("rejected %s policy without a runner list: %v", name, err)
+		}
+	}
+	f := newActionsGitHubFixture(t, actionsGitHubPolicy(scheduledEvent, ""))
+	claims := actionsClaims()
+	claims[audClaim], claims["event_name"] = "forge-github", scheduledEvent
+	for _, runner := range []string{githubHostedRunner, selfHostedRunner} {
+		claims["runner_environment"] = runner
+		f.exchange(t, claims, testGitHubPath, testGitHubBody, http.StatusOK)
 	}
 }
 
@@ -174,7 +192,6 @@ func TestPrivateMainActionsExchange(t *testing.T) {
 func TestScheduledActionsPolicy(t *testing.T) {
 	policy := actionsGitHubPolicy(scheduledEvent, testRunnerRule)
 	for _, invalid := range []string{
-		actionsGitHubPolicy(scheduledEvent, ""),
 		actionsGitHubPolicy(scheduledEvent, testRunnerRule+"      commit: "+testReusableSHA+"\n"),
 	} {
 		if _, _, err := ParsePolicy([]byte(invalid)); err == nil {

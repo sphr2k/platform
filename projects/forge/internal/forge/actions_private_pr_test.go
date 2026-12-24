@@ -23,7 +23,6 @@ func TestPrivatePRActionsPolicy(t *testing.T) {
 		{"refs/heads/main", "refs/heads/other"},
 		{"refs/heads/main", "refs/pull/*/merge"},
 		{"      reusable: " + testReusableRef + "\n", ""},
-		{"      runnerEnvironments: [self-hosted]\n", ""},
 		{"event: pull_request", "event: pull_request_target"},
 		{"contents: read", "contents: write"},
 	} {
