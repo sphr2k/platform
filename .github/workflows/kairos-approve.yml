@@ -1,38 +1,15 @@
-name: Approve paired Kairos release
+name: Approve Kairos images
 on:
   workflow_dispatch:
     inputs:
-      source: {description: Common main commit, type: string, required: true}
-      generic-digest: {type: string, required: true}
-      generic-run-id: {type: string, required: true}
-      generic-attempt: {type: string, required: true}
-      rpi4-digest: {type: string, required: true}
-      rpi4-run-id: {type: string, required: true}
-      rpi4-attempt: {type: string, required: true}
-permissions: {}
+      source: {description: Main commit of the build, type: string, required: true}
+permissions:
+  actions: read
+  contents: read
+  packages: write
+  id-token: write
 jobs:
-  generic:
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
+  approve:
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@ef03d1a1424e577a128f50b69ee1cea31e6aa009
     with:
-      variant: generic
-      digest: ${{ inputs.generic-digest }}
       source: ${{ inputs.source }}
-      run-id: ${{ inputs.generic-run-id }}
-      attempt: ${{ inputs.generic-attempt }}
-  rpi4:
-    needs: generic
-    permissions:
-      contents: read
-      packages: write
-      id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
-    with:
-      variant: rpi4
-      digest: ${{ inputs.rpi4-digest }}
-      source: ${{ inputs.source }}
-      run-id: ${{ inputs.rpi4-run-id }}
-      attempt: ${{ inputs.rpi4-attempt }}

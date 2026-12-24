@@ -2,49 +2,15 @@ name: Kairos installation media
 on:
   workflow_dispatch:
     inputs:
-      variant:
-        type: choice
-        options: [generic, rpi4, edge, podman]
-        required: true
-      digest:
-        description: Signed OCI digest including sha256 prefix
-        type: string
-        required: true
-      source:
-        description: Full source commit of the Kairos build
-        type: string
-        required: true
-      run-id:
-        description: Producer workflow run ID
-        type: string
-        required: true
-      attempt:
-        description: Attested run attempt
-        type: string
-        required: true
-permissions: {}
+      variant: {type: choice, options: [generic, rpi4, edge, podman], required: true}
+      source: {description: Main commit of the build, type: string, required: true}
+permissions:
+  actions: read
+  contents: read
+  packages: read
 jobs:
-  cluster:
-    if: inputs.variant == 'generic' || inputs.variant == 'rpi4'
-    permissions:
-      contents: read
-      packages: read
-    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
+  media:
+    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@ef03d1a1424e577a128f50b69ee1cea31e6aa009
     with:
       variant: ${{ inputs.variant }}
-      digest: ${{ inputs.digest }}
       source: ${{ inputs.source }}
-      run-id: ${{ inputs.run-id }}
-      attempt: ${{ inputs.attempt }}
-  standalone:
-    if: inputs.variant == 'edge' || inputs.variant == 'podman'
-    permissions:
-      contents: read
-      packages: read
-    uses: sphr2k/ci/.github/workflows/platform-kairos-media.yml@81de8513a6629bbd5a1fe2424949d7372233b0bc
-    with:
-      variant: ${{ inputs.variant }}
-      digest: ${{ inputs.digest }}
-      source: ${{ inputs.source }}
-      run-id: ${{ inputs.run-id }}
-      attempt: ${{ inputs.attempt }}
