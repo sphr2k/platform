@@ -40,6 +40,8 @@ type StackConfig struct {
 	Oracle     bool              `yaml:"oracle,omitempty"`
 	Doppler    *DopplerGrant     `yaml:"doppler,omitempty"`
 	Cloudflare []StackCloudflare `yaml:"cloudflare,omitempty"`
+	// R2 lets an apply use objects outside its state. Plans do not get it.
+	R2 *cloudflare.R2Policy `yaml:"r2,omitempty"`
 }
 
 // StackCloudflare names the permissions on the account, or on one zone. Plans get only the read ones.
@@ -99,6 +101,9 @@ func (cfg *PolicyConfig) addStackRole(name string, stack StackConfig, issuer, ro
 		// An apply adds copies of its state but can neither read nor change them.
 		add(GrantConfig{Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{
 			Buckets: []string{defaults.StateBucket}, Prefix: "_backup/" + name + "/", Actions: []string{"PutObject"}}}})
+		if stack.R2 != nil {
+			add(GrantConfig{Cloudflare: &CloudflareGrant{R2: stack.R2}})
+		}
 	}
 	secrets := stack.Doppler
 	if secrets == nil {

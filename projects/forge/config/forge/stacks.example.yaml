@@ -36,6 +36,7 @@ stacks:
       - zone: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
         read: [DNS Read]
         write: [DNS Write]
+    r2: {buckets: [example-data], prefix: index/, actions: [GetObject, PutObject]}
   vm-host:
     oracle: true
     doppler: {project: hosts, config: prd}
