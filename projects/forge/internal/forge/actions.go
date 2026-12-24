@@ -27,6 +27,7 @@ var actionsDomains = map[string]string{
 	"forge-github": githubUsage, ociAudience: "oci",
 	"forge-cloudflare-api": apiUsage, "forge-cloudflare-r2": r2Usage,
 	"forge-doppler": dopplerUsage, "forge-oracle": oracleUsage,
+	"forge-grants": grantsUsage,
 }
 
 type ActionsBinding struct {

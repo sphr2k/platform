@@ -1,0 +1,40 @@
+# Synthetic only. Each stack expands into a read-only plan, an apply on main and, if asked for, a dispatch.
+apiVersion: forge/v1
+oracle:
+  domain: https://idcs-00000000000000000000000000000000.identity.oraclecloud.com
+  clientId: example-client
+  resourceType: github
+doppler:
+  tokenBudget: 20
+  ttl: 3m
+cloudflare:
+  apiBoundary:
+    account: [Workers Scripts Read, Workers Scripts Write]
+    zone: [DNS Read, DNS Write]
+  account: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  maxTTL: 30m
+issuers:
+  - id: actions
+    issuer: https://token.actions.githubusercontent.com
+    usages: [github-actions]
+    audiences: [forge-grants, forge-cloudflare-api, forge-cloudflare-r2, forge-doppler, forge-oracle]
+stackDefaults:
+  ownerId: "123"
+  repositoryId: "456"
+  repository: example/infra
+  reusable: example/ci/.github/workflows/shared.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+  stateBucket: example-state
+  dopplerProject: infra
+stacks:
+  # Called by example/infra/.github/workflows/web-app.yml.
+  web-app:
+    dispatch: true
+    cloudflare:
+      - read: [Workers Scripts Read]
+        write: [Workers Scripts Write]
+      - zone: bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb
+        read: [DNS Read]
+        write: [DNS Write]
+  vm-host:
+    oracle: true
+    doppler: {project: hosts, config: prd}

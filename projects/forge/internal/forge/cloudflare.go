@@ -207,9 +207,9 @@ func (b *cloudflareBroker) allow(ids []string, limit int) bool {
 
 type exchangeRequest struct {
 	Account string                `json:"account"`
-	TTL     *int64                `json:"ttl_seconds"`
-	API     []cloudflare.APIGrant `json:"api"`
-	R2      *cloudflare.R2Grant   `json:"r2"`
+	TTL     *int64                `json:"ttl_seconds,omitempty"`
+	API     []cloudflare.APIGrant `json:"api,omitempty"`
+	R2      *cloudflare.R2Grant   `json:"r2,omitempty"`
 }
 
 func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *CloudflareConfig, usage string) (time.Duration, bool) {
