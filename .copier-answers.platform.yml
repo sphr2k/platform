@@ -1,0 +1,10 @@
+_commit: mise-oci/v1.0.0-128-g0187283
+_src_path: gh:sphr2k/ci
+ci_ref: 0187283952e6576010af4ce0dd36ab67c3120070
+cli: ./cmd/platformctl
+directory: projects/platform
+images: ./cmd/platform-operator ./cmd/platform-agent
+language: go
+not_shipped: ""
+product: platform
+workflow_only: true
