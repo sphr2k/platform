@@ -1,0 +1,3 @@
+repository=https://github.com/savely-krasovsky/terraform-provider-quadlet.git
+commit=05b9db68de815a0426e8367a7542788c45e80c4d
+version=v0.5.1
