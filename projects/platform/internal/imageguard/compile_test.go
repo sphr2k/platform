@@ -3,12 +3,10 @@ package imageguard
 import (
 	"strings"
 	"testing"
-
-	api "github.com/sphr2k/platform/projects/platform/api/v1alpha1"
 )
 
 func TestCompile(t *testing.T) {
-	s := api.ImageGuardPolicySpec{Mode: "audit", Templates: map[string]api.TrustTemplate{"github": {Issuer: "https://token.actions.githubusercontent.com", TransparencyLog: "required", CertificateTransparency: "required"}}, Signers: map[string]api.Signer{"release": {Extends: "github", Repository: "org/project", Workflow: "release.yml", Ref: "refs/heads/main", Images: []string{"ghcr.io/org/*"}}}}
+	s := Spec{Mode: "audit", Templates: map[string]Template{"github": {Issuer: "https://token.actions.githubusercontent.com", TransparencyLog: "required", CertificateTransparency: "required"}}, Signers: map[string]Signer{"release": {Extends: "github", Repository: "org/project", Workflow: "release.yml", Ref: "refs/heads/main", Images: []string{"ghcr.io/org/*"}}}}
 	p, err := Compile(s)
 	if err != nil {
 		t.Fatal(err)
@@ -20,25 +18,25 @@ func TestCompile(t *testing.T) {
 	if _, ok := p.Lookup("ghcr.io/organization/service"); ok {
 		t.Fatal("namespace boundary")
 	}
-	s.Signers["other"] = api.Signer{Extends: "github", Identity: "other", Images: []string{"ghcr.io/org/service"}}
+	s.Signers["other"] = Signer{Extends: "github", Identity: "other", Images: []string{"ghcr.io/org/service"}}
 	if _, err := Compile(s); err == nil {
 		t.Fatal("overlap")
 	}
 	delete(s.Signers, "other")
 	for _, image := range []string{"ghcr.io/org/service", "ghcr.io/other/*", "ghcr.io/org/service@sha256:" + strings.Repeat("a", 64), "ghcr.io/other/service:latest", "ghcr.io/other/service@sha256:abc"} {
-		s.Unsigned = []api.UnsignedImage{api.UnsignedImage(image)}
+		s.Unsigned = []string{image}
 		if _, err := Compile(s); err == nil {
 			t.Fatal(image)
 		}
 	}
-	s.Unsigned = []api.UnsignedImage{api.UnsignedImage("ghcr.io/other/service@sha256:" + strings.Repeat("a", 64))}
+	s.Unsigned = []string{"ghcr.io/other/service@sha256:" + strings.Repeat("a", 64)}
 	if _, err := Compile(s); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestGitHubSourceConstraints(t *testing.T) {
-	template := api.TrustTemplate{Issuer: "https://token.actions.githubusercontent.com", TrustRoot: "github", PredicateType: "https://slsa.dev/provenance/v1", TransparencyLog: "disabled", CertificateTransparency: "disabled", SourceRepository: "org/source", SourceRef: "refs/heads/main"}
+	template := Template{Issuer: "https://token.actions.githubusercontent.com", TrustRoot: "github", PredicateType: "https://slsa.dev/provenance/v1", TransparencyLog: "disabled", CertificateTransparency: "disabled", SourceRepository: "org/source", SourceRef: "refs/heads/main"}
 	if !validTrust(template) {
 		t.Fatal("valid signed timestamp policy rejected")
 	}
@@ -54,7 +52,7 @@ func TestGitHubSourceConstraints(t *testing.T) {
 }
 
 func TestRepositoryException(t *testing.T) {
-	p, err := Compile(api.ImageGuardPolicySpec{Mode: "enforce", Unsigned: []api.UnsignedImage{"ghcr.io/org/service"}})
+	p, err := Compile(Spec{Mode: "enforce", Unsigned: []string{"ghcr.io/org/service"}})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -67,12 +65,12 @@ func TestRepositoryException(t *testing.T) {
 }
 
 func TestWorkflowRefs(t *testing.T) {
-	public := api.TrustTemplate{Issuer: "https://token.actions.githubusercontent.com"}
+	public := Template{Issuer: "https://token.actions.githubusercontent.com"}
 	private := public
 	private.SourceRepository = "org/source"
 	for _, c := range []struct {
 		ref   string
-		trust api.TrustTemplate
+		trust Template
 		valid bool
 	}{
 		{"refs/tags/v1.2.3", public, true},
@@ -85,12 +83,12 @@ func TestWorkflowRefs(t *testing.T) {
 		{"refs/tags/*-rc", public, false},
 		{"v*", private, false},
 	} {
-		s := api.Signer{Repository: "org/ci", Workflow: "release.yml", Ref: c.ref}
+		s := Signer{Repository: "org/ci", Workflow: "release.yml", Ref: c.ref}
 		if id, err := identity(s, c.trust); (err == nil) != c.valid {
 			t.Errorf("%q: %q %v", c.ref, id, err)
 		}
 	}
-	if _, err := identity(api.Signer{Identity: "https://github.com/*"}, private); err == nil {
+	if _, err := identity(Signer{Identity: "https://github.com/*"}, private); err == nil {
 		t.Error("accepted a pattern as a full identity")
 	}
 }

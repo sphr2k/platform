@@ -120,7 +120,7 @@ func compile(kind string, fields map[string]any) (any, error) {
 		if err := decode(&s); err != nil {
 			return nil, err
 		}
-		return imageguard.Compile(s)
+		return imageguard.Compile(s.Policy())
 	case Updates:
 		var s api.NodeUpdatePolicySpec
 		if err := decode(&s); err != nil {
@@ -158,5 +158,5 @@ func snapshot(kind string, obj *unstructured.Unstructured) (resources.PolicySpec
 	if err != nil {
 		return result, err
 	}
-	return resources.PolicySpec{UID: string(obj.GetUID()), Generation: obj.GetGeneration(), Document: string(source), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}, nil
+	return resources.PolicySpec{Generation: obj.GetGeneration(), Document: string(source), Digest: fmt.Sprintf("sha256:%x", sha256.Sum256(data))}, nil
 }

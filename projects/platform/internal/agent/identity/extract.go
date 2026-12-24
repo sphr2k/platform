@@ -11,7 +11,6 @@ import (
 	"path"
 
 	v1 "github.com/opencontainers/image-spec/specs-go/v1"
-	"google.golang.org/grpc"
 	"google.golang.org/grpc/metadata"
 )
 
@@ -20,7 +19,12 @@ const maxFile = 256 << 20
 // Extract copies one regular file of a resolved image to out. It reads the layers
 // from the local content store, so nothing the container changed can show up.
 // Discard out when it returns an error: a layer's digest is known only at its end.
-func Extract(ctx context.Context, conn grpc.ClientConnInterface, img Image, file string, out io.Writer) error {
+func (c Containerd) Extract(ctx context.Context, img Image, file string, out io.Writer) error {
+	conn, err := c.dial()
+	if err != nil {
+		return err
+	}
+	defer conn.Close()
 	ctx, cancel := context.WithCancel(metadata.NewOutgoingContext(ctx, metadata.Pairs("containerd-namespace", "k8s.io")))
 	defer cancel()
 	return extract(img.layers, file, out, func(digest string) (io.Reader, error) { return open(ctx, conn, digest) })

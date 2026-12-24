@@ -8,12 +8,11 @@ import (
 	"regexp"
 	"strings"
 
-	api "github.com/sphr2k/platform/projects/platform/api/v1alpha1"
 	"oras.land/oras-go/v2/registry"
 )
 
 type Rule struct {
-	Trust    api.TrustTemplate
+	Trust    Template
 	Identity string
 }
 type Policy struct {
@@ -27,7 +26,7 @@ var githubRepo = regexp.MustCompile("^[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+$")
 var refPrefix = regexp.MustCompile("^refs/(heads|tags)/[^ *@\n]*[*]$")
 var workflowFile = regexp.MustCompile("^[A-Za-z0-9_.-]+[.]ya?ml$")
 
-func validTrust(t api.TrustTemplate) bool {
+func validTrust(t Template) bool {
 	switch t.TrustRoot {
 	case "github":
 		if t.Issuer != "https://token.actions.githubusercontent.com" || !githubRepo.MatchString(t.SourceRepository) || !strings.HasPrefix(t.SourceRef, "refs/") || t.PredicateType != "https://slsa.dev/provenance/v1" || t.TransparencyLog != "disabled" || t.CertificateTransparency != "disabled" {
@@ -47,7 +46,7 @@ func validTrust(t api.TrustTemplate) bool {
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.User != nil || u.Fragment != "" {
 		return false
 	}
-	for _, check := range []api.Requirement{t.TransparencyLog, t.CertificateTransparency} {
+	for _, check := range []string{t.TransparencyLog, t.CertificateTransparency} {
 		if check != "required" && check != "disabled" {
 			return false
 		}
@@ -57,14 +56,14 @@ func validTrust(t api.TrustTemplate) bool {
 
 // A trailing * accepts every branch or tag with that prefix. A bare * also accepts
 // commits and requires a template that constrains the calling repository.
-func validRef(ref string, t api.TrustTemplate) bool {
+func validRef(ref string, t Template) bool {
 	if ref == "*" {
 		return t.SourceRepository != ""
 	}
 	return refPrefix.MatchString(ref) || strings.HasPrefix(ref, "refs/") && !strings.ContainsAny(ref, " *@\n")
 }
 
-func identity(s api.Signer, t api.TrustTemplate) (string, error) {
+func identity(s Signer, t Template) (string, error) {
 	shorthand := s.Repository != "" || s.Workflow != "" || s.Ref != ""
 	if t.PublicKeyURL != "" && !shorthand && s.Identity == "" {
 		return "", nil
@@ -85,7 +84,7 @@ func matches(pattern, repo string) bool {
 	return pattern == repo || strings.HasSuffix(pattern, "/*") && strings.HasPrefix(repo, strings.TrimSuffix(pattern, "*"))
 }
 
-func Compile(spec api.ImageGuardPolicySpec) (Policy, error) {
+func Compile(spec Spec) (Policy, error) {
 	if spec.Mode != "audit" && spec.Mode != "enforce" {
 		return Policy{}, errors.New("invalid mode")
 	}
@@ -118,8 +117,7 @@ func Compile(spec api.ImageGuardPolicySpec) (Policy, error) {
 			p.Rules[pattern] = Rule{Trust: t, Identity: id}
 		}
 	}
-	for _, raw := range spec.Unsigned {
-		image := string(raw)
+	for _, image := range spec.Unsigned {
 		repo, digest, ok := strings.Cut(image, "@sha256:")
 		ref, err := registry.ParseReference(repo)
 		if (ok && !pin.MatchString(digest)) || err != nil || ref.Reference != "" || strings.Contains(repo, "*") || p.Unsigned[image] {

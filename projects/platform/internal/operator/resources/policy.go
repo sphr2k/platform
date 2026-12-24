@@ -10,7 +10,6 @@ const PolicyType = "PolicySnapshots.platform.sphr2k.io"
 
 // PolicySpec is volatile. A snapshot never authorizes a maintenance operation.
 type PolicySpec struct {
-	UID        string
 	Generation int64
 	Document   string
 	Digest     string

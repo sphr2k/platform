@@ -63,15 +63,13 @@ func Serve(ctx context.Context, l net.Listener, identify func(net.Conn) (peer.Ca
 	}))
 	mux.HandleFunc("PUT "+protocol.PolicyPath, only(peer.Operator, func(w http.ResponseWriter, r *http.Request, _ peer.Caller) {
 		var s imageguard.Snapshot
-		dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 1<<20))
-		dec.DisallowUnknownFields()
-		if dec.Decode(&s) != nil || dec.Decode(new(any)) != io.EOF {
+		if imageguard.Decode(r.Body, &s) != nil {
 			http.Error(w, "invalid snapshot", 400)
 			return
 		}
 		mu.Lock()
 		defer mu.Unlock()
-		if err := s.Store(path, status.Cached); err != nil {
+		if err := s.Store(path); err != nil {
 			http.Error(w, "snapshot rejected", 422)
 			return
 		}

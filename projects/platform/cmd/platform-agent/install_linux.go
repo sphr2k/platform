@@ -10,9 +10,6 @@ import (
 	"os"
 	"syscall"
 	"time"
-
-	"github.com/sphr2k/platform/projects/platform/internal/agent/identity"
-	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 )
 
 const (
@@ -40,23 +37,18 @@ func startNext() error {
 func install(ctx context.Context, id string) (bool, error) {
 	ctx, cancel := context.WithTimeout(ctx, 2*time.Minute)
 	defer cancel()
-	snapshot, err := imageguard.Load(policyPath)
-	if err != nil {
-		return false, fmt.Errorf("no valid ImageGuard snapshot: %w", err)
-	}
-	conn, err := containerd()
+	snapshot, err := k3s.Policy()
 	if err != nil {
 		return false, err
 	}
-	defer conn.Close()
-	img, err := identity.Resolve(ctx, conn, id)
+	img, err := containerd.Resolve(ctx, id)
 	if err != nil {
 		return false, err
 	}
 	if img.Repository != agentRepository {
 		return false, fmt.Errorf("%s is not the agent image", img.Repository)
 	}
-	decision, err := check(ctx, snapshot, img)
+	decision, err := k3s.Check(ctx, snapshot, img)
 	if err != nil {
 		return false, fmt.Errorf("verify %s: %w", img.Digest, err)
 	}
@@ -71,7 +63,7 @@ func install(ctx context.Context, id string) (bool, error) {
 		return false, err
 	}
 	hash := sha256.New()
-	err = identity.Extract(ctx, conn, img, agentFile, io.MultiWriter(f, hash))
+	err = containerd.Extract(ctx, img, agentFile, io.MultiWriter(f, hash))
 	if err = errors.Join(err, f.Close()); err != nil {
 		return false, err
 	}
