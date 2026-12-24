@@ -33,6 +33,7 @@ type IssuerConfig struct {
 	Audiences []string `yaml:"audiences"`
 	// Usages lists the credential types this issuer's identities may hold grants for: oci, sts (GitHub),
 	// cloudflare-r2, cloudflare-api, doppler or github-actions. oci and github-actions stand alone.
+	// Only GitHub Actions identities can hold oracle grants.
 	Usages []string `yaml:"usages"`
 }
 type PrincipalConfig struct {
@@ -46,6 +47,8 @@ type OCIGrant struct {
 	Actions      []string `yaml:"actions"`
 }
 type GrantConfig struct {
+	// Oracle allows the exchange. What the token may do is decided by IAM policies in Oracle.
+	Oracle     bool             `yaml:"oracle,omitempty"`
 	Doppler    *DopplerGrant    `yaml:"doppler,omitempty"`
 	Cloudflare *CloudflareGrant `yaml:"cloudflare,omitempty"`
 	Principal  string           `yaml:"principal"`
@@ -53,6 +56,7 @@ type GrantConfig struct {
 	GitHub     *domain.Grant    `yaml:"github,omitempty"`
 }
 type PolicyConfig struct {
+	Oracle     *OracleConfig     `yaml:"oracle,omitempty"`
 	Doppler    *DopplerConfig    `yaml:"doppler,omitempty"`
 	Cloudflare *CloudflareConfig `yaml:"cloudflare,omitempty"`
 	APIVersion string            `yaml:"apiVersion"`
@@ -82,6 +86,7 @@ type verifiedIssuer struct {
 const pairSkew = time.Minute
 
 type Auth struct {
+	oracle     *OracleConfig
 	doppler    *DopplerConfig
 	cloudflare *CloudflareConfig
 	issuers    []verifiedIssuer
@@ -124,7 +129,12 @@ func ParsePolicy(data []byte) (*Auth, []IssuerConfig, error) {
 			return nil, nil, err
 		}
 	}
-	a := &Auth{cloudflare: cfg.Cloudflare, doppler: cfg.Doppler}
+	if cfg.Oracle != nil {
+		if err := cfg.Oracle.validate(); err != nil {
+			return nil, nil, err
+		}
+	}
+	a := &Auth{cloudflare: cfg.Cloudflare, doppler: cfg.Doppler, oracle: cfg.Oracle}
 	principals := map[string]PrincipalConfig{}
 	for _, p := range cfg.Principals {
 		if p.ID == "" || p.Condition == "" || p.Issuer == "" {
@@ -159,11 +169,15 @@ func ParsePolicy(data []byte) (*Auth, []IssuerConfig, error) {
 		if b := principal.Actions; b != nil && b.Mode == privatePRMode && !g.readOnly() {
 			return nil, nil, errors.New("private-pr grants must be read-only")
 		}
-		if g.Doppler != nil {
-			if err := g.validateDoppler(issuer, cfg.Doppler); err != nil {
-				return nil, nil, err
-			}
-		} else if err := g.validateDomain(issuer, cfg.Cloudflare); err != nil {
+		switch {
+		case g.Oracle:
+			err = g.validateOracle(issuer, cfg.Oracle)
+		case g.Doppler != nil:
+			err = g.validateDoppler(issuer, cfg.Doppler)
+		default:
+			err = g.validateDomain(issuer, cfg.Cloudflare)
+		}
+		if err != nil {
 			return nil, nil, err
 		}
 		if err := g.validateLegacyGrant(); err != nil {

@@ -101,7 +101,7 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 			}
 			w.Header().Set("Content-Type", "application/json")
 			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
-		case r.URL.Path == "/v1/sts/github/token" || r.URL.Path == apiPath || r.URL.Path == r2Path || strings.HasPrefix(r.URL.Path, r2ContainerPrefix) || r.URL.Path == dopplerPath:
+		case r.URL.Path == "/v1/sts/github/token" || r.URL.Path == apiPath || r.URL.Path == r2Path || strings.HasPrefix(r.URL.Path, r2ContainerPrefix) || r.URL.Path == dopplerPath || r.URL.Path == oraclePath:
 			sts.ServeHTTP(w, r)
 		case strings.HasPrefix(r.URL.Path, "/v2/"):
 			oci.ServeHTTP(w, r)
