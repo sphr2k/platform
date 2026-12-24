@@ -21,14 +21,14 @@ func TestVerifiedClaims(t *testing.T) {
 		}
 		return []byte(fmt.Sprintf(`[{"verificationResult":{"signature":{"certificate":{"sourceRepositoryDigest":"%s","runInvocationURI":"https://github.com/sphr2k/platform/actions/runs/12/attempts/2"}},"statement":{"subject":[{"name":"%s","digest":{"sha256":"%s"}}],"predicateType":"https://slsa.dev/provenance/v1"}}}]`, source, name, digest)), nil
 	}
-	builds, err := check(run, "release", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc", "https://slsa.dev/provenance/v1")
+	builds, err := check(run, "release", ciRevision, "https://slsa.dev/provenance/v1")
 	if err != nil {
 		t.Fatal(err)
 	}
 	if _, err = selectRelease(ref, builds, nil); err == nil {
 		t.Fatal("build alone authorized")
 	}
-	signer := Evidence{ref, workflowRoot + "approve.yml", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc", source, "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
+	signer := Evidence{ref, workflowRoot + "approve.yml", ciRevision, source, "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
 	p := json.RawMessage(fmt.Sprintf(`{"channel":"k3s","variant":"generic","approvalRun":"https://github.com/sphr2k/platform/actions/runs/15","source":"%s","run":"12","attempt":"2","sequence":5}`, source))
 	approvals := []claim{{signer, p}}
 	if got, err := selectRelease(ref, builds, approvals); err != nil || got.Sequence != 5 {

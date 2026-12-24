@@ -12,8 +12,8 @@ func TestApprovalBinding(t *testing.T) {
 			name += "-rpi4"
 		}
 		ref := name + "@sha256:" + strings.Repeat("a", 64)
-		build := Evidence{ref, workflowRoot + "release.yml", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc", strings.Repeat("b", 40), "12", "2", "https://slsa.dev/provenance/v1"}
-		signer := Evidence{ref, workflowRoot + "approve.yml", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc", strings.Repeat("c", 40), "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
+		build := Evidence{ref, workflowRoot + "release.yml", ciRevision, strings.Repeat("b", 40), "12", "2", "https://slsa.dev/provenance/v1"}
+		signer := Evidence{ref, workflowRoot + "approve.yml", ciRevision, strings.Repeat("c", 40), "15", "1", "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1"}
 		p := Approval{"k3s", variant, "https://github.com/sphr2k/platform/actions/runs/15", build.Source, "12", "2", 3}
 		if got, err := MatchApproval(build, signer, p); err != nil || got != (Release{ref, 3, build.Source, signer.Run}) {
 			t.Fatal(got, err)

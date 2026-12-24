@@ -1,0 +1,15 @@
+[Unit]
+Description=Verify and update standalone Kairos edge
+Wants=network-online.target
+After=network-online.target
+ConditionPathExists=/usr/local/var/lib/platform-update/edge.json
+ConditionPathExists=/etc/platform-edge-update.json
+ConditionPathExists=!/run/cos/recovery_mode
+ConditionPathExists=!/run/cos/live_mode
+
+[Service]
+Type=oneshot
+UMask=0077
+Environment=PATH=/usr/lib/platform-update:/usr/sbin:/usr/bin:/sbin:/bin
+ExecStart=/usr/lib/platform-update/platformctl host edge-update scheduled --timeout 50m
+TimeoutStartSec=52min

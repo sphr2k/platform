@@ -22,6 +22,8 @@ var (
 	positive = regexp.MustCompile("^[1-9][0-9]*$")
 )
 
+// ciRevision is the sphr2k/ci commit that builds and approves every Kairos image.
+const ciRevision = "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
 const workflowRoot = "sphr2k/ci/.github/workflows/platform-kairos-"
 
 func MatchApproval(build, signer Evidence, p Approval) (Release, error) {
@@ -29,9 +31,9 @@ func MatchApproval(build, signer Evidence, p Approval) (Release, error) {
 }
 
 func matchApproval(build, signer Evidence, p Approval, edge bool) (Release, error) {
-	channel, buildPin, signPin := "k3s", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
+	channel := "k3s"
 	if edge {
-		channel, buildPin, signPin = "edge", edgePin, edgePin
+		channel = "edge"
 	}
 	if edge && !edgeImage.MatchString(build.Image) || !edge && !image.MatchString(build.Image) {
 		return Release{}, blocked
@@ -40,8 +42,8 @@ func matchApproval(build, signer Evidence, p Approval, edge bool) (Release, erro
 	if build.PredicateType != "https://slsa.dev/provenance/v1" ||
 		signer.PredicateType != "https://github.com/sphr2k/ci/blob/main/docs/evidence.md#platform-kairos-approval-v1" ||
 		build.Image != signer.Image ||
-		build.Workflow != workflowRoot+"release.yml" || build.Revision != buildPin ||
-		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != signPin {
+		build.Workflow != workflowRoot+"release.yml" || build.Revision != ciRevision ||
+		signer.Workflow != workflowRoot+"approve.yml" || signer.Revision != ciRevision {
 		return Release{}, blocked
 	}
 	variant := "generic"

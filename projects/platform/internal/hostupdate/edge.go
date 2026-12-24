@@ -16,7 +16,6 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 )
 
-const edgePin = "4a76a86b50c6473b9b832408f3effe7bd3a75c9a"
 const edgeRepo = "ghcr.io/sphr2k/platform/kairos-edge"
 
 var edgeImage = regexp.MustCompile("^" + regexp.QuoteMeta(edgeRepo) + "@sha256:[0-9a-f]{64}$")
