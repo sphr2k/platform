@@ -14,7 +14,7 @@ permissions:
   id-token: write
 jobs:
   platform:
-    uses: sphr2k/ci/.github/workflows/go.yml@b50134089685752d802466ae0aae7fbe54db8eba
+    uses: sphr2k/ci/.github/workflows/go.yml@28d276963341eec7c09e062300585b40ec0e72ba
     with:
       directory: projects/platform
       product: platform
