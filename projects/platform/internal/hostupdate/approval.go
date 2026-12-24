@@ -29,7 +29,7 @@ func MatchApproval(build, signer Evidence, p Approval) (Release, error) {
 }
 
 func matchApproval(build, signer Evidence, p Approval, edge bool) (Release, error) {
-	channel, buildPin, signPin := "k3s", "6cb7aab24ea3315227292527f102932b284f2961", "0010d55d94889d21cd67844c72f537513688aa07"
+	channel, buildPin, signPin := "k3s", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc", "6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc"
 	if edge {
 		channel, buildPin, signPin = "edge", edgePin, edgePin
 	}

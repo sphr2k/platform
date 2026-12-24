@@ -16,7 +16,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@0010d55d94889d21cd67844c72f537513688aa07
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
     with:
       variant: generic
       digest: ${{ inputs.generic-digest }}
@@ -29,7 +29,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@0010d55d94889d21cd67844c72f537513688aa07
+    uses: sphr2k/ci/.github/workflows/platform-kairos-approve.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
     with:
       variant: rpi4
       digest: ${{ inputs.rpi4-digest }}
