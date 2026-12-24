@@ -24,7 +24,7 @@ jobs:
       contents: write
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/go.yml@aa3eb6c75ab09d254c6f8e1d761e0ea5fb4f61fb
+    uses: sphr2k/ci/.github/workflows/go.yml@02697d4516a192aeef7b47cc636bbb5023ec50ae
     with:
       directory: projects/quadlet-provider
       product: quadlet-provider
