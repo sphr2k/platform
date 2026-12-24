@@ -1,0 +1,104 @@
+package deployment
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"fmt"
+	"path"
+	"regexp"
+	"strings"
+
+	"github.com/savely-krasovsky/terraform-provider-quadlet/internal/host"
+)
+
+const (
+	platformAgent  = "/usr/lib/platform-agent"
+	journalEntries = 10
+)
+
+// checkImages lets platform-agent pull and verify the staged images while the
+// installed files and running containers are still untouched.
+func (e Engine) checkImages(ctx context.Context, stage string, payload Payload) error {
+	if !e.Paths.System {
+		return nil
+	}
+
+	for name := range payload.Files {
+		if !strings.HasPrefix(name, "containers/systemd/") {
+			continue
+		}
+
+		if _, err := e.Host.Run(ctx, host.Command{
+			Name:          platformAgent,
+			Args:          []string{"imageguard", "check-quadlets", path.Join(stage, "files")},
+			CaptureStderr: true,
+		}); err != nil {
+			return fmt.Errorf("check images, nothing was changed: %w", err)
+		}
+
+		return nil
+	}
+
+	return nil
+}
+
+// explain adds the reason for a failed activation from the units' last start.
+func (e Engine) explain(ctx context.Context, units []string, err error) error {
+	if err == nil || !e.Paths.System {
+		return err
+	}
+
+	var reasons []string
+
+	for _, unit := range units {
+		start, showErr := e.Host.Run(ctx, host.Command{Name: "systemctl", Args: []string{"show", "--property=ExecStart", "--value", unit}})
+		journal, readErr := e.Host.Run(ctx, host.Command{Name: "journalctl", Args: []string{"--no-pager", "--output=json", "--invocation=0", "--lines=50", "--unit=" + unit}})
+
+		if showErr == nil && readErr == nil {
+			reasons = append(reasons, unitMessages(journal, detached(start))...)
+		}
+	}
+
+	if len(reasons) == 0 {
+		return err
+	}
+
+	return fmt.Errorf("%w\n%s", err, strings.Join(reasons, "\n"))
+}
+
+var detachedStart = regexp.MustCompile(` --sdnotify=\S+ -d `)
+
+// detached reports whether Podman leaves the container's output out of the
+// unit's own output. Quadlet attaches it for Type=oneshot, and the passthrough
+// log driver does the same for any type.
+func detached(start []byte) bool {
+	return detachedStart.Match(start) && !bytes.Contains(start, []byte("passthrough"))
+}
+
+// unitMessages keeps what systemd and platform-agent logged, and Podman's
+// output if it cannot contain container output, which may hold secrets.
+func unitMessages(journal []byte, podman bool) []string {
+	var messages []string
+
+	for line := range bytes.Lines(journal) {
+		var entry map[string]any
+		if json.Unmarshal(line, &entry) != nil {
+			continue
+		}
+
+		switch entry["SYSLOG_IDENTIFIER"] {
+		case "systemd", "imageguard", "platform-agent":
+		default:
+			if !podman || entry["_TRANSPORT"] != "stdout" {
+				continue
+			}
+		}
+
+		if message, ok := entry["MESSAGE"].(string); ok {
+			messages = append(messages, message)
+		}
+	}
+
+	return messages[max(0, len(messages)-journalEntries):]
+}

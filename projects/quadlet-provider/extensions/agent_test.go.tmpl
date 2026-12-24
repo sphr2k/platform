@@ -1,0 +1,123 @@
+package deployment
+
+import (
+	"context"
+	"errors"
+	"os"
+	"path"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/stretchr/testify/require"
+
+	hostio "github.com/savely-krasovsky/terraform-provider-quadlet/internal/host"
+)
+
+// agentHost answers the two commands the overlay adds.
+type agentHost struct {
+	*fakeHost
+	checked  []string
+	checkErr error
+	start    string
+	journal  string
+}
+
+func (h *agentHost) Run(ctx context.Context, command hostio.Command) ([]byte, error) {
+	switch command.Name {
+	case platformAgent:
+		h.checked = append(h.checked, command.Args...)
+		return nil, h.checkErr
+	case "systemctl":
+		return []byte(h.start), nil
+	case "journalctl":
+		return []byte(h.journal), nil
+	default:
+		return h.fakeHost.Run(ctx, command)
+	}
+}
+
+func TestRejectedImageChangesNothing(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeHost{root: t.TempDir()}
+	engine, units, payload := systemFixture(t, fake)
+	host := &agentHost{fakeHost: fake}
+	engine.Host = host
+
+	require.NoError(t, apply(t.Context(), engine, payload))
+	require.Equal(t, []string{"imageguard", "check-quadlets"}, host.checked[:2])
+	units.sources = map[string]string{
+		"app.service": path.Join(engine.Paths.Config, "containers/systemd/app.container"),
+		"boot.target": path.Join(engine.Paths.Config, "systemd/system/boot.target"),
+	}
+	installed, restarted := slices.Clone(fake.installed), slices.Clone(units.restarted)
+	record, err := os.ReadFile(path.Join(engine.stateDir(), recordFile))
+	require.NoError(t, err)
+
+	host.checkErr = errors.New("missing signature")
+	payload.Files["containers/systemd/app.container"] = "[Container]\nImage=example.invalid/app:2\n"
+	result, err := engine.Apply(t.Context(), payload)
+	require.ErrorContains(t, err, "nothing was changed: missing signature")
+	require.False(t, result.Claimed)
+	require.Equal(t, installed, fake.installed)
+	require.Equal(t, restarted, units.restarted)
+	require.Empty(t, units.stopped)
+
+	unchanged, err := os.ReadFile(path.Join(engine.stateDir(), recordFile))
+	require.NoError(t, err)
+	require.Equal(t, record, unchanged)
+}
+
+func TestImageCheckOnlyForSystemQuadlets(t *testing.T) {
+	t.Parallel()
+
+	fake := &fakeHost{root: t.TempDir()}
+	engine, _, _ := systemFixture(t, fake)
+	host := &agentHost{fakeHost: fake, checkErr: errors.New("no active policy")}
+	engine.Host = host
+
+	policy := Payload{Files: map[string]string{"systemd/system/imageguard-policy.service": "[Service]\n"}}
+	require.NoError(t, engine.checkImages(t.Context(), "/stage", policy))
+	require.Empty(t, host.checked)
+
+	engine.Paths.System = false
+	require.NoError(t, engine.checkImages(t.Context(), "/stage", Payload{Files: map[string]string{"containers/systemd/app.container": ""}}))
+	require.Empty(t, host.checked)
+}
+
+func TestFailedStartNamesTheReasonWithoutContainerOutput(t *testing.T) {
+	t.Parallel()
+
+	const journal = `{"SYSLOG_IDENTIFIER":"systemd","MESSAGE":"Starting app.service..."}
+{"SYSLOG_IDENTIFIER":"systemd-app","_TRANSPORT":"journal","CONTAINER_ID":"abc","MESSAGE":"container secret"}
+{"SYSLOG_IDENTIFIER":"podman","_TRANSPORT":"journal","PODMAN_ID":"abc","MESSAGE":"event secret"}
+{"SYSLOG_IDENTIFIER":"imageguard","_TRANSPORT":"syslog","MESSAGE":"missing-signature"}
+{"SYSLOG_IDENTIFIER":"app","_TRANSPORT":"stdout","MESSAGE":"unit output"}
+{"SYSLOG_IDENTIFIER":"systemd","MESSAGE":[1,2]}
+`
+
+	for _, tc := range []struct {
+		name  string
+		start string
+		want  string
+	}{
+		{"detached", "podman run --sdnotify=conmon -d image", "restart failed\nStarting app.service...\nmissing-signature\nunit output"},
+		{"attached", "podman run --cgroups=split image tool -d x", "restart failed\nStarting app.service...\nmissing-signature"},
+		{"passthrough", "podman run --sdnotify=conmon -d --log-driver passthrough image", "restart failed\nStarting app.service...\nmissing-signature"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Parallel()
+
+			fake := &fakeHost{root: t.TempDir()}
+			engine, units, payload := systemFixture(t, fake)
+			engine.Host = &agentHost{fakeHost: fake, start: tc.start, journal: journal}
+			units.failRestart = true
+
+			err := apply(t.Context(), engine, payload)
+			require.ErrorContains(t, err, tc.want)
+			require.NotContains(t, err.Error(), "secret")
+			require.Equal(t, tc.name == "detached", strings.Contains(err.Error(), "unit output"))
+		})
+	}
+}
