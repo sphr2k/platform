@@ -22,19 +22,35 @@ type blocks struct {
 	context  *cue.Context
 	root     cue.Value
 	platform cue.Value
+	// Every file of every component as written, so a block can collect what
+	// other components declare.
+	apps cue.Value
 }
 
-func loadBlocks(root string, platform map[string]any) (*blocks, error) {
+func loadBlocks(root string, platform map[string]any, sources []source) (*blocks, error) {
 	instance := load.Instances([]string{"./blocks"}, &load.Config{Dir: root})[0]
 	if instance.Err != nil {
 		return nil, blockError(instance.Err)
+	}
+	apps := []map[string]any{}
+	for _, item := range sources {
+		for _, file := range item.files {
+			if file.blocks == nil {
+				continue
+			}
+			data, err := decodeMapping(file.blocks)
+			if err != nil {
+				return nil, fmt.Errorf("%s: %w", file.path, err)
+			}
+			apps = append(apps, map[string]any{"namespace": item.app.Namespace, "app": data})
+		}
 	}
 	context := cuecontext.New()
 	value := context.BuildInstance(instance)
 	if err := value.Err(); err != nil {
 		return nil, blockError(err)
 	}
-	return &blocks{context: context, root: value, platform: context.Encode(platform)}, nil
+	return &blocks{context: context, root: value, platform: context.Encode(platform), apps: context.Encode(apps)}, nil
 }
 
 func (b *blocks) phase(file sourceFile, namespace string) ([]map[string]any, error) {
@@ -49,6 +65,7 @@ func (b *blocks) phase(file sourceFile, namespace string) ([]map[string]any, err
 	}
 	phase := b.root.LookupPath(cue.ParsePath("#Phase")).
 		FillPath(cue.ParsePath("platform"), b.platform).
+		FillPath(cue.ParsePath("apps"), b.apps).
 		FillPath(cue.ParsePath("wave"), file.wave).
 		FillPath(cue.ParsePath("app"), input)
 	if namespace != "" {

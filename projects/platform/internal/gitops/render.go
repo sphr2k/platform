@@ -80,7 +80,7 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 	if err != nil {
 		return RenderResult{}, err
 	}
-	blocks, err := loadBlocks(root, platform)
+	blocks, err := loadBlocks(root, platform, sources)
 	if err != nil {
 		return RenderResult{}, err
 	}
