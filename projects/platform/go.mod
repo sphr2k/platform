@@ -19,7 +19,7 @@ require (
 	github.com/opencontainers/go-digest v1.0.1-0.20261015205711-63db54280247
 	github.com/opencontainers/image-spec v1.1.1
 	github.com/oracle/oci-go-sdk/v65 v65.134.1
-	github.com/pulumi/pulumi-oci/sdk/v3 v3.16.0
+	github.com/pulumi/pulumi-oci/sdk/v6 v6.0.0
 	github.com/pulumi/pulumi/sdk/v3 v3.283.0
 	github.com/rackspace-spot/spot-go-sdk v0.2.1
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3

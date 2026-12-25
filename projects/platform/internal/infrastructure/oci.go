@@ -11,9 +11,9 @@ import (
 	"path/filepath"
 
 	"github.com/blang/semver"
-	oci "github.com/pulumi/pulumi-oci/sdk/v3/go/oci"
-	"github.com/pulumi/pulumi-oci/sdk/v3/go/oci/core"
-	"github.com/pulumi/pulumi-oci/sdk/v3/go/oci/identity"
+	oci "github.com/pulumi/pulumi-oci/sdk/v6/go/oci"
+	"github.com/pulumi/pulumi-oci/sdk/v6/go/oci/core"
+	"github.com/pulumi/pulumi-oci/sdk/v6/go/oci/identity"
 	"github.com/pulumi/pulumi/sdk/v3/go/auto"
 	"github.com/pulumi/pulumi/sdk/v3/go/auto/optpreview"
 	"github.com/pulumi/pulumi/sdk/v3/go/auto/optup"
