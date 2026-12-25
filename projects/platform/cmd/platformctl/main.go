@@ -5,7 +5,7 @@ import (
 	"os"
 
 	"github.com/sphr2k/platform/projects/platform/internal/buildinfo"
-	"github.com/sphr2k/platform/projects/platform/internal/cli/homelab"
+	"github.com/sphr2k/platform/projects/platform/internal/cli"
 )
 
 // Set by release builds.
@@ -20,5 +20,5 @@ func main() {
 		buildinfo.Print(os.Stdout, "platformctl", version, sourceRevision, os.Args[1:])
 		return
 	}
-	os.Exit(homelab.Main(version, sourceRevision, date))
+	os.Exit(cli.Main(version, sourceRevision, date))
 }

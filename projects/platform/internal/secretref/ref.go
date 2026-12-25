@@ -1,11 +1,9 @@
-// Package secretref separates typed declarations from command-time lookup.
+// Package secretref separates typed declarations from the lookup of values.
 package secretref
 
 import (
-	"context"
-	"encoding/json"
 	"errors"
-	"os/exec"
+	"fmt"
 	"regexp"
 )
 
@@ -28,6 +26,7 @@ func (p Providers) Validate() error {
 	}
 	return nil
 }
+
 func (p Providers) Check(v Value) error {
 	if _, ok := p[v.Ref.Provider]; !ok || !key.MatchString(v.Ref.Key) {
 		return invalid
@@ -35,32 +34,21 @@ func (p Providers) Check(v Value) error {
 	return p.Validate()
 }
 
-type Lookup func(context.Context, Provider, string) ([]byte, error)
+// Lookup finds the value of a key, normally in the environment that fnox sets.
+type Lookup func(key string) (string, bool)
 
-func (p Providers) Resolve(ctx context.Context, v Value, lookup Lookup) ([]byte, error) {
+// MissingError names a value that is not available.
+type MissingError struct{ Key string }
+
+func (e MissingError) Error() string { return fmt.Sprintf("%s is not set", e.Key) }
+
+func (p Providers) Resolve(v Value, lookup Lookup) ([]byte, error) {
 	if err := p.Check(v); err != nil {
 		return nil, err
 	}
-	data, err := lookup(ctx, p[v.Ref.Provider], v.Ref.Key)
-	if err != nil || len(data) == 0 {
-		return nil, errors.New("secret unavailable: " + v.Ref.Provider + "/" + v.Ref.Key)
+	value, ok := lookup(v.Ref.Key)
+	if !ok || value == "" {
+		return nil, MissingError{v.Ref.Key}
 	}
-	return data, nil
-}
-func Doppler(ctx context.Context, p Provider, k string) ([]byte, error) {
-	raw, err := exec.CommandContext(ctx, "doppler", "secrets", "get", k, "--json", "--project", p.Project, "--config", p.Config).Output()
-	if err != nil {
-		return nil, err
-	}
-	return computed(raw, k)
-}
-
-func computed(raw []byte, key string) ([]byte, error) {
-	var result map[string]struct {
-		Computed string `json:"computed"`
-	}
-	if json.Unmarshal(raw, &result) != nil || result[key].Computed == "" {
-		return nil, invalid
-	}
-	return []byte(result[key].Computed), nil
+	return []byte(value), nil
 }

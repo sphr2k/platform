@@ -7,15 +7,16 @@ import (
 
 const rootApplicationName = "homelab-root"
 
+// applicationsPath holds the list of all Applications in the GitOps repository.
+const applicationsPath = "rendered/platform/" + applicationsDir
+
 // RefreshTargets names the Argo CD Applications that own changed GitOps
 // paths. It does not request a sync. A new Application does not exist yet; the
 // root Application creates it.
 func RefreshTargets(render RenderResult, changeSet ChangeSet) []string {
-	owners := map[string]string{"rendered/platform/" + applicationsDir: rootApplicationName}
+	owners := map[string]string{applicationsPath: rootApplicationName}
 	for _, component := range render.Components {
-		if _, name, err := splitNumber(component.Name); err == nil {
-			owners["rendered/"+component.Scope+"/"+component.Name] = name
-		}
+		owners[component.Path()] = component.Name
 	}
 	existing := map[string]bool{}
 	names := map[string]bool{}

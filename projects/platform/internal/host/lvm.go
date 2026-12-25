@@ -1,10 +1,9 @@
 package host
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
-	"fmt"
-	"io"
 	"regexp"
 )
 
@@ -18,39 +17,33 @@ const lvmGPT = "e6d6d379-f507-44c2-a23c-238f2a3df928"
 var vgName = regexp.MustCompile("^[a-zA-Z][a-zA-Z0-9_-]{0,62}$")
 var partID = regexp.MustCompile("^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$")
 
-// LVM runs on the remote worker. Keep the existing Rig transport and never
-// adopt an orphan PV, extend an existing group or force a signature wipe.
-func (v VolumeGroup) ensure(run remote, create bool, w io.Writer) error {
+func (v VolumeGroup) device() string { return "/dev/disk/by-partuuid/" + v.PartUUID }
+
+// present reports whether the volume group exists. It never adopts an orphan
+// PV or an existing group with another layout.
+func (v VolumeGroup) present(ctx context.Context, run remote) (bool, error) {
 	if !vgName.MatchString(v.Name) || !partID.MatchString(v.PartUUID) {
-		return bad
+		return false, bad
 	}
-	path := "/dev/disk/by-partuuid/" + v.PartUUID
-	exists, err := v.inspect(run, path)
-	if err != nil {
-		return err
-	}
-	if exists {
-		fmt.Fprintln(w, "present volume group", v.Name, path)
-		return nil
-	}
-	fmt.Fprintln(w, "missing volume group", v.Name, path)
-	if !create {
-		return nil
-	}
-	if _, err = run("vgcreate --zero n "+v.Name+" "+path, nil); err != nil {
-		return err
-	}
-	exists, err = v.inspect(run, path)
-	if err != nil {
-		return err
-	}
-	if !exists {
-		return errors.New("volume group missing after creation")
-	}
-	return nil
+	return v.inspect(ctx, run, v.device())
 }
 
-func (v VolumeGroup) inspect(run remote, path string) (bool, error) {
+// create checks the partition again and never forces a signature wipe.
+func (v VolumeGroup) create(ctx context.Context, run remote) error {
+	if exists, err := v.present(ctx, run); err != nil || exists {
+		return err
+	}
+	if _, err := run(ctx, "vgcreate --zero n "+v.Name+" "+v.device(), nil); err != nil {
+		return err
+	}
+	exists, err := v.present(ctx, run)
+	if err == nil && !exists {
+		err = errors.New("volume group missing after creation")
+	}
+	return err
+}
+
+func (v VolumeGroup) inspect(ctx context.Context, run remote, path string) (bool, error) {
 	var devices struct {
 		Blockdevices []struct {
 			Name, Type, PartUUID, PartType, FSType string
@@ -58,7 +51,7 @@ func (v VolumeGroup) inspect(run remote, path string) (bool, error) {
 			Children                               []json.RawMessage
 		}
 	}
-	out, err := run("lsblk -Jbp -o NAME,TYPE,PARTUUID,PARTTYPE,FSTYPE,MOUNTPOINTS "+path, nil)
+	out, err := run(ctx, "lsblk -Jbp -o NAME,TYPE,PARTUUID,PARTTYPE,FSTYPE,MOUNTPOINTS "+path, nil)
 	if err != nil {
 		return false, err
 	}
@@ -78,7 +71,7 @@ func (v VolumeGroup) inspect(run remote, path string) (bool, error) {
 			}
 		}
 	}
-	out, err = run("pvs --reportformat json -o pv_name,vg_name,pv_count", nil)
+	out, err = run(ctx, "pvs --reportformat json -o pv_name,vg_name,pv_count", nil)
 	if err != nil {
 		return false, err
 	}
@@ -106,7 +99,7 @@ func (v VolumeGroup) inspect(run remote, path string) (bool, error) {
 			return false, errors.New("LVM partition mounted")
 		}
 	}
-	out, err = run("wipefs --no-act --noheadings --output TYPE "+path, nil)
+	out, err = run(ctx, "wipefs --no-act --noheadings --output TYPE "+path, nil)
 	if err != nil {
 		return false, err
 	}

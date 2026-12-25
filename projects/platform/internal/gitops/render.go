@@ -9,7 +9,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
 
 	"gopkg.in/yaml.v3"
 	"sigs.k8s.io/yaml/kyaml"
@@ -21,16 +20,6 @@ const applicationsDir = "argocd-apps"
 // Renderer turns platform.yaml, cluster/ and blocks/ into the GitOps tree.
 type Renderer struct {
 	RepoRoot string
-	Reporter func(RenderEvent)
-}
-
-// RenderEvent is a typed, presentation-neutral phase update. CharmCLI owns
-// visual treatment; the renderer only reports domain facts.
-type RenderEvent struct {
-	Section string
-	Level   string
-	Label   string
-	Value   string
 }
 
 type RenderOptions struct {
@@ -41,42 +30,73 @@ type RenderOptions struct {
 type RenderResult struct {
 	Output     string
 	Components []Component
+	// Unchecked lists the kinds that no schema describes.
+	Unchecked []string
 }
 
-// Component is one rendered Argo CD Application.
+// Component is one directory below cluster/ and the Argo CD Application of the
+// same name.
 type Component struct {
-	Scope     string
+	Scope string
+	// Directory is the name with the number of the sync wave.
+	Directory string
 	Name      string
 	Namespace string
+	Wave      int
 	Phases    []string
+}
+
+// Path is the directory of the component in the GitOps repository.
+func (c Component) Path() string { return "rendered/" + c.Scope + "/" + c.Directory }
+
+func (s source) component() Component {
+	component := Component{Scope: s.scope, Directory: s.dir, Name: s.name, Namespace: s.app.Namespace, Wave: s.wave}
+	for _, file := range s.files {
+		component.Phases = append(component.Phases, file.phase)
+	}
+	return component
+}
+
+// Components reads the source directories without rendering them.
+func (r Renderer) Components() ([]Component, error) {
+	_, _, sources, err := r.sources()
+	if err != nil {
+		return nil, err
+	}
+	result := make([]Component, len(sources))
+	for i, source := range sources {
+		result[i] = source.component()
+	}
+	return result, nil
+}
+
+func (r Renderer) sources() (root string, platform map[string]any, sources []source, err error) {
+	if root, err = filepath.Abs(r.RepoRoot); err != nil {
+		return "", nil, nil, err
+	}
+	content, err := os.ReadFile(filepath.Join(root, "platform.yaml"))
+	if err != nil {
+		return "", nil, nil, err
+	}
+	var document yaml.Node
+	if err := yaml.Unmarshal(content, &document); err != nil {
+		return "", nil, nil, fmt.Errorf("platform.yaml: %w", err)
+	}
+	if len(document.Content) == 0 {
+		return "", nil, nil, fmt.Errorf("platform.yaml is empty")
+	}
+	if platform, err = decodeMapping(document.Content[0]); err != nil {
+		return "", nil, nil, fmt.Errorf("platform.yaml: %w", err)
+	}
+	sources, err = loadSources(root, document.Content[0])
+	return root, platform, sources, err
 }
 
 func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResult, error) {
 	if r.RepoRoot == "" || options.Output == "" || options.KubernetesVersion == "" {
 		return RenderResult{}, fmt.Errorf("repository root, output, and Kubernetes version are required")
 	}
-	root, err := filepath.Abs(r.RepoRoot)
-	if err != nil {
-		return RenderResult{}, fmt.Errorf("resolve repository root: %w", err)
-	}
-	started := time.Now()
-	r.report("info", "rendering cluster", "Kubernetes "+options.KubernetesVersion)
-	content, err := os.ReadFile(filepath.Join(root, "platform.yaml"))
-	if err != nil {
-		return RenderResult{}, err
-	}
-	var platformDocument yaml.Node
-	if err := yaml.Unmarshal(content, &platformDocument); err != nil {
-		return RenderResult{}, fmt.Errorf("platform.yaml: %w", err)
-	}
-	if len(platformDocument.Content) == 0 {
-		return RenderResult{}, fmt.Errorf("platform.yaml is empty")
-	}
-	platform, err := decodeMapping(platformDocument.Content[0])
-	if err != nil {
-		return RenderResult{}, fmt.Errorf("platform.yaml: %w", err)
-	}
-	sources, err := loadSources(root, platformDocument.Content[0])
+	root, platform, sources, err := r.sources()
 	if err != nil {
 		return RenderResult{}, err
 	}
@@ -93,7 +113,6 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 	rendered := map[string][]map[string]any{}
 	var all []origin
 	for _, item := range sources {
-		component := Component{Scope: item.scope, Name: item.dir, Namespace: item.app.Namespace}
 		directory := filepath.Join(item.scope, item.dir)
 		for _, file := range item.files {
 			objects, err := renderFile(ctx, blocks, charts, file, item.app.Namespace)
@@ -108,26 +127,20 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 				all = append(all, origin{file.path, object})
 			}
 			rendered[directory] = append(rendered[directory], objects...)
-			component.Phases = append(component.Phases, file.phase)
 		}
-		result.Components = append(result.Components, component)
+		result.Components = append(result.Components, item.component())
 	}
 	applications, rootApplication, err := blocks.applications(sources)
 	if err != nil {
 		return RenderResult{}, err
 	}
 	rendered[filepath.Join("platform", applicationsDir)] = applications
-	result.Components = append(result.Components, Component{Scope: "platform", Name: applicationsDir, Namespace: "argocd"})
 
 	for _, object := range append([]map[string]any{rootApplication}, applications...) {
 		all = append(all, origin{"blocks", object})
 	}
-	unchecked, err := checkSchemas(all)
-	if err != nil {
+	if result.Unchecked, err = checkSchemas(all); err != nil {
 		return RenderResult{}, err
-	}
-	if len(unchecked) > 0 {
-		r.report("info", "kinds without a schema", strings.Join(unchecked, ", "))
 	}
 
 	if err := os.RemoveAll(filepath.Join(options.Output, "rendered")); err != nil {
@@ -142,14 +155,7 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 	if err := writeKYAML(filepath.Join(options.Output, "root-app.yaml"), []map[string]any{rootApplication}); err != nil {
 		return RenderResult{}, err
 	}
-	r.report("success", "rendered applications", fmt.Sprintf("%d in %s", len(sources), time.Since(started).Round(100*time.Millisecond)))
 	return result, nil
-}
-
-func (r Renderer) report(level, label, value string) {
-	if r.Reporter != nil {
-		r.Reporter(RenderEvent{Section: "Render", Level: level, Label: label, Value: value})
-	}
 }
 
 func renderFile(ctx context.Context, blocks *blocks, charts *charts, file sourceFile, namespace string) ([]map[string]any, error) {

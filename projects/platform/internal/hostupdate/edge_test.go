@@ -15,7 +15,7 @@ func TestStandaloneApprovalIsolation(t *testing.T) {
 		if _, err := matchApproval(build, signer, p, host); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := MatchApproval(build, signer, p); err == nil {
+		if _, err := matchApproval(build, signer, p, clusterHosts); err == nil {
 			t.Fatal(host.variant, "accepted by k3s")
 		}
 		for _, field := range []*string{&build.Revision, &signer.Revision, &p.Channel, &p.Variant, &p.Source, &p.ApprovalRun} {

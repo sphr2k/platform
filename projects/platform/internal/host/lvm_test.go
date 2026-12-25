@@ -1,8 +1,8 @@
 package host
 
 import (
+	"context"
 	"fmt"
-	"io"
 	"strings"
 	"testing"
 )
@@ -25,7 +25,7 @@ func TestWorkerVolumeGroup(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			writes := 0
 			fs, group := tc.fs, tc.group
-			run := func(cmd string, _ []byte) (string, error) {
+			run := func(_ context.Context, cmd string, _ []byte) (string, error) {
 				switch {
 				case strings.HasPrefix(cmd, "lsblk "):
 					return fmt.Sprintf(`{"blockdevices":[{"name":"/dev/test","type":"part","partuuid":%q,"parttype":%q,"fstype":%q}]}`, v.PartUUID, lvmGPT, fs), nil
@@ -45,7 +45,10 @@ func TestWorkerVolumeGroup(t *testing.T) {
 					return "", nil
 				}
 			}
-			err := v.ensure(run, tc.apply, io.Discard)
+			present, err := v.present(t.Context(), run)
+			if tc.apply && err == nil && !present {
+				err = v.create(t.Context(), run)
+			}
 			if (err != nil) != tc.fail || writes != tc.writes {
 				t.Fatalf("writes=%d err=%v", writes, err)
 			}

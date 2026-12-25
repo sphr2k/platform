@@ -269,18 +269,6 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	return step.prepare(ctx, j, target)
 }
 
-// RestoreRecord validates operator evidence before transfer. The host checks
-// the same transition again immediately before staging and reboot.
-func RestoreRecord(data []byte, now time.Time, installed string) ([]byte, error) {
-	var p restoreProof
-	if json.Unmarshal(data, &p) != nil || !image.MatchString(installed) || !image.MatchString(p.Target) ||
-		strings.Contains(installed, "-rpi4@") != strings.Contains(p.Target, "-rpi4@") ||
-		installed == p.Target || !p.permits(now, installed, p.Target) {
-		return nil, blocked
-	}
-	return json.Marshal(p)
-}
-
 // scheduledMode runs under the journal lock. Keep settling outstanding
 // permits even when the window for starting new work has closed.
 func (t Topology) scheduledMode(now time.Time, local nodeInfo) string {

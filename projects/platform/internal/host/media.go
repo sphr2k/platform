@@ -12,83 +12,53 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"time"
-
-	"github.com/spf13/cobra"
 )
 
-func MediaCommand(load func() (Inventory, error), timeout *time.Duration) *cobra.Command {
-	var run uint64
-	var output string
-	c := &cobra.Command{Use: "media NAME", Short: "Download verified Kairos media and write the public first-boot seed", Args: cobra.ExactArgs(1), RunE: func(cmd *cobra.Command, args []string) error {
-		if run == 0 {
-			return errors.New("supply the reviewed media workflow run with --run")
+const mediaRepository = "sphr2k/platform"
+
+// exportMedia downloads the media of a workflow run into a new directory. It
+// uses the GitHub CLI, because artifacts need a login even in a public
+// repository and gh holds the login of the operator.
+func exportMedia(ctx context.Context, name string, node Node, run uint64, seed []byte, to string) (string, error) {
+	id := strconv.FormatUint(run, 10)
+	raw, err := exec.CommandContext(ctx, "gh", "api", "repos/"+mediaRepository+"/actions/runs/"+id).Output()
+	if err != nil {
+		return "", fmt.Errorf("read media run %s: %w", id, err)
+	}
+	var result struct {
+		Path, Conclusion, Event string
+		Branch                  string `json:"head_branch"`
+		Head                    struct {
+			Name string `json:"full_name"`
+		} `json:"head_repository"`
+	}
+	if json.Unmarshal(raw, &result) != nil || result.Path != ".github/workflows/kairos-media.yml" || result.Conclusion != "success" || result.Event != "workflow_dispatch" || result.Branch != "main" || result.Head.Name != mediaRepository {
+		return "", errors.New("expected a successful run of the Kairos media workflow on main")
+	}
+	if to == "" {
+		to = name + "-media"
+	}
+	if err := os.Mkdir(to, 0o700); err != nil {
+		return "", err
+	}
+	complete := false
+	defer func() {
+		if !complete {
+			_ = os.RemoveAll(to)
 		}
-		inv, err := load()
-		if err != nil {
-			return err
-		}
-		n, ok := inv.Hosts.Nodes[args[0]]
-		if !ok {
-			return errors.New("unknown host")
-		}
-		seed, err := inv.seed(args[0])
-		if err != nil {
-			return err
-		}
-		ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
-		defer cancel()
-		id := strconv.FormatUint(run, 10)
-		const repo = "sphr2k/platform"
-		raw, err := exec.CommandContext(ctx, "gh", "api", "repos/"+repo+"/actions/runs/"+id).Output()
-		if err != nil {
-			return fmt.Errorf("read media run: %w", err)
-		}
-		var result struct {
-			Path, Conclusion, Event string
-			Branch                  string `json:"head_branch"`
-			Head                    struct {
-				Name string `json:"full_name"`
-			} `json:"head_repository"`
-		}
-		if json.Unmarshal(raw, &result) != nil || result.Path != ".github/workflows/kairos-media.yml" || result.Conclusion != "success" || result.Event != "workflow_dispatch" || result.Branch != "main" || result.Head.Name != repo {
-			return errors.New("expected a successful main Kairos media workflow run")
-		}
-		dir, err := os.MkdirTemp(output, "kairos-"+args[0]+"-")
-		if err != nil {
-			return err
-		}
-		complete := false
-		defer func() {
-			if !complete {
-				_ = os.RemoveAll(dir)
-			}
-		}()
-		if err = exec.CommandContext(ctx, "gh", "run", "download", id, "--repo", repo, "--name", "kairos-k3s-"+n.Model, "--dir", dir).Run(); err != nil {
-			return fmt.Errorf("download media: %w", err)
-		}
-		if err = verifyMedia(dir, n); err != nil {
-			return err
-		}
-		f, err := os.OpenFile(filepath.Join(dir, "10-platform.yaml"), os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0600)
-		if err != nil {
-			return err
-		}
-		_, err = f.Write(seed)
-		closeErr := f.Close()
-		if err != nil {
-			return err
-		}
-		if closeErr != nil {
-			return closeErr
-		}
-		complete = true
-		fmt.Fprintln(cmd.OutOrStdout(), dir)
-		return nil
-	}}
-	c.Flags().Uint64Var(&run, "run", 0, "Reviewed Kairos media workflow run ID")
-	c.Flags().StringVar(&output, "output", ".", "Existing parent directory for a new media directory")
-	return c
+	}()
+	artifact := "kairos-k3s-" + node.Model
+	if err := exec.CommandContext(ctx, "gh", "run", "download", id, "--repo", mediaRepository, "--name", artifact, "--dir", to).Run(); err != nil {
+		return "", fmt.Errorf("download %s of run %s: %w", artifact, id, err)
+	}
+	if err := verifyMedia(to, node); err != nil {
+		return "", err
+	}
+	if err := os.WriteFile(filepath.Join(to, "10-platform.yaml"), seed, 0o600); err != nil {
+		return "", err
+	}
+	complete = true
+	return to, nil
 }
 
 func verifyMedia(dir string, n Node) error {

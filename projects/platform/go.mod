@@ -3,7 +3,6 @@ module github.com/sphr2k/platform/projects/platform
 go 1.27.3
 
 require (
-	charm.land/fang/v2 v2.1.0
 	cuelang.org/go v0.18.1
 	github.com/containerd/containerd/api v1.12.0
 	github.com/containerd/nri v0.12.5
@@ -18,6 +17,7 @@ require (
 	github.com/sigstore/sigstore v1.11.4
 	github.com/sigstore/sigstore-go v1.4.2
 	github.com/spf13/cobra v1.10.2
+	github.com/spf13/pflag v1.1.0
 	github.com/sphr2k/charmcli v0.0.0-20261206002538-ea3082de95af
 	github.com/theupdateframework/go-tuf/v2 v2.6.0
 	go.uber.org/zap v1.28.0
@@ -42,6 +42,7 @@ require (
 require (
 	charm.land/bubbles/v2 v2.1.1 // indirect
 	charm.land/bubbletea/v2 v2.0.8 // indirect
+	charm.land/fang/v2 v2.1.0 // indirect
 	charm.land/huh/v2 v2.0.3 // indirect
 	charm.land/lipgloss/v2 v2.1.1 // indirect
 	charm.land/tone v0.2.0 // indirect
@@ -218,7 +219,6 @@ require (
 	github.com/sigstore/timestamp-authority/v2 v2.2.2 // indirect
 	github.com/sirupsen/logrus v1.10.2 // indirect
 	github.com/spf13/cast v1.10.0 // indirect
-	github.com/spf13/pflag v1.1.0 // indirect
 	github.com/syndtr/goleveldb v1.0.1-0.20220721030215-126854af5e6d // indirect
 	github.com/tetratelabs/wabin v0.0.0-20230304001439-f6f874872834 // indirect
 	github.com/tetratelabs/wazero v1.12.0 // indirect

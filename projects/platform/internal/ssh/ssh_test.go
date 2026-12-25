@@ -4,127 +4,151 @@ import (
 	"context"
 	"crypto/ed25519"
 	"crypto/rand"
-	"crypto/x509"
-	"encoding/pem"
 	"errors"
-
+	"fmt"
 	"io"
+	"net"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
 	rig "github.com/k0sproject/rig/v2"
-	rigssh "github.com/k0sproject/rig/v2/protocol/ssh"
 	"github.com/k0sproject/rig/v2/rigtest"
+	cryptossh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/agent"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
-func TestRigConfigHostKeyPrecedence(t *testing.T) {
-	t.Setenv("SSH_AUTH_SOCK", "")
-	t.Setenv("SSH_KNOWN_HOSTS", "/tmp/from-environment")
-	_, privateKey, err := ed25519.GenerateKey(rand.Reader)
+func signer(t *testing.T) (ed25519.PrivateKey, cryptossh.Signer) {
+	t.Helper()
+	_, key, err := ed25519.GenerateKey(rand.Reader)
 	if err != nil {
 		t.Fatal(err)
 	}
-	pkcs8, err := x509.MarshalPKCS8PrivateKey(privateKey)
+	s, err := cryptossh.NewSignerFromKey(key)
 	if err != nil {
 		t.Fatal(err)
 	}
-	key := pem.EncodeToMemory(&pem.Block{Type: "PRIVATE KEY", Bytes: pkcs8})
-	cases := []struct {
-		name   string
-		client Client
-		known  string
-		strict string
-	}{
-		{"environment", Client{Port: 50222, DialTimeout: 3 * time.Second, PrivateKey: key}, "/tmp/from-environment", "yes"},
-		{"explicit", Client{KnownHosts: "/tmp/explicit", PrivateKey: key}, "/tmp/explicit", "yes"},
-		{"insecure override", Client{IgnoreHostKey: true, KnownHosts: "/tmp/explicit", PrivateKey: key}, "none", "no"},
+	return key, s
+}
+
+func serveAgent(t *testing.T, key ed25519.PrivateKey) {
+	t.Helper()
+	keyring := agent.NewKeyring()
+	if err := keyring.Add(agent.AddedKey{PrivateKey: key}); err != nil {
+		t.Fatal(err)
 	}
-	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
-			cfg, release, err := tc.client.rigConfig("192.0.2.1", "ubuntu")
+	// Unix socket paths are short, so the directory of the test is too deep.
+	dir, err := os.MkdirTemp("", "agent")
+	if err != nil {
+		t.Fatal(err)
+	}
+	listener, err := net.Listen("unix", filepath.Join(dir, "s"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { listener.Close(); os.RemoveAll(dir) })
+	t.Setenv("SSH_AUTH_SOCK", listener.Addr().String())
+	go func() {
+		for {
+			connection, err := listener.Accept()
 			if err != nil {
+				return
+			}
+			go agent.ServeAgent(keyring, connection)
+		}
+	}()
+}
+
+func TestOpenAcceptsOnlyTheKnownHostKey(t *testing.T) {
+	clientKey, client := signer(t)
+	_, server := signer(t)
+	_, other := signer(t)
+	serveAgent(t, clientKey)
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+	config := &cryptossh.ServerConfig{PublicKeyCallback: func(_ cryptossh.ConnMetadata, key cryptossh.PublicKey) (*cryptossh.Permissions, error) {
+		if string(key.Marshal()) != string(client.PublicKey().Marshal()) {
+			return nil, errors.New("unknown key")
+		}
+		return nil, nil
+	}}
+	config.AddHostKey(server)
+	go func() {
+		for {
+			raw, err := listener.Accept()
+			if err != nil {
+				return
+			}
+			go func() {
+				connection, channels, requests, err := cryptossh.NewServerConn(raw, config)
+				if err != nil {
+					_ = raw.Close()
+					return
+				}
+				defer connection.Close()
+				go cryptossh.DiscardRequests(requests)
+				for channel := range channels {
+					_ = channel.Reject(cryptossh.Prohibited, "test")
+				}
+			}()
+		}
+	}()
+	port := listener.Addr().(*net.TCPAddr).Port
+	for name, tc := range map[string]struct {
+		key  cryptossh.PublicKey
+		want bool
+	}{"known": {server.PublicKey(), true}, "changed": {other.PublicKey(), false}} {
+		t.Run(name, func(t *testing.T) {
+			known := filepath.Join(t.TempDir(), "known_hosts")
+			if err := os.WriteFile(known, []byte(knownhosts.Line([]string{fmt.Sprintf("[127.0.0.1]:%d", port)}, tc.key)+"\n"), 0600); err != nil {
 				t.Fatal(err)
 			}
-			defer release()
-			if cfg.SSHConfigOptions["UserKnownHostsFile"] != tc.known || cfg.SSHConfigOptions["StrictHostKeyChecking"] != tc.strict {
-				t.Fatalf("host policy = %v", cfg.SSHConfigOptions)
+			t.Setenv("SSH_KNOWN_HOSTS", "/dev/null")
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			session, err := Open(ctx, Target{Address: "127.0.0.1", User: "test", Port: port, KnownHosts: known})
+			if err == nil {
+				session.Close()
 			}
-			if cfg.User != "ubuntu" || !cfg.IgnoreSSHConfig {
-				t.Fatalf("user/config precedence = %+v", cfg)
-			}
-			if tc.name == "environment" && (cfg.Port != 50222 || cfg.SSHConfigOptions["ConnectTimeout"] != 3) {
-				t.Fatalf("port and dial timeout = %v/%v", cfg.Port, cfg.SSHConfigOptions)
-			}
-			if _, err := rigssh.NewConnection(cfg); err != nil {
-				t.Fatalf("invalid Rig config: %v", err)
+			if (err == nil) != tc.want {
+				t.Fatalf("connect error = %v, want success %v", err, tc.want)
 			}
 		})
 	}
 }
 
-func TestRigRejectsMissingCredentialsRatherThanBroadeningIdentitySearch(t *testing.T) {
-	t.Setenv("HOME", t.TempDir())
+func TestOpenNeedsKnownHostsAndAgent(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "")
-	_, _, err := (&Client{}).rigConfig("192.0.2.1", "ubuntu")
-	if err == nil || !strings.Contains(err.Error(), "no SSH identity") {
-		t.Fatalf("expected missing configured authentication: %v", err)
+	if _, err := Open(t.Context(), Target{KnownHosts: "missing"}); err == nil || !strings.Contains(err.Error(), "known_hosts") {
+		t.Fatal(err)
+	}
+	known := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(known, []byte("host key\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Open(t.Context(), Target{KnownHosts: known}); err == nil || !strings.Contains(err.Error(), "agent") {
+		t.Fatal(err)
 	}
 }
 
-type testRemoteExit struct{ status int }
-
-func (e testRemoteExit) Error() string   { return "remote command exited" }
-func (e testRemoteExit) ExitStatus() int { return e.status }
-
-func TestRigRunStdinExitAndCleanup(t *testing.T) {
+func TestRunReportsStderrButNotInput(t *testing.T) {
 	mock := rigtest.NewMockRunner()
 	const secret = "private-upload-data"
-	mock.AddCommand(rigtest.Equal("cat > /tmp/test"), func(a *rigtest.A) error {
-		got, err := io.ReadAll(a.Stdin)
-		if err != nil {
-			return err
+	mock.AddCommand(rigtest.Equal("fail"), func(a *rigtest.A) error {
+		if got, err := io.ReadAll(a.Stdin); err != nil || string(got) != secret {
+			t.Errorf("stdin = %q, %v", got, err)
 		}
-		if string(got) != secret {
-			t.Errorf("stdin = %q", got)
-		}
-		_, _ = io.WriteString(a.Stdout, "uploaded")
-		_, _ = io.WriteString(a.Stderr, " warning")
-		return testRemoteExit{status: 23}
+		_, _ = io.WriteString(a.Stdout, "output")
+		_, _ = io.WriteString(a.Stderr, "first\nno space left\n")
+		return errors.New("exit status 1")
 	})
-	client, err := rig.NewClient(rig.WithConnection(mock.MockConnection), rig.WithRunner(mock))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := client.Connect(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	released := 0
-	ssh := &Client{open: func(_ context.Context, host, user string) (*rig.Client, func(), error) {
-		if host != "192.0.2.1" || user != "ubuntu" {
-			t.Fatalf("host=%s user=%s", host, user)
-		}
-		return client, func() { released++; client.Disconnect() }, nil
-	}}
-	out, err := ssh.Run(context.Background(), "192.0.2.1", "ubuntu", "cat > /tmp/test", []byte(secret), time.Second)
-	var remoteExit interface{ ExitStatus() int }
-	if !errors.As(err, &remoteExit) || remoteExit.ExitStatus() != 23 {
-		t.Fatalf("expected preserved remote exit code 23, got %v", err)
-	}
-	if strings.Contains(err.Error(), secret) {
-		t.Fatalf("stdin leaked into error: %v", err)
-	}
-	if out != "uploaded warning" {
-		t.Fatalf("combined output = %q", out)
-	}
-	if released != 1 || mock.IsConnected() {
-		t.Fatalf("cleanup=%d connected=%v", released, mock.IsConnected())
-	}
-}
-
-func TestRigRunCancellationCleansUp(t *testing.T) {
-	mock := rigtest.NewMockRunner()
-	mock.AddCommand(rigtest.Equal("sleep forever"), func(a *rigtest.A) error {
+	mock.AddCommand(rigtest.Equal("hang"), func(a *rigtest.A) error {
 		<-a.Ctx.Done()
 		return a.Ctx.Err()
 	})
@@ -132,20 +156,22 @@ func TestRigRunCancellationCleansUp(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := client.Connect(context.Background()); err != nil {
+	released := 0
+	session, err := connect(t.Context(), client, func() { released++ })
+	if err != nil {
 		t.Fatal(err)
 	}
-	released := 0
-	ssh := &Client{open: func(context.Context, string, string) (*rig.Client, func(), error) {
-		return client, func() { released++; client.Disconnect() }, nil
-	}}
-	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Millisecond)
-	defer cancel()
-	_, err = ssh.Run(ctx, "192.0.2.1", "ubuntu", "sleep forever", nil, time.Second)
-	if !errors.Is(err, context.DeadlineExceeded) {
+	if _, err := session.Run(t.Context(), "fail", []byte(secret)); err == nil || err.Error() != "no space left" {
 		t.Fatalf("error = %v", err)
 	}
-	if released != 1 || mock.IsConnected() {
-		t.Fatalf("cleanup=%d connected=%v", released, mock.IsConnected())
+	ctx, cancel := context.WithTimeout(t.Context(), 20*time.Millisecond)
+	defer cancel()
+	if _, err := session.Run(ctx, "hang", nil); !errors.Is(err, context.DeadlineExceeded) {
+		t.Fatalf("error = %v", err)
+	}
+	session.Close()
+	session.Close()
+	if released != 1 {
+		t.Fatalf("released %d times", released)
 	}
 }

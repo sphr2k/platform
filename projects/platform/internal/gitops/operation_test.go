@@ -2,6 +2,7 @@ package gitops
 
 import (
 	"context"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
@@ -327,5 +328,80 @@ func TestRestageDeletionAndDetectRecreation(t *testing.T) {
 	write()
 	if stage() == deleted {
 		t.Fatal("recreated artifact went undetected")
+	}
+}
+
+type treeRenderer map[string]string
+
+func (r treeRenderer) Render(_ context.Context, options RenderOptions) (RenderResult, error) {
+	if err := os.RemoveAll(filepath.Join(options.Output, "rendered")); err != nil {
+		return RenderResult{}, err
+	}
+	for name, content := range r {
+		path := filepath.Join(options.Output, name)
+		if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+			return RenderResult{}, err
+		}
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			return RenderResult{}, err
+		}
+	}
+	return RenderResult{Output: options.Output}, nil
+}
+
+func TestPrepareLimitsThePublicationToSelectedApps(t *testing.T) {
+	_, local, producer := upstreamFixture(t)
+	for name, content := range map[string]string{"rendered/apps/10-one/a.yaml": "old", "rendered/apps/20-two/a.yaml": "old", "rendered/apps/20-two/b.yaml": "old", "rendered/platform/argocd-apps/list.yaml": "old"} {
+		if err := os.MkdirAll(filepath.Join(producer, filepath.Dir(name)), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		writeUpstreamFile(t, producer, name, content)
+	}
+	gitTestAt(t, producer, "push", "origin", "main")
+	one, three := Component{Scope: "apps", Directory: "10-one", Name: "one"}, Component{Scope: "apps", Directory: "30-three", Name: "three"}
+	operation := Operation{RepoRoot: local, GitOpsCheckout: local, KubernetesVersion: "1.37.0", SyncLocalCheckout: true, Only: []Component{one}, Renderer: treeRenderer{
+		"rendered/apps/10-one/a.yaml": "new", "rendered/apps/20-two/a.yaml": "new", "rendered/apps/30-three/a.yaml": "new", "rendered/platform/argocd-apps/list.yaml": "new",
+	}}
+	prepared, err := operation.Prepare(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer prepared.Close()
+	staged, err := gitOutput(t.Context(), prepared.Workspace(), "diff", "--cached", "--name-only", "HEAD")
+	if err != nil || strings.TrimSpace(staged) != "rendered/apps/10-one/a.yaml" || prepared.ChangeSet.Modified != 1 || len(prepared.ChangeSet.Paths) != 1 {
+		t.Fatalf("staged %q, %+v, %v", staged, prepared.ChangeSet, err)
+	}
+	if status, _ := gitOutput(t.Context(), prepared.Workspace(), "status", "--porcelain"); strings.Count(status, "\n") != 1 {
+		t.Fatalf("other changes remain: %s", status)
+	}
+	operation.Only = []Component{three}
+	if _, err := operation.Prepare(t.Context()); err == nil || !strings.Contains(err.Error(), "three") {
+		t.Fatal("published an app that is missing in the list of apps", err)
+	}
+}
+
+func TestMassDeletionNeedsPermission(t *testing.T) {
+	_, local, producer := upstreamFixture(t)
+	if err := os.MkdirAll(filepath.Join(producer, "rendered/apps/10-one"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	for i := range maxRenderDeletions + 1 {
+		writeUpstreamFile(t, producer, fmt.Sprintf("rendered/apps/10-one/%d.yaml", i), "old")
+	}
+	gitTestAt(t, producer, "push", "origin", "main")
+	operation := Operation{RepoRoot: local, GitOpsCheckout: local, KubernetesVersion: "1.37.0", SyncLocalCheckout: true, Renderer: treeRenderer{}}
+	for _, allowed := range []bool{false, true} {
+		operation.AllowMassDeletions = allowed
+		prepared, err := operation.Prepare(t.Context())
+		if err != nil {
+			t.Fatal(err)
+		}
+		if blocked := prepared.ChangeSet.Blocked != ""; blocked == allowed {
+			t.Fatalf("allowed=%v blocked=%q", allowed, prepared.ChangeSet.Blocked)
+		}
+		if _, err := operation.Publish(t.Context(), prepared); !allowed && err == nil {
+			t.Fatal("published a blocked plan")
+		}
+		prepared.Close()
 	}
 }
