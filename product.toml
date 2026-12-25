@@ -1,0 +1,21 @@
+[[go]]
+product = "cloudflare-provider"
+directory = "projects/cloudflare-provider"
+provider = "cloudflare"
+
+[[go]]
+product = "forge"
+directory = "projects/forge"
+images = ["./cmd/forge"]
+not-shipped = ["test", "config"]
+
+[[go]]
+product = "platform"
+directory = "projects/platform"
+cli = "./cmd/platformctl"
+images = ["./cmd/platform-operator", "./cmd/platform-agent"]
+
+[[go]]
+product = "quadlet-provider"
+directory = "projects/quadlet-provider"
+provider = "quadlet"
