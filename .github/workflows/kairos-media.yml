@@ -24,8 +24,8 @@ on:
         required: true
 permissions: {}
 jobs:
-  media:
-    if: inputs.variant != 'podman'
+  cluster:
+    if: inputs.variant == 'generic' || inputs.variant == 'rpi4'
     permissions:
       contents: read
       packages: read
@@ -36,8 +36,8 @@ jobs:
       source: ${{ inputs.source }}
       run-id: ${{ inputs.run-id }}
       attempt: ${{ inputs.attempt }}
-  podman:
-    if: inputs.variant == 'podman'
+  standalone:
+    if: inputs.variant == 'edge' || inputs.variant == 'podman'
     permissions:
       contents: read
       packages: read

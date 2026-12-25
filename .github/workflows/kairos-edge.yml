@@ -23,7 +23,7 @@ jobs:
       contents: read
       packages: write
       id-token: write
-    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@6cc2a126ddbbaf34a9d8bb517759fcce0ea971bc
+    uses: sphr2k/ci/.github/workflows/platform-kairos-release.yml@81de8513a6629bbd5a1fe2424949d7372233b0bc
     with:
       variant: edge
   podman:
