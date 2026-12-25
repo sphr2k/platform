@@ -1,4 +1,4 @@
-FROM debian:13@sha256:3cda3ca472ce45507a5109c6a3907093e24d9ae67d55954c9a07a45665dafba2
+FROM debian:13@sha256:db311a288aef4e4e0a3c2c1de9a948150774c7a16ac449fc117c899faff8902c
 ARG TARGETARCH
 ARG KAIROS_MODEL=generic
 ARG K3S_VERSION=v1.35.12+k3s1
@@ -6,7 +6,7 @@ RUN set -eu; if [ "$KAIROS_MODEL" = rpi4 ]; then \
       test "$TARGETARCH" = arm64; \
       sed -i 's/^Components: main$/Components: main non-free-firmware/' /etc/apt/sources.list.d/debian.sources; \
     else test "$KAIROS_MODEL" = generic; fi
-RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176be66d40c21ab58200c62c84d42907cec2f5bbf53a774ddd702421,src=/kairos-init,dst=/kairos-init \
+RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.9.3@sha256:0fee48fe520f6ed5db04717765f72410830e331a3c0d83f79db8240dd75e0e21,src=/kairos-init,dst=/kairos-init \
     /kairos-init --model "$KAIROS_MODEL" --version v0.1.0
 RUN set -eu; \
     case "$TARGETARCH" in \
@@ -22,7 +22,7 @@ RUN set -eu; \
     install -d /usr/lib/platform-update; \
     printf '%s\n' "$K3S_VERSION" > /usr/lib/platform-update/k3s-version; \
     rm -rf /tmp/k3s /var/lib/apt/lists/*
-RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.7.0@sha256:ddce7e8b176be66d40c21ab58200c62c84d42907cec2f5bbf53a774ddd702421,src=/kairos-init,dst=/kairos-init \
+RUN --mount=type=bind,from=quay.io/kairos/kairos-init:v4.9.3@sha256:0fee48fe520f6ed5db04717765f72410830e331a3c0d83f79db8240dd75e0e21,src=/kairos-init,dst=/kairos-init \
     /kairos-init validate
 RUN --mount=type=bind,source=arm64-audit,target=/tmp/arm64-audit \
     if [ "$TARGETARCH" = arm64 ]; then sh /tmp/arm64-audit; fi
