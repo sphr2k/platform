@@ -29,7 +29,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/sphr2k/charmcli v0.0.0-20261115162142-e37d8dc2a735
 	github.com/theupdateframework/go-tuf/v2 v2.4.2
-	github.com/vmware/govmomi v0.55.1
+	github.com/vmware/govmomi v0.56.2
 	github.com/zalando/go-keyring v0.2.8
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v3 v3.0.6
