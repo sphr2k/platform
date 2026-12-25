@@ -1,6 +1,6 @@
-_commit: mise-oci/v1.0.0-142-gb501340
+_commit: mise-oci/v1.0.0-150-ga92e01c
 _src_path: gh:sphr2k/ci
-ci_ref: b50134089685752d802466ae0aae7fbe54db8eba
+ci_ref: a92e01cea74f98789f4cb2b07950fac9fbfe1d66
 cli: ""
 directory: projects/forge
 images: ./cmd/forge
