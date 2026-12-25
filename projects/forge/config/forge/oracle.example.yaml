@@ -20,8 +20,7 @@ principals:
       event: pull_request
       ref: refs/heads/main
       workflow: deploy.yml
-      mode: private-pr
-      reusable: example/ci/.github/workflows/shared.yml@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa
+      reusable: example/ci/.github/workflows/shared.yml@refs/heads/main
     condition: 'true'
 grants:
   - principal: plan

@@ -16,12 +16,12 @@ import (
 const stackStateTTL = 30 * time.Minute
 
 // stackHeader names the stack a job runs for. All stacks share one caller workflow, so GitHub's token does
-// not tell them apart. The header only selects among principals bound to the pinned OpenTofu workflow.
+// not tell them apart. The header only selects among principals bound to the shared OpenTofu workflow.
 const stackHeader = "Forge-Stack"
 
 var stackName = regexp.MustCompile(`^[a-z0-9][a-z0-9-]{0,62}$`)
 
-// StackDefaults holds what every stack shares: the workflow that calls the pinned OpenTofu workflow,
+// StackDefaults holds what every stack shares: the workflow that calls the shared OpenTofu workflow,
 // the bucket for the states and the Doppler project for the stacks' own configs.
 type StackDefaults struct {
 	OwnerID        string `yaml:"ownerId"`
@@ -81,14 +81,14 @@ func (cfg *PolicyConfig) expandStacks() error {
 func (cfg *PolicyConfig) addStackRole(name string, stack StackConfig, issuer, role, event string) {
 	defaults := cfg.StackDefaults
 	writing := event != pullRequestEvent
-	mode, actions := privatePRMode, []string{"HeadObject", "GetObject"}
+	actions := []string{"HeadObject", "GetObject"}
 	if writing {
-		mode, actions = privateMainMode, append(actions, "PutObject", "DeleteObject")
+		actions = append(actions, "PutObject", "DeleteObject")
 	}
 	id := name + "-" + role
 	cfg.Principals = append(cfg.Principals, PrincipalConfig{ID: id, stack: name, Issuer: issuer, Condition: "true", Actions: &ActionsBinding{
-		Mode: mode, OwnerID: defaults.OwnerID, RepositoryID: defaults.RepositoryID, Repository: defaults.Repository,
-		Event: event, Ref: "refs/heads/main", Workflow: defaults.Workflow, Reusable: defaults.Reusable,
+		OwnerID: defaults.OwnerID, RepositoryID: defaults.RepositoryID, Repository: defaults.Repository,
+		Event: event, Ref: mainRef, Workflow: defaults.Workflow, Reusable: defaults.Reusable,
 	}})
 	add := func(g GrantConfig) {
 		g.Principal = id

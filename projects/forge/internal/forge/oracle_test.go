@@ -95,7 +95,7 @@ func TestOracleExchange(t *testing.T) {
 	claims := actionsClaims()
 	maps.Copy(claims, map[string]any{
 		audClaim: "forge-oracle", "event_name": pullRequestEvent, "ref": "refs/pull/12/merge", "base_ref": "main",
-		"workflow_ref": "example/infra/.github/workflows/deploy.yml@refs/pull/12/merge", "repository_visibility": "private",
+		"workflow_ref":     "example/infra/.github/workflows/deploy.yml@refs/pull/12/merge",
 		"job_workflow_ref": testReusableRef, "job_workflow_sha": testReusableSHA, "run_id": "1", "run_attempt": "1", "check_run_id": "2",
 	})
 	with := func(name string, value any) map[string]any {
