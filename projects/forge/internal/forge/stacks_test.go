@@ -38,7 +38,7 @@ func TestStackPolicy(t *testing.T) {
 		{"prefix: index/", "prefix: index"},
 		{"dopplerProject: infra", "dopplerProject: ''"},
 		{"workflow: stacks.yml", "workflow: ''"},
-		{"@aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", "@main"},
+		{"@refs/heads/main", "@main"},
 		{"usages: [github-actions]", "usages: [sts]"},
 	} {
 		if _, _, err := ParsePolicy([]byte(strings.Replace(example, pair[0], pair[1], 1))); err == nil {
@@ -73,7 +73,7 @@ func TestStackGrantsList(t *testing.T) {
 			claims["base_ref"] = "main"
 		}
 		maps.Copy(claims, map[string]any{
-			audClaim: "forge-grants", "event_name": event, "ref": ref, "ref_protected": "false", "repository_visibility": "private",
+			audClaim: "forge-grants", "event_name": event, "ref": ref, "ref_protected": event != pullRequestEvent,
 			"workflow_ref":     "example/infra/.github/workflows/stacks.yml@" + ref,
 			"job_workflow_ref": testReusableRef, "job_workflow_sha": testReusableSHA,
 		})
@@ -110,10 +110,11 @@ func TestStackGrantsList(t *testing.T) {
 	send(http.MethodGet, "vm-host", manualEvent, nil, http.StatusForbidden)
 	send(http.MethodGet, "other", pushAction, nil, http.StatusForbidden)
 	send(http.MethodGet, "", pushAction, nil, http.StatusForbidden)
-	// Naming a stack is no proof: only the pinned workflow called by the stacks' own caller may do it.
+	// Naming a stack is no proof: only the shared workflow called from main by the stacks' own caller may do it.
 	for claim, value := range map[string]string{
 		"workflow_ref":     "example/infra/.github/workflows/web-app.yml@refs/heads/main",
 		"job_workflow_ref": "example/infra/.github/workflows/stacks.yml@refs/heads/main",
+		"ref_protected":    "false",
 	} {
 		send(http.MethodGet, "web-app", pushAction, map[string]any{claim: value}, http.StatusForbidden)
 	}

@@ -12,8 +12,7 @@ const (
 	actionsUsage       = "github-actions"
 	apiUsage           = "cloudflare-api"
 	r2Usage            = "cloudflare-r2"
-	privateMainMode    = "private-main"
-	privatePRMode      = "private-pr"
+	mainRef            = "refs/heads/main"
 	pullRequestEvent   = "pull_request"
 	manualEvent        = "workflow_dispatch"
 	scheduledEvent     = "schedule"
@@ -31,17 +30,17 @@ var actionsDomains = map[string]string{
 }
 
 type ActionsBinding struct {
-	Mode         string `yaml:"mode,omitempty"`
-	Commit       string `yaml:"commit,omitempty"`
 	OwnerID      string `yaml:"ownerId"`
 	RepositoryID string `yaml:"repositoryId"`
 	Repository   string `yaml:"repository"`
-	Event        string `yaml:"event"`
-	Ref          string `yaml:"ref"`
-	Workflow     string `yaml:"workflow"`
-	Environment  string `yaml:"environment,omitempty"`
-	// Reusable is OWNER/REPO/.github/workflows/FILE@COMMIT. A caller on a protected branch may leave out
-	// the commit, because its reviewed source already decides which one runs.
+	// A job for a pull request runs unreviewed code, so its grants only read. Every other job needs a protected ref.
+	Event string `yaml:"event"`
+	// Ref names the branch of the job. For a pull request it names the base branch.
+	Ref         string `yaml:"ref"`
+	Workflow    string `yaml:"workflow"`
+	Environment string `yaml:"environment,omitempty"`
+	// Reusable is OWNER/REPO/.github/workflows/FILE, called at refs/heads/main or at a commit. A caller on a
+	// protected branch may leave out which one, because its reviewed source already decides that.
 	Reusable           string   `yaml:"reusable,omitempty"`
 	RunnerEnvironments []string `yaml:"runnerEnvironments,omitempty"`
 }
@@ -52,7 +51,7 @@ var (
 	numericID        = regexp.MustCompile("^[1-9][0-9]*$")
 	repositoryName   = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+$`)
 	workflowName     = regexp.MustCompile(`^[a-zA-Z0-9_.-]+\.ya?ml$`)
-	reusableWorkflow = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/\.github/workflows/[a-zA-Z0-9_.-]+\.ya?ml(@[0-9a-f]{40})?$`)
+	reusableWorkflow = regexp.MustCompile(`^[a-zA-Z0-9_.-]+/[a-zA-Z0-9_.-]+/\.github/workflows/[a-zA-Z0-9_.-]+\.ya?ml(@([0-9a-f]{40}|refs/heads/main))?$`)
 )
 
 func (b *ActionsBinding) validate(issuer IssuerConfig) error {
@@ -62,30 +61,16 @@ func (b *ActionsBinding) validate(issuer IssuerConfig) error {
 		}
 		return nil
 	}
-	if b == nil || (b.Commit != "" && (!revision.MatchString(b.Commit) || b.Event != manualEvent)) || !numericID.MatchString(b.OwnerID) || !numericID.MatchString(b.RepositoryID) ||
+	if b == nil || !numericID.MatchString(b.OwnerID) || !numericID.MatchString(b.RepositoryID) ||
 		!repositoryName.MatchString(b.Repository) || !workflowName.MatchString(b.Workflow) ||
 		!strings.HasPrefix(b.Ref, "refs/heads/") || len(b.Ref) == len("refs/heads/") || strings.ContainsAny(b.Ref, "*?[] ") ||
 		(b.Event != pushAction && b.Event != manualEvent && b.Event != scheduledEvent && b.Event != pullRequestEvent) ||
-		(b.Reusable != "" && !reusableWorkflow.MatchString(b.Reusable)) ||
-		(b.Reusable != "" && b.Commit != "" && !b.reusablePinned()) {
+		(b.Reusable != "" && !reusableWorkflow.MatchString(b.Reusable)) {
 		return errors.New("invalid or missing GitHub Actions binding")
 	}
-	switch b.Mode {
-	case privateMainMode:
-		if b.Ref != "refs/heads/main" || !b.reusablePinned() || b.Commit != "" || b.Event == pullRequestEvent {
-			return errors.New("private-main binding requires main and a pinned reusable workflow")
-		}
-	case privatePRMode:
-		// ref names the pull request's base branch; the job itself runs on refs/pull/<n>/merge.
-		if b.Event != pullRequestEvent || b.Ref != "refs/heads/main" || !b.reusablePinned() || b.Commit != "" || b.Environment != "" {
-			return errors.New("private-pr binding requires pull_request into main and a pinned reusable workflow")
-		}
-	case "":
-		if b.Event == pullRequestEvent {
-			return errors.New("pull_request requires private-pr mode")
-		}
-	default:
-		return errors.New("invalid GitHub Actions binding mode")
+	// The pull request itself could change its caller, so only the policy may choose the reusable workflow.
+	if b.Event == pullRequestEvent && (b.Ref != mainRef || !strings.Contains(b.Reusable, "@") || b.Environment != "") {
+		return errors.New("a pull_request binding requires base main and a reusable workflow at main or a commit")
 	}
 	// Without a list, every runner class is accepted.
 	if b.RunnerEnvironments == nil {
@@ -107,16 +92,17 @@ func (b *ActionsBinding) matches(c map[string]any) bool {
 		return true
 	}
 	ref := b.Ref
-	if b.Mode == privatePRMode {
+	if b.Event == pullRequestEvent {
 		claimed, _ := c["ref"].(string)
 		if !pullRequestRef.MatchString(claimed) || c["base_ref"] != strings.TrimPrefix(b.Ref, "refs/heads/") {
 			return false
 		}
 		ref = claimed
+	} else if c["ref_protected"] != "true" && c["ref_protected"] != true {
+		return false
 	}
 	if c["repository_owner_id"] != b.OwnerID || c["repository_id"] != b.RepositoryID ||
 		c["repository"] != b.Repository || c["ref"] != ref || c["event_name"] != b.Event ||
-		!b.trustedRevision(c) ||
 		(b.Environment != "" && c["environment"] != b.Environment) {
 		return false
 	}
@@ -134,15 +120,19 @@ func (b *ActionsBinding) matches(c map[string]any) bool {
 	if b.Reusable == "" {
 		return !present || job == caller
 	}
-	workflow, commit, pinned := strings.Cut(b.Reusable, "@")
-	if !pinned {
-		commit, _ = c["job_workflow_sha"].(string)
+	commit, _ := c["job_workflow_sha"].(string)
+	if !revision.MatchString(commit) {
+		return false
 	}
-	return revision.MatchString(commit) && c["job_workflow_sha"] == commit && job == workflow+"@"+commit
-}
-
-func (b *ActionsBinding) reusablePinned() bool {
-	return strings.Contains(b.Reusable, "@")
+	workflow, called, _ := strings.Cut(b.Reusable, "@")
+	switch called {
+	case "":
+		return job == workflow+"@"+mainRef || job == workflow+"@"+commit
+	case mainRef:
+		return job == workflow+"@"+mainRef
+	default:
+		return called == commit && job == workflow+"@"+commit
+	}
 }
 
 func (c IssuerConfig) actions() bool {
@@ -189,21 +179,7 @@ func (c IssuerConfig) forAudience(aud string) IssuerConfig {
 	return c
 }
 
-func (b *ActionsBinding) trustedRevision(c map[string]any) bool {
-	if b.Mode == privateMainMode || b.Mode == privatePRMode {
-		// matches also authenticates the pinned reusable workflow. This mode
-		// grants no assurance about the caller's source revision or inputs.
-		return c["repository_visibility"] == "private"
-	}
-	if b.Commit == "" {
-		return c["ref_protected"] == "true" || c["ref_protected"] == true
-	}
-	// A pinned manual job must execute the exact reviewed workflow and source.
-	return c["workflow_sha"] == b.Commit && c["sha"] == b.Commit && c["repository_visibility"] == "private"
-}
-
-// readOnly reports whether a grant can only read. A private-pr job runs unreviewed
-// pull request code, so its grants never write.
+// readOnly reports whether a grant can only read, as a pull request may.
 func (g GrantConfig) readOnly() bool {
 	if g.Oracle {
 		return true // Oracle grants by the signed event name, and a pull request gets read rights there.

@@ -20,7 +20,8 @@ import (
 
 const (
 	testReusableSHA = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
-	testReusableRef = "example/ci/.github/workflows/shared.yml@" + testReusableSHA
+	testReusable    = "example/ci/.github/workflows/shared.yml"
+	testReusableRef = testReusable + "@refs/heads/main"
 	testRunnerRule  = "      runnerEnvironments: [github-hosted]\n"
 	testGitHubPath  = "/v1/sts/github/token"
 	testGitHubBody  = `{"scope":{"owner":"example","repositories":{"selection":"selected","names":["target"]}},"permissions":{"repository":{"contents":"read"}}}`
@@ -53,8 +54,8 @@ grants:
 `, event, options)
 }
 
-func privateMainPolicy() string {
-	return actionsGitHubPolicy(pushAction, "      mode: private-main\n      reusable: "+testReusableRef+"\n"+testRunnerRule)
+func reusablePolicy() string {
+	return actionsGitHubPolicy(pushAction, "      reusable: "+testReusableRef+"\n"+testRunnerRule)
 }
 
 type actionsGitHubFixture struct {
@@ -103,17 +104,16 @@ func (f *actionsGitHubFixture) exchange(t *testing.T, claims map[string]any, pat
 	return w.Body.Bytes()
 }
 
-func TestPrivateMainActionsPolicy(t *testing.T) {
-	policy := privateMainPolicy()
+func TestReusablePolicy(t *testing.T) {
+	policy := reusablePolicy()
 	for _, replacement := range [][2]string{
-		{"mode: private-main", "mode: unknown"},
-		{"refs/heads/main", "refs/heads/other"},
-		{"      reusable: " + testReusableRef + "\n", ""},
-		{"@" + testReusableSHA, ""},
-		{testReusableSHA, "refs/heads/main"},
-		{testReusableSHA, "v1"},
-		{testReusableSHA, testReusableSHA[:7]},
-		{"event: push", "event: workflow_dispatch\n      commit: " + testReusableSHA},
+		{testReusableRef, testReusable + "@refs/heads/other"},
+		{testReusableRef, testReusable + "@main"},
+		{testReusableRef, testReusable + "@v1"},
+		{testReusableRef, testReusable + "@" + testReusableSHA[:7]},
+		// Older policies must not lose a check silently.
+		{testRunnerRule, "      mode: private-main\n"},
+		{testRunnerRule, "      commit: " + testReusableSHA + "\n"},
 		{testRunnerRule, "      runnerEnvironments: []\n"},
 		{"[github-hosted]", "[other]"},
 		{"[github-hosted]", "[github-hosted, self-hosted]"},
@@ -122,19 +122,21 @@ func TestPrivateMainActionsPolicy(t *testing.T) {
 			t.Errorf("accepted policy with %q replaced by %q", replacement[0], replacement[1])
 		}
 	}
-}
-
-func TestPrivateMainAcceptsOneSelfHostedRunnerClass(t *testing.T) {
-	policy := strings.Replace(privateMainPolicy(), "[github-hosted]", "[self-hosted]", 1)
-	if _, _, err := ParsePolicy([]byte(policy)); err != nil {
-		t.Fatalf("rejected a self-hosted private-main policy: %v", err)
+	for _, replacement := range [][2]string{
+		{testReusableRef, testReusable},
+		{testReusableRef, testReusable + "@" + testReusableSHA},
+		{"[github-hosted]", "[self-hosted]"},
+	} {
+		if _, _, err := ParsePolicy([]byte(strings.Replace(policy, replacement[0], replacement[1], 1))); err != nil {
+			t.Errorf("rejected policy with %q replaced by %q: %v", replacement[0], replacement[1], err)
+		}
 	}
 }
 
 func TestRunnerListIsOptional(t *testing.T) {
 	for name, policy := range map[string]string{
-		"private-main": strings.Replace(privateMainPolicy(), testRunnerRule, "", 1),
-		"private-pr":   strings.Replace(privatePRPolicy(), "      runnerEnvironments: [self-hosted]\n", "", 1),
+		"reusable":     strings.Replace(reusablePolicy(), testRunnerRule, "", 1),
+		"pull request": strings.Replace(pullRequestPolicy(), "      runnerEnvironments: [self-hosted]\n", "", 1),
 		"schedule":     actionsGitHubPolicy(scheduledEvent, ""),
 	} {
 		if _, _, err := ParsePolicy([]byte(policy)); err != nil {
@@ -150,19 +152,17 @@ func TestRunnerListIsOptional(t *testing.T) {
 	}
 }
 
-func TestPrivateMainActionsExchange(t *testing.T) {
-	f := newActionsGitHubFixture(t, privateMainPolicy())
+func TestReusableExchange(t *testing.T) {
+	f := newActionsGitHubFixture(t, reusablePolicy())
 	claims := actionsClaims()
 	claims[audClaim] = "forge-github"
-	claims["repository_visibility"] = "private"
-	claims["ref_protected"] = "false"
 	claims["job_workflow_ref"], claims["job_workflow_sha"] = testReusableRef, testReusableSHA
 	for name, wrong := range map[string]any{
 		issuerClaim: "https://example.net", audClaim: "forge-oci",
 		"repository_owner_id": "789", "repository_id": "999", "repository": "fork/infra",
-		"repository_visibility": "internal", "event_name": "pull_request_target", "ref": "refs/tags/main",
+		"ref_protected": "false", "event_name": "pull_request_target", "ref": "refs/tags/main",
 		"workflow_ref":     "example/infra/.github/workflows/other.yml@refs/heads/main",
-		"job_workflow_ref": claims["workflow_ref"], "job_workflow_sha": strings.Repeat("b", 40),
+		"job_workflow_ref": claims["workflow_ref"], "job_workflow_sha": "main",
 		"runner_environment": "self-hosted",
 	} {
 		t.Run(name, func(t *testing.T) {
@@ -178,8 +178,10 @@ func TestPrivateMainActionsExchange(t *testing.T) {
 			claims[name] = value
 		})
 	}
-	claims["job_workflow_ref"] = strings.Replace(testReusableRef, testReusableSHA, "refs/heads/main", 1)
-	f.exchange(t, claims, testGitHubPath, testGitHubBody, http.StatusForbidden)
+	for _, called := range []string{testReusableSHA, "refs/heads/other"} {
+		claims["job_workflow_ref"] = testReusable + "@" + called
+		f.exchange(t, claims, testGitHubPath, testGitHubBody, http.StatusForbidden)
+	}
 	claims["job_workflow_ref"] = testReusableRef
 	claims[audClaim] = []string{"forge-github", "forge-oci"}
 	f.exchange(t, claims, testGitHubPath, testGitHubBody, http.StatusUnauthorized)
@@ -190,48 +192,38 @@ func TestPrivateMainActionsExchange(t *testing.T) {
 	}
 }
 
-// A reviewed caller on a protected branch decides which commit of the reusable workflow runs.
-func TestProtectedCallerMayLeaveOutTheReusableCommit(t *testing.T) {
-	workflow := strings.TrimSuffix(testReusableRef, "@"+testReusableSHA)
-	reusable := "      reusable: " + workflow + "\n"
-	pinnedJob := "      commit: " + testReusableSHA + "\n"
-	if _, _, err := ParsePolicy([]byte(actionsGitHubPolicy(manualEvent, reusable+pinnedJob))); err == nil {
-		t.Error("accepted an unpinned reusable workflow for a pinned manual job")
-	}
-	f := newActionsGitHubFixture(t, actionsGitHubPolicy(pushAction, reusable))
+// A reviewed caller on a protected branch decides how it calls the reusable workflow. A policy may still pin a commit.
+func TestHowTheReusableWorkflowMayBeCalled(t *testing.T) {
+	open := newActionsGitHubFixture(t, actionsGitHubPolicy(pushAction, "      reusable: "+testReusable+"\n"))
+	pinned := newActionsGitHubFixture(t, actionsGitHubPolicy(pushAction, "      reusable: "+testReusable+"@"+testReusableSHA+"\n"))
 	other := strings.Repeat("b", 40)
 	for _, tc := range []struct {
-		ref, sha  any
-		protected string
-		status    int
+		ref, sha     any
+		protected    string
+		open, pinned int
 	}{
-		{testReusableRef, testReusableSHA, "true", http.StatusOK},
-		{workflow + "@" + other, other, "true", http.StatusOK},
-		{testReusableRef, testReusableSHA, "false", http.StatusForbidden},
-		{testReusableRef, other, "true", http.StatusForbidden},
-		{workflow + "@refs/heads/main", testReusableSHA, "true", http.StatusForbidden},
-		{workflow + "@", "", "true", http.StatusForbidden},
-		{strings.Replace(testReusableRef, "shared", "other", 1), testReusableSHA, "true", http.StatusForbidden},
-		{nil, nil, "true", http.StatusForbidden},
+		{testReusableRef, testReusableSHA, "true", http.StatusOK, http.StatusForbidden},
+		{testReusable + "@" + testReusableSHA, testReusableSHA, "true", http.StatusOK, http.StatusOK},
+		{testReusable + "@" + other, other, "true", http.StatusOK, http.StatusForbidden},
+		{testReusableRef, testReusableSHA, "false", http.StatusForbidden, http.StatusForbidden},
+		{testReusable + "@" + testReusableSHA, other, "true", http.StatusForbidden, http.StatusForbidden},
+		{testReusable + "@refs/heads/other", testReusableSHA, "true", http.StatusForbidden, http.StatusForbidden},
+		{testReusable + "@", "", "true", http.StatusForbidden, http.StatusForbidden},
+		{strings.Replace(testReusableRef, "shared", "other", 1), testReusableSHA, "true", http.StatusForbidden, http.StatusForbidden},
+		{nil, nil, "true", http.StatusForbidden, http.StatusForbidden},
 	} {
 		claims := actionsClaims()
 		claims[audClaim], claims["event_name"], claims["ref_protected"] = "forge-github", pushAction, tc.protected
 		if tc.ref != nil {
 			claims["job_workflow_ref"], claims["job_workflow_sha"] = tc.ref, tc.sha
 		}
-		f.exchange(t, claims, testGitHubPath, testGitHubBody, tc.status)
+		open.exchange(t, claims, testGitHubPath, testGitHubBody, tc.open)
+		pinned.exchange(t, claims, testGitHubPath, testGitHubBody, tc.pinned)
 	}
 }
 
 func TestScheduledActionsPolicy(t *testing.T) {
 	policy := actionsGitHubPolicy(scheduledEvent, testRunnerRule)
-	for _, invalid := range []string{
-		actionsGitHubPolicy(scheduledEvent, testRunnerRule+"      commit: "+testReusableSHA+"\n"),
-	} {
-		if _, _, err := ParsePolicy([]byte(invalid)); err == nil {
-			t.Fatal("accepted invalid schedule binding")
-		}
-	}
 	// A schedule takes the same grant kinds as push and dispatch; the reviewed policy decides.
 	for _, grant := range []string{
 		"    cloudflare:\n      api: {permissions: [Account Settings Read]}\n",
@@ -302,22 +294,4 @@ func TestScheduledActionsExchange(t *testing.T) {
 		strings.Contains(audit, "test-subject-marker") || strings.Contains(audit, issued.Value) {
 		t.Fatal("incorrect or unredacted schedule audit")
 	}
-}
-
-func TestScheduledPrivateMainExchange(t *testing.T) {
-	policy := strings.Replace(privateMainPolicy(), "event: push", "event: schedule", 1)
-	f := newActionsGitHubFixture(t, policy)
-	c := actionsClaims()
-	c[audClaim] = "forge-github"
-	c["event_name"] = scheduledEvent
-	c["repository_visibility"] = "private"
-	c["ref_protected"] = false
-	c["job_workflow_ref"] = testReusableRef
-	c["job_workflow_sha"] = testReusableSHA
-	f.exchange(t, c, testGitHubPath, testGitHubBody, http.StatusOK)
-	c["event_name"] = pushAction
-	f.exchange(t, c, testGitHubPath, testGitHubBody, http.StatusForbidden)
-	c["event_name"] = scheduledEvent
-	delete(c, "job_workflow_sha")
-	f.exchange(t, c, testGitHubPath, testGitHubBody, http.StatusForbidden)
 }

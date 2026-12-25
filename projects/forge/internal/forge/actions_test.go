@@ -215,33 +215,3 @@ func TestActionsExchange(t *testing.T) {
 		t.Fatal("credential in log")
 	}
 }
-
-func TestPrivateManualPin(t *testing.T) {
-	sha := strings.Repeat("a", 40)
-	policy := strings.Replace(actionsExample(t), "event: push", "event: workflow_dispatch\n      commit: "+sha, 1)
-	a, _, err := ParsePolicy([]byte(policy))
-	if err != nil {
-		t.Fatal(err)
-	}
-	b := a.principals[0].cfg.Actions
-	c := actionsClaims()
-	c["event_name"] = "workflow_dispatch"
-	c["sha"], c["workflow_sha"], c["repository_visibility"] = sha, sha, "private"
-	c["ref_protected"] = "false"
-	if !b.matches(c) {
-		t.Fatal("reviewed private commit denied")
-	}
-	for _, claim := range []string{"sha", "workflow_sha", "repository_visibility", "ref", "workflow_ref", "event_name"} {
-		saved := c[claim]
-		c[claim] = "different"
-		if b.matches(c) {
-			t.Errorf("accepted changed %s", claim)
-		}
-		c[claim] = saved
-	}
-	for _, invalid := range []string{strings.Replace(policy, sha, "main", 1), strings.Replace(policy, "workflow_dispatch", "push", 1)} {
-		if _, _, err := ParsePolicy([]byte(invalid)); err == nil {
-			t.Fatal("unsafe pin accepted")
-		}
-	}
-}

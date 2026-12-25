@@ -176,8 +176,8 @@ func ParsePolicy(data []byte) (*Auth, []IssuerConfig, error) {
 	for _, g := range cfg.Grants {
 		principal := principals[g.Principal]
 		issuer := idmap[principal.Issuer]
-		if b := principal.Actions; b != nil && b.Mode == privatePRMode && !g.readOnly() {
-			return nil, nil, errors.New("private-pr grants must be read-only")
+		if b := principal.Actions; b != nil && b.Event == pullRequestEvent && !g.readOnly() {
+			return nil, nil, errors.New("pull_request grants must be read-only")
 		}
 		switch {
 		case g.Oracle:
