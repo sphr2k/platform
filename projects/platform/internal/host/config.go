@@ -2,14 +2,13 @@
 package host
 
 import (
-	"bytes"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 	"golang.org/x/crypto/ssh"
 	"net/netip"
 	"os"
@@ -223,10 +222,9 @@ func (i Inventory) seed(id string) ([]byte, error) {
 	if n.Model == "generic" {
 		doc["install"] = map[string]any{"auto": false}
 	}
-	var buf bytes.Buffer
-	buf.WriteString("#cloud-config\n")
-	err = yaml.NewEncoder(&buf).Encode(doc)
-	return buf.Bytes(), err
+	// Marshal keeps long lines whole. The encoder wraps them, which would show as a change on every host.
+	content, err := yaml.Marshal(doc)
+	return append([]byte("#cloud-config\n"), content...), err
 }
 
 func (i Inventory) updateConfig(id string) ([]byte, error) {

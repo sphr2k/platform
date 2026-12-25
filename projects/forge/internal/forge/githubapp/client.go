@@ -15,7 +15,7 @@ import (
 	"time"
 
 	"github.com/bradleyfalzon/ghinstallation/v2"
-	"github.com/google/go-github/v75/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/sphr2k/forge/internal/forge/domain"
 )
 
@@ -67,9 +67,13 @@ func NewFromEnvironment() (*Client, error) {
 	if err != nil {
 		return nil, errors.New("invalid GitHub App signing key")
 	}
+	api, err := github.NewClient(github.WithTransport(tr), github.WithTimeout(15*time.Second))
+	if err != nil {
+		return nil, fmt.Errorf("GitHub client: %w", err)
+	}
 	return &Client{
 		expectedInstallationID: expectedID,
-		api:                    github.NewClient(&http.Client{Transport: tr, Timeout: 15 * time.Second}),
+		api:                    api,
 		transport:              http.DefaultTransport,
 	}, nil
 }
@@ -87,15 +91,15 @@ func (c *Client) Issue(ctx context.Context, req domain.TokenRequest) (IssuedToke
 	var inst *github.Installation
 	var err error
 	if req.Scope.Repositories.Selection == "all" {
-		inst, _, err = c.api.Apps.FindUserInstallation(ctx, owner)
+		inst, _, err = c.api.Apps.GetUserInstallation(ctx, owner)
 		if err != nil {
 			if isHTTP(err, http.StatusNotFound) {
-				inst, _, err = c.api.Apps.FindOrganizationInstallation(ctx, owner)
+				inst, _, err = c.api.Apps.GetOrganizationInstallation(ctx, owner)
 			}
 		}
 	} else {
 		for _, repo := range req.Scope.Repositories.Names {
-			found, _, e := c.api.Apps.FindRepositoryInstallation(ctx, owner, repo)
+			found, _, e := c.api.Apps.GetRepositoryInstallation(ctx, owner, repo)
 			if e != nil {
 				return IssuedToken{}, fmt.Errorf("repository installation: %w", e)
 			}
@@ -129,7 +133,7 @@ func (c *Client) Issue(ctx context.Context, req domain.TokenRequest) (IssuedToke
 	if err != nil {
 		return IssuedToken{}, err
 	}
-	opts := &github.InstallationTokenOptions{Permissions: perms}
+	opts := github.CreateInstallationTokenRequest{Permissions: perms}
 	if req.Scope.Repositories.Selection == "selected" {
 		opts.Repositories = append([]string(nil), req.Scope.Repositories.Names...)
 	}
@@ -277,16 +281,6 @@ func isHTTP(err error, code int) bool {
 	return errors.As(err, &e) && e.Response != nil && e.Response.StatusCode == code
 }
 
-type bearerTransport struct {
-	parent http.RoundTripper
-	token  string
-}
-
-func (t bearerTransport) RoundTrip(request *http.Request) (*http.Response, error) {
-	copyReq := request.Clone(request.Context())
-	copyReq.Header.Set("Authorization", "Bearer "+t.token)
-	return t.parent.RoundTrip(copyReq)
-}
 func (c *Client) Revoke(ctx context.Context, token string) error {
 	if token == "" {
 		return errors.New("empty token")
@@ -296,10 +290,13 @@ func (c *Client) Revoke(ctx context.Context, token string) error {
 		parent = http.DefaultTransport
 	}
 	// Revoke only this newly issued token; do not use a cached installation transport.
-	api := github.NewClient(&http.Client{Transport: bearerTransport{parent: parent, token: token}, Timeout: 3 * time.Second})
 	// Test clients can redirect revocation to their private fixture endpoint.
-	api.BaseURL = c.api.BaseURL
-	_, err := api.Apps.RevokeInstallationToken(ctx)
+	base := c.api.BaseURL()
+	api, err := github.NewClient(github.WithTransport(parent), github.WithAuthToken(token), github.WithTimeout(3*time.Second), github.WithURLs(&base, nil))
+	if err != nil {
+		return fmt.Errorf("GitHub client: %w", err)
+	}
+	_, err = api.Apps.RevokeInstallationToken(ctx)
 	return err
 }
 

@@ -6,7 +6,7 @@ task.run_auto_install = false
 [tools]
 go = "1.27.5"
 gotestsum = "1.13.0"
-golangci-lint = "2.15.0"
+golangci-lint = "2.16.0"
 [tasks.test]
 dir = "{{cwd}}"
 run = "gotestsum -- -race -count=1 ./..."

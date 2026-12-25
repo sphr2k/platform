@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/google/go-github/v75/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/sphr2k/forge/internal/forge/domain"
 	"github.com/sphr2k/forge/internal/forge/githubapp"
 )

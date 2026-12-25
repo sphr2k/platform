@@ -4,12 +4,12 @@ go 1.27.5
 
 require (
 	github.com/bradleyfalzon/ghinstallation/v2 v2.19.0
-	github.com/coreos/go-oidc/v3 v3.20.0
-	github.com/go-jose/go-jose/v4 v4.1.6
+	github.com/coreos/go-oidc/v3 v3.22.0
+	github.com/go-jose/go-jose/v4 v4.1.9
 	github.com/google/cel-go v0.30.0
 	github.com/google/go-containerregistry v0.22.1
-	github.com/google/go-github/v75 v75.0.0
-	go.yaml.in/yaml/v3 v3.0.4
+	github.com/google/go-github/v94 v94.0.0
+	go.yaml.in/yaml/v4 v4.0.0
 )
 
 require (
@@ -22,6 +22,7 @@ require (
 	github.com/google/go-querystring v1.2.0 // indirect
 	github.com/opencontainers/go-digest v1.0.0 // indirect
 	github.com/sirupsen/logrus v1.9.4 // indirect
+	go.yaml.in/yaml/v3 v3.0.6 // indirect
 	golang.org/x/exp v0.0.0-20240823005443-9b4947da3948 // indirect
 	golang.org/x/oauth2 v0.38.0 // indirect
 	golang.org/x/sys v0.47.0 // indirect

@@ -9,7 +9,7 @@ import (
 	"testing"
 
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestReconcileUpdateTopology(t *testing.T) {

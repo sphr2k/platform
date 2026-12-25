@@ -6,13 +6,12 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
-	"net/url"
 	"strings"
 	"sync"
 	"testing"
 	"time"
 
-	"github.com/google/go-github/v75/github"
+	"github.com/google/go-github/v94/github"
 	"github.com/sphr2k/forge/internal/forge/domain"
 )
 
@@ -60,9 +59,10 @@ func TestInstallationTokensAreFreshAndScoped(t *testing.T) {
 				}
 			}))
 			defer srv.Close()
-			api := github.NewClient(srv.Client())
-			parsed, _ := url.Parse(srv.URL + "/")
-			api.BaseURL = parsed
+			api, err := github.NewClient(github.WithURLs(&srv.URL, nil))
+			if err != nil {
+				t.Fatal(err)
+			}
 			client := NewClient(api, http.DefaultTransport)
 			req := domain.TokenRequest{Scope: domain.Scope{Owner: "sphr2k", Repositories: domain.RepositorySelection{Selection: selection}}, Permissions: domain.PermissionSet{Repository: map[string]string{"contents": "write"}}}
 			if selection == "selected" {
@@ -102,9 +102,10 @@ func TestProviderPermissionMismatchRevokes(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	api := github.NewClient(srv.Client())
-	parsed, _ := url.Parse(srv.URL + "/")
-	api.BaseURL = parsed
+	api, err := github.NewClient(github.WithURLs(&srv.URL, nil))
+	if err != nil {
+		t.Fatal(err)
+	}
 	req := domain.TokenRequest{Scope: domain.Scope{Owner: "sphr2k", Repositories: domain.RepositorySelection{Selection: "selected", Names: []string{"homelab"}}}, Permissions: domain.PermissionSet{Repository: map[string]string{"contents": "write"}}}
 	token, err := NewClient(api, http.DefaultTransport).Issue(context.Background(), req)
 	if err == nil || token.Value != "" || !revoked {

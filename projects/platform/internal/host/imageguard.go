@@ -11,7 +11,7 @@ import (
 
 	api "github.com/sphr2k/platform/projects/platform/api/v1alpha1"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const seedMarker = "{{ imageguard.snapshot }}"
