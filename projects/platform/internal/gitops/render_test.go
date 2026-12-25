@@ -18,6 +18,7 @@ const testBlocks = `package blocks
 	applicationAnnotations: [string]: string
 	jsonPatches: [...{...}]
 	maps: [string]: {size!: int}
+	collect?: string
 	charts: [string]: {...}
 }
 
@@ -26,7 +27,16 @@ const testBlocks = `package blocks
 	wave:      int
 	namespace: string
 	platform: {...}
+	apps: [...{namespace: string, app: {...}}]
 	objects: [string]: {...}
+	if app.collect != _|_ {
+		objects: "\(app.collect)": {
+			apiVersion: "v1"
+			kind:       "ConfigMap"
+			metadata: "name": app.collect
+			data: {for a in apps if a.app.maps != _|_ for name, _ in a.app.maps {"\(name)": a.namespace}}
+		}
+	}
 	for name, m in app.maps {
 		objects: "\(name)": {
 			apiVersion: "v1"
@@ -100,6 +110,20 @@ func readObjects(t *testing.T, path string) map[string]map[string]any {
 		result[document["metadata"].(map[string]any)["name"].(string)] = document
 	}
 	return result
+}
+
+func TestBlockCollectsFromOtherComponents(t *testing.T) {
+	output, err := renderTest(t, map[string]string{
+		"cluster/platform/10-hub/00-hub.yaml": "namespace: hub\ncollect: all\n",
+		"cluster/apps/10-demo/00-demo.yaml":   "namespace: demo\nmaps: {one: {size: 1}}\n",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	objects := readObjects(t, filepath.Join(output, "rendered/platform/10-hub/configmaps.yaml"))
+	if got, want := objects["all"]["data"], map[string]any{"one": "demo"}; !reflect.DeepEqual(got, want) {
+		t.Fatalf("collected %v, want %v", got, want)
+	}
 }
 
 func TestRenderCombinesBlocksManifestsChartsAndPatches(t *testing.T) {
