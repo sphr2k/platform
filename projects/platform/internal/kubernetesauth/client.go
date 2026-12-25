@@ -62,6 +62,10 @@ func (systemKeyring) DeleteAll(service string) error {
 	return keyring.DeleteAll(service)
 }
 
+func (systemKeyring) ListUsers(service string) ([]string, error) {
+	return keyring.ListUsers(service)
+}
+
 type Token struct {
 	AccessToken string
 	Expiry      time.Time
