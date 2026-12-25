@@ -14,7 +14,7 @@ import (
 	"strings"
 
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
-	"go.yaml.in/yaml/v3"
+	"go.yaml.in/yaml/v4"
 )
 
 const cniDir = "rendered/platform/10-cilium/"
