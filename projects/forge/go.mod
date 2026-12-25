@@ -9,6 +9,7 @@ require (
 	github.com/google/cel-go v0.30.0
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/go-github/v75 v75.0.0
+	github.com/google/go-github/v94 v94.0.0
 	go.yaml.in/yaml/v3 v3.0.4
 )
 
