@@ -22,7 +22,7 @@ func newObserveCommand(state *commandState) *cobra.Command {
 		Use:     "l7 NAMESPACE/WORKLOAD",
 		Short:   "Temporarily add HTTP visibility to one managed TCP policy port",
 		Args:    cobra.ExactArgs(1),
-		Example: "homelabctl observe l7 media/sonarr --port 8088 --duration 15m",
+		Example: "platformctl observe l7 media/sonarr --port 8088 --duration 15m",
 		RunE: func(cmd *cobra.Command, args []string) error {
 			if port < 1 || port > 65535 {
 				return fmt.Errorf("--port must be between 1 and 65535")

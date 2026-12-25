@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"maps"
-	"path/filepath"
 	"slices"
 
 	"github.com/spf13/cobra"
@@ -13,13 +12,7 @@ import (
 
 func newHomelabCommand(s *commandState) *cobra.Command {
 	domain := &cobra.Command{Use: "homelab", Short: "Manage the local Kairos cluster"}
-	load := func() (host.Inventory, error) {
-		path := s.platformFile
-		if !filepath.IsAbs(path) {
-			path = filepath.Join(s.repoRoot, path)
-		}
-		return host.Load(path)
-	}
+	load := s.inventory
 	group := func(verb string, children ...*cobra.Command) {
 		c := &cobra.Command{Use: verb, Args: cobra.NoArgs}
 		c.AddCommand(children...)

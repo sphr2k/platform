@@ -5,10 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 )
 
 const piImage = "ghcr.io/sphr2k/platform/kairos-k3s-rpi4@sha256:"

@@ -90,7 +90,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64") || os.Geteuid() != 0 || !strings.Contains("\n"+readValue("/etc/kairos-release")+"\n", "\nKAIROS_MODEL=\""+t.Model+"\"\n") {
 		return blocked
 	}
-	for _, p := range []string{"/run/cos/live_mode", "/run/cos/recovery_mode", "/var/lib/incus"} {
+	for _, p := range []string{"/run/cos/live_mode", "/run/cos/recovery_mode"} {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			return blocked
 		}

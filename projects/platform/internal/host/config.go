@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
+	"os"
+	"regexp"
+	"strings"
+
 	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/crypto/ssh"
-	"net/netip"
-	"os"
-	"regexp"
-	"strings"
 )
 
 type Settings struct {

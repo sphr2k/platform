@@ -4,16 +4,17 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"github.com/spf13/cobra"
-	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
-	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 	"os"
 	"path/filepath"
 	"time"
+
+	"github.com/spf13/cobra"
+	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
+	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 )
 
 func Command(root, config *string, timeout *time.Duration) *cobra.Command {
-	var known, source, user, commit, checkout string
+	var known, commit, checkout string
 	var activate bool
 	var recovery credentialRecovery
 	var slotSHA, receipt string
@@ -39,7 +40,7 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 		_, err = fmt.Fprintf(cmd.OutOrStdout(), "%s approval=%d\n", release.Image, release.Sequence)
 		return err
 	}})
-	for _, op := range []string{"validate", "seed", "bootstrap", "seed-cluster", "record-restore", "bootstrap-updater", "migration-audit", "diff", "apply"} {
+	for _, op := range []string{"validate", "seed", "bootstrap", "seed-cluster", "record-restore", "bootstrap-updater", "diff", "apply"} {
 		parent := h
 		if op == "diff" || op == "apply" {
 			parent = oem
@@ -83,12 +84,6 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			ctx, cancel := context.WithTimeout(cmd.Context(), *timeout)
 			defer cancel()
 			settings := i.Hosts.Defaults.SSH
-			if op == "migration-audit" {
-				n, settings, err = migrationSource(n, source, user, settings)
-				if err != nil {
-					return err
-				}
-			}
 			if op == "bootstrap-updater" {
 				run, err := connectWithTimeout(ctx, n, settings, known, 6*time.Minute)
 				if err != nil {
@@ -110,16 +105,8 @@ func Command(root, config *string, timeout *time.Duration) *cobra.Command {
 			if op == "seed-cluster" {
 				return i.seedCluster(ctx, id, n, checkout, commit, activate, recovery, run, secretref.Doppler, cmd.OutOrStdout())
 			}
-			if op == "migration-audit" {
-				return auditMigration(run, cmd.OutOrStdout())
-			}
 			return i.reconcile(ctx, id, op, desired, run, secretref.Doppler, cmd.OutOrStdout())
 		}}
-		if op == "migration-audit" {
-			c.Short = "Inspect an existing Incus source without changing it"
-			c.Flags().StringVar(&source, "source-address", "", "Existing private IPv4 address")
-			c.Flags().StringVar(&user, "source-user", "", "Existing SSH user")
-		}
 		if op == "seed-cluster" {
 			c.Short = "Check the published k3s seeds or install them once before Argo takes ownership"
 			c.Flags().StringVar(&commit, "commit", "", "Reviewed GitOps branch HEAD (full SHA)")

@@ -50,7 +50,7 @@ func (m Manager) Start(ctx context.Context, target Target, port int, duration ti
 		return Session{}, fmt.Errorf("visibility duration must not exceed one hour")
 	}
 	if actor == "" {
-		actor = "homelabctl"
+		actor = "platformctl"
 	}
 	now := time.Now
 	if m.Now != nil {
@@ -86,7 +86,7 @@ func (m Manager) Start(ctx context.Context, target Target, port int, duration ti
 		return session, nil
 	}
 
-	reason := fmt.Sprintf("homelabctl L7 visibility %s/%s:%d", target.Namespace, target.Workload, port)
+	reason := fmt.Sprintf("platformctl L7 visibility %s/%s:%d", target.Namespace, target.Workload, port)
 	if err := m.Runtime.SuspendApplication(ctx, app, expiresAt, actor, reason); err != nil {
 		return Session{}, fmt.Errorf("suspend Argo Application %s: %w", app, err)
 	}

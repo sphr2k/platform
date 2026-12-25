@@ -199,15 +199,6 @@ func (operation Operation) Prepare(ctx context.Context) (*PreparedPlan, error) {
 	return prepared, nil
 }
 
-func (operation Operation) Plan(ctx context.Context) (PlanResult, error) {
-	prepared, err := operation.Prepare(ctx)
-	if err != nil {
-		return PlanResult{}, err
-	}
-	defer prepared.Close()
-	return prepared.PlanResult, nil
-}
-
 // Publish commits and pushes exactly the rendered output in prepared. It does
 // not invoke the renderer again after the operator confirmation.
 func (operation Operation) Publish(ctx context.Context, prepared *PreparedPlan) (PlanResult, error) {

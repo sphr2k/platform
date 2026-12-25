@@ -4,12 +4,13 @@ import (
 	"bytes"
 	"context"
 	"errors"
-	"github.com/sphr2k/platform/projects/platform/internal/inventory"
-	"github.com/sphr2k/platform/projects/platform/internal/secretref"
-	"go.yaml.in/yaml/v4"
 	"os"
 	"strings"
 	"testing"
+
+	"github.com/sphr2k/platform/projects/platform/internal/inventory"
+	"github.com/sphr2k/platform/projects/platform/internal/secretref"
+	"go.yaml.in/yaml/v4"
 )
 
 func TestBootstrapIsolation(t *testing.T) {

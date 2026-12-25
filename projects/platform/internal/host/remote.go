@@ -6,8 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/sphr2k/platform/projects/platform/internal/secretref"
-	"github.com/sphr2k/platform/projects/platform/internal/ssh"
 	"io"
 	"net/url"
 	"os"
@@ -16,6 +14,9 @@ import (
 	"slices"
 	"strings"
 	"time"
+
+	"github.com/sphr2k/platform/projects/platform/internal/secretref"
+	"github.com/sphr2k/platform/projects/platform/internal/ssh"
 )
 
 type remote func(command string, stdin []byte) (string, error)
@@ -167,8 +168,6 @@ test -x /usr/bin/k3s
 test -f /etc/kairos-release
 test ! -e /run/cos/live_mode
 test ! -e /run/cos/recovery_mode
-test ! -e /var/lib/incus
-! systemctl is-active --quiet incus.service || exit 1
 mountpoint -q /oem
 mountpoint -q /var/lib/rancher
 mountpoint -q /usr/local`, id, arch)

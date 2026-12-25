@@ -81,7 +81,7 @@ func (r *KubernetesRuntime) SuspendApplication(ctx context.Context, name string,
 		actor = r.Actor
 	}
 	if actor == "" {
-		actor = "homelabctl"
+		actor = "platformctl"
 	}
 	if reason == "" {
 		reason = visibilityPolicyReason
@@ -628,5 +628,5 @@ func EnvironmentActor() string {
 	if actor := strings.TrimSpace(os.Getenv("USER")); actor != "" {
 		return actor
 	}
-	return "homelabctl"
+	return "platformctl"
 }

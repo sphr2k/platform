@@ -7,14 +7,15 @@ import (
 	"crypto/x509"
 	"encoding/pem"
 	"fmt"
-	rigssh "github.com/k0sproject/rig/v2/protocol/ssh"
-	cryptossh "golang.org/x/crypto/ssh"
-	"golang.org/x/crypto/ssh/knownhosts"
 	"net"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	rigssh "github.com/k0sproject/rig/v2/protocol/ssh"
+	cryptossh "golang.org/x/crypto/ssh"
+	"golang.org/x/crypto/ssh/knownhosts"
 )
 
 func TestRigHostKeySelectionWithRealHandshake(t *testing.T) {

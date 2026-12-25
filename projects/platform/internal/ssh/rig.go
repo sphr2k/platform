@@ -27,7 +27,7 @@ func init() {
 	hostkey.KnownHostsPathFromEnv = func() (string, bool) { return "", false }
 }
 
-// rigConfig maps the same authentication and trust policy used by every homelabctl
+// rigConfig maps the same authentication and trust policy used by every platformctl
 // host caller. Host-specific ~/.ssh/config is deliberately not applied: the
 // declaration controls user/port and the legacy native transport ignored it.
 func (c *Client) rigConfig(host, user string) (rigssh.Config, func(), error) {
@@ -139,8 +139,8 @@ func (c *Client) Rig(ctx context.Context, host, user string) (*rig.Client, func(
 	return client, func() { stop(); cleanup() }, nil
 }
 
-// Run executes a command through Rig, with optional opaque stdin. Keep stderr
-// available to cloud-init parsing even on nonzero exits, as CombinedOutput did.
+// Run executes a command through Rig, with optional opaque stdin. The output
+// includes stderr, also on nonzero exits.
 func (c *Client) Run(ctx context.Context, host, user, command string, stdin []byte, timeout time.Duration) (string, error) {
 	if timeout <= 0 {
 		timeout = 15 * time.Second
@@ -159,10 +159,6 @@ func (c *Client) Run(ctx context.Context, host, user, command string, stdin []by
 	}
 	err = client.ExecContext(ctx, command, opts...)
 	return stdout.String() + stderr.String(), err
-}
-func (c *Client) run(ctx context.Context, host, user, command string, timeout time.Duration) ([]byte, error) {
-	out, err := c.Run(ctx, host, user, command, nil, timeout)
-	return []byte(out), err
 }
 
 func matchingFileAuth(publicKey string) cryptossh.Signer {

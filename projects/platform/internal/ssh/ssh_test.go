@@ -18,29 +18,6 @@ import (
 	"github.com/k0sproject/rig/v2/rigtest"
 )
 
-func TestRecorderCommands(t *testing.T) {
-	rec := &Recorder{State: "status: done"}
-	if err := rec.Reachable(context.Background(), "203.0.113.10", "ubuntu", time.Second); err != nil {
-		t.Fatal(err)
-	}
-	if err := rec.WaitCloudInit(context.Background(), "203.0.113.10", "ubuntu", time.Second); err != nil {
-		t.Fatal(err)
-	}
-	state, err := rec.CloudInitState(context.Background(), "203.0.113.10", "ubuntu", time.Second)
-	if err != nil || state != "status: done" {
-		t.Fatalf("state=%q err=%v", state, err)
-	}
-	if len(rec.Commands) != 3 {
-		t.Fatalf("commands = %#v", rec.Commands)
-	}
-	if rec.Commands[1].Command != "cloud-init status --wait" || !rec.Commands[1].Wait {
-		t.Fatalf("wait command = %#v", rec.Commands[1])
-	}
-	if rec.Commands[2].Command != "cloud-init status" {
-		t.Fatalf("status command = %#v", rec.Commands[2])
-	}
-}
-
 func TestRigConfigHostKeyPrecedence(t *testing.T) {
 	t.Setenv("SSH_AUTH_SOCK", "")
 	t.Setenv("SSH_KNOWN_HOSTS", "/tmp/from-environment")
@@ -170,34 +147,5 @@ func TestRigRunCancellationCleansUp(t *testing.T) {
 	}
 	if released != 1 || mock.IsConnected() {
 		t.Fatalf("cleanup=%d connected=%v", released, mock.IsConnected())
-	}
-}
-
-func TestParseHostFacts(t *testing.T) {
-	got := ParseHostFacts("uptime_s=3600\nload=0.20 0.10 0.05\nkernel=6.8.0-71-generic\nreboot=yes\ndisk_used=42%\ndisk_avail=12G\n")
-	if got.UptimeSeconds != 3600 || got.Load != "0.20 0.10 0.05" || got.Kernel != "6.8.0-71-generic" {
-		t.Fatalf("facts = %+v", got)
-	}
-	if !got.RebootRequired || got.DiskUsedPercent != 42 || got.DiskAvail != "12G" {
-		t.Fatalf("disk/reboot = %+v", got)
-	}
-}
-
-func TestParseCloudInitStatus(t *testing.T) {
-	if got := ParseCloudInitStatus("status: done\n"); got != "done" {
-		t.Fatalf("got %q", got)
-	}
-	if got := ParseCloudInitStatus("status: done\nextended_status: degraded done\n"); got != "degraded done" {
-		t.Fatalf("got %q", got)
-	}
-	if !cloudInitFinished("degraded done") || !cloudInitFinished("done") {
-		t.Fatal("finished statuses")
-	}
-}
-
-func TestRedactedSSHErrorOmitsKeyMaterial(t *testing.T) {
-	errMsg := "ssh ubuntu@203.0.113.10: handshake failed"
-	if strings.Contains(errMsg, "BEGIN") {
-		t.Fatal("error leaked key material")
 	}
 }
