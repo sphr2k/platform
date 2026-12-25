@@ -1,0 +1,15 @@
+name: CI
+on:
+  pull_request:
+    # The title sets the version.
+    types: [opened, synchronize, reopened, edited]
+  push:
+    branches: [main]
+permissions:
+  contents: write
+  packages: write
+  id-token: write
+  attestations: read
+jobs:
+  ci:
+    uses: sphr2k/ci/.github/workflows/product.yml@main
