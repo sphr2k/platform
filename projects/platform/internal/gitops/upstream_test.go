@@ -4,6 +4,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -110,18 +111,17 @@ func TestPrepareUsesFreshGitOpsBaselineBeforeRender(t *testing.T) {
 	}
 	writeUpstreamFile(t, producer, filepath.Join("rendered", "platform", "demo.yaml"), "apiVersion: v1\nkind: ConfigMap\nmetadata:\n  name: demo\n")
 	gitTestAt(t, producer, "push", "origin", "main")
-	updated := false
 	operation := Operation{
 		RepoRoot: local, GitOpsCheckout: local, Renderer: &countingRenderer{},
 		KubernetesVersion: "1.37.0",
-		SyncLocalCheckout: true, BaselineReporter: func(b CheckoutBaseline) { updated = b.Updated },
+		SyncLocalCheckout: true,
 	}
 	prepared, err := operation.Prepare(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer prepared.Close()
-	if !updated {
+	if want, _ := gitOutput(t.Context(), producer, "rev-parse", "HEAD"); prepared.Baseline() != strings.TrimSpace(want) {
 		t.Fatal("did not update stale local GitOps HEAD")
 	}
 	if got := prepared.ChangeSet; got.Added != 0 || got.Modified != 0 || got.Deleted != 0 {

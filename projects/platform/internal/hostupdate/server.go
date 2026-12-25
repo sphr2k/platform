@@ -90,7 +90,7 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 	if runtime.GOOS != "linux" || (runtime.GOARCH != "arm64" && runtime.GOARCH != "amd64") || os.Geteuid() != 0 || !strings.Contains("\n"+readValue("/etc/kairos-release")+"\n", "\nKAIROS_MODEL=\""+t.Model+"\"\n") {
 		return blocked
 	}
-	for _, p := range []string{"/run/cos/live_mode", "/run/cos/recovery_mode", "/var/lib/incus"} {
+	for _, p := range []string{"/run/cos/live_mode", "/run/cos/recovery_mode"} {
 		if _, err := os.Lstat(p); !os.IsNotExist(err) {
 			return blocked
 		}
@@ -267,18 +267,6 @@ func ServerUpdate(ctx context.Context, mode, baseline string) error {
 		reboot: func() error { return exec.CommandContext(ctx, "systemctl", "reboot", "--no-block").Run() },
 	}
 	return step.prepare(ctx, j, target)
-}
-
-// RestoreRecord validates operator evidence before transfer. The host checks
-// the same transition again immediately before staging and reboot.
-func RestoreRecord(data []byte, now time.Time, installed string) ([]byte, error) {
-	var p restoreProof
-	if json.Unmarshal(data, &p) != nil || !image.MatchString(installed) || !image.MatchString(p.Target) ||
-		strings.Contains(installed, "-rpi4@") != strings.Contains(p.Target, "-rpi4@") ||
-		installed == p.Target || !p.permits(now, installed, p.Target) {
-		return nil, blocked
-	}
-	return json.Marshal(p)
 }
 
 // scheduledMode runs under the journal lock. Keep settling outstanding

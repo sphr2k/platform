@@ -2,23 +2,25 @@ package gitops
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 	"os/exec"
 	"path"
 	"path/filepath"
+	"slices"
 	"strings"
 )
 
 const maxRenderDeletions = 20
 
 type ChangeSet struct {
-	Added        int
-	Modified     int
-	Deleted      int
-	Paths        []string
-	BlockingRisk string
-	WarningRisk  string
+	Added    int
+	Modified int
+	Deleted  int
+	Paths    []string
+	// Blocked says why the change must not be published.
+	Blocked string
 }
 
 func summarizePaths(lines []string) ChangeSet {
@@ -39,20 +41,7 @@ func summarizePaths(lines []string) ChangeSet {
 		}
 		result.Paths = append(result.Paths, line)
 	}
-	if result.Deleted > maxRenderDeletions {
-		result.BlockingRisk = fmt.Sprintf("render would delete %d paths (limit: %d)", result.Deleted, maxRenderDeletions)
-	} else if result.Deleted > 0 {
-		result.WarningRisk = fmt.Sprintf("render deletes %d path(s)", result.Deleted)
-	}
 	return result
-}
-
-func allowMassDeletions(changeSet ChangeSet) ChangeSet {
-	if changeSet.BlockingRisk != "" {
-		changeSet.WarningRisk = fmt.Sprintf("mass-deletion override enabled: render deletes %d paths (normal limit: %d)", changeSet.Deleted, maxRenderDeletions)
-		changeSet.BlockingRisk = ""
-	}
-	return changeSet
 }
 
 type Operation struct {
@@ -63,7 +52,8 @@ type Operation struct {
 	KubernetesVersion  string
 	AllowMassDeletions bool
 	SyncLocalCheckout  bool
-	BaselineReporter   func(CheckoutBaseline)
+	// Only limits the publication to these components. Empty means all of them.
+	Only []Component
 }
 
 type RenderRunner interface {
@@ -73,6 +63,8 @@ type RenderRunner interface {
 type PlanResult struct {
 	Render    RenderResult
 	ChangeSet ChangeSet
+	// Commit is set once the change is published.
+	Commit string
 }
 
 // PreparedPlan owns the one rendered Git worktree shown to an operator before
@@ -84,6 +76,24 @@ type PreparedPlan struct {
 	baseline  string
 	branch    string
 	tree      string
+}
+
+// Baseline is the published commit that the render was compared with.
+func (prepared *PreparedPlan) Baseline() string { return prepared.baseline }
+
+// Lines counts the added and removed lines of every changed path.
+func (prepared *PreparedPlan) Lines(ctx context.Context) (map[string]string, error) {
+	out, err := gitOutput(ctx, prepared.preview, "diff", "--cached", "--no-renames", "--numstat", "HEAD", "--")
+	if err != nil {
+		return nil, err
+	}
+	result := map[string]string{}
+	for _, line := range strings.Split(out, "\n") {
+		if fields := strings.SplitN(line, "\t", 3); len(fields) == 3 {
+			result[fields[2]] = "+" + fields[0] + " −" + fields[1]
+		}
+	}
+	return result, nil
 }
 
 // Workspace is the temporary GitOps checkout containing the prepared render.
@@ -155,9 +165,6 @@ func (operation Operation) Prepare(ctx context.Context) (*PreparedPlan, error) {
 			return nil, err
 		}
 		revision = baseline.After
-		if operation.BaselineReporter != nil {
-			operation.BaselineReporter(baseline)
-		}
 	}
 	temporary, err := os.MkdirTemp("", "homelab-gitops-plan-")
 	if err != nil {
@@ -175,18 +182,17 @@ func (operation Operation) Prepare(ctx context.Context) (*PreparedPlan, error) {
 		return nil, err
 	}
 	changeSet, err := diffRendered(ctx, preview)
+	if err == nil && len(operation.Only) > 0 {
+		changeSet, err = operation.restrict(ctx, preview, changeSet)
+	}
 	if err != nil {
 		prepared.Close()
 		return nil, err
 	}
-	if operation.AllowMassDeletions {
-		changeSet = allowMassDeletions(changeSet)
+	if changeSet.Deleted > maxRenderDeletions && !operation.AllowMassDeletions {
+		changeSet.Blocked = fmt.Sprintf("it deletes %d files, more than %d need --allow-mass-deletions", changeSet.Deleted, maxRenderDeletions)
 	}
 	prepared.PlanResult = PlanResult{Render: rendered, ChangeSet: changeSet}
-	if changeSet.BlockingRisk != "" {
-		prepared.Close()
-		return nil, fmt.Errorf("%s", changeSet.BlockingRisk)
-	}
 	if err := prepared.StageChanges(ctx); err != nil {
 		prepared.Close()
 		return nil, err
@@ -199,13 +205,29 @@ func (operation Operation) Prepare(ctx context.Context) (*PreparedPlan, error) {
 	return prepared, nil
 }
 
-func (operation Operation) Plan(ctx context.Context) (PlanResult, error) {
-	prepared, err := operation.Prepare(ctx)
-	if err != nil {
-		return PlanResult{}, err
+// restrict takes back every change outside the selected components.
+func (operation Operation) restrict(ctx context.Context, preview string, changeSet ChangeSet) (ChangeSet, error) {
+	for _, component := range operation.Only {
+		if _, err := gitOutput(ctx, preview, "cat-file", "-e", "HEAD:"+component.Path()); err != nil {
+			return changeSet, fmt.Errorf("%s is not published yet, and a new app changes the list of all apps: publish without a name", component.Name)
+		}
 	}
-	defer prepared.Close()
-	return prepared.PlanResult, nil
+	var kept []string
+	for _, line := range changeSet.Paths {
+		status, name, _ := strings.Cut(line, "\t")
+		if slices.ContainsFunc(operation.Only, func(c Component) bool { return strings.HasPrefix(name, c.Path()+"/") }) {
+			kept = append(kept, line)
+			continue
+		}
+		if status == "A" {
+			if err := os.Remove(filepath.Join(preview, name)); err != nil {
+				return changeSet, err
+			}
+		} else if err := git(ctx, preview, "checkout", "HEAD", "--", name); err != nil {
+			return changeSet, err
+		}
+	}
+	return summarizePaths(kept), nil
 }
 
 // Publish commits and pushes exactly the rendered output in prepared. It does
@@ -213,6 +235,9 @@ func (operation Operation) Plan(ctx context.Context) (PlanResult, error) {
 func (operation Operation) Publish(ctx context.Context, prepared *PreparedPlan) (PlanResult, error) {
 	if prepared == nil {
 		return PlanResult{}, fmt.Errorf("prepared GitOps render is required")
+	}
+	if prepared.ChangeSet.Blocked != "" {
+		return PlanResult{}, errors.New(prepared.ChangeSet.Blocked)
 	}
 	if err := verifyPublicationCheckout(ctx, operation.GitOpsCheckout, prepared); err != nil {
 		return PlanResult{}, err
@@ -263,6 +288,7 @@ func (operation Operation) Publish(ctx context.Context, prepared *PreparedPlan) 
 	if err := git(ctx, operation.GitOpsCheckout, "merge", "--ff-only", published); err != nil {
 		return result, fmt.Errorf("GitOps %s was pushed but the local checkout could not fast-forward: %w", published, err)
 	}
+	result.Commit = published
 	return result, nil
 }
 

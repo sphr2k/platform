@@ -195,7 +195,7 @@ func EdgeUpdate(ctx context.Context) error {
 	if !c.inWindow(time.Now()) {
 		return nil
 	}
-	target, e := discoverProfile(ctx, "kairos-edge.yml", host.repo(), c.verify)
+	target, e := discoverProfile(ctx, "kairos-edge.yml", host.repo(), c.verify, 1)
 	if e != nil {
 		return e
 	}

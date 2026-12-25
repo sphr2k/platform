@@ -291,7 +291,7 @@ func TestReferenceKeepsTheType(t *testing.T) {
 
 func TestRefreshTargets(t *testing.T) {
 	render := RenderResult{Components: []Component{
-		{Scope: "apps", Name: "20-demo"}, {Scope: "apps", Name: "30-new"}, {Scope: "platform", Name: "10-idle"},
+		{Scope: "apps", Directory: "20-demo", Name: "demo"}, {Scope: "apps", Directory: "30-new", Name: "new"}, {Scope: "platform", Directory: "10-idle", Name: "idle"},
 	}}
 	got := RefreshTargets(render, ChangeSet{Paths: []string{
 		"M\trendered/apps/20-demo/deployments.yaml",

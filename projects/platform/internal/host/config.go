@@ -5,15 +5,16 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net/netip"
+	"os"
+	"regexp"
+	"strings"
+
 	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 	"go.yaml.in/yaml/v4"
 	"golang.org/x/crypto/ssh"
-	"net/netip"
-	"os"
-	"regexp"
-	"strings"
 )
 
 type Settings struct {
@@ -60,7 +61,6 @@ type Node struct {
 		Client      secretref.Value `yaml:"oidcClientID,omitempty"`
 	}
 }
-type SeedTarget = inventory.GitOps
 type Inventory struct {
 	inventory.Spec `yaml:",inline"`
 	Secrets        struct{ Providers secretref.Providers }
@@ -73,8 +73,13 @@ type Inventory struct {
 		Address string `yaml:"workerAddress"`
 		Public  string `yaml:"publicIPv4"`
 	}
-	Edge        *Edge
-	Auth        map[string]any
+	Edge *Edge
+	Auth struct {
+		KubernetesAPI struct {
+			Issuer   string
+			ClientID string `yaml:"clientID"`
+		} `yaml:"kubernetesAPI"`
+	}
 	ExternalDNS map[string]any `yaml:"externalDNS"`
 	Other       map[string]any `yaml:",inline"`
 }

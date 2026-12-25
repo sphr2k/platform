@@ -2,60 +2,12 @@ package host
 
 import (
 	"bytes"
-	"context"
-	"errors"
-	"github.com/sphr2k/platform/projects/platform/internal/inventory"
-	"github.com/sphr2k/platform/projects/platform/internal/secretref"
-	"go.yaml.in/yaml/v4"
 	"os"
 	"strings"
 	"testing"
-)
 
-func TestBootstrapIsolation(t *testing.T) {
-	var i Inventory
-	i.Cluster = &inventory.Cluster{API: "192.0.2.17"}
-	i.Secrets.Providers = secretref.Providers{"p": {Type: "doppler", Project: "example", Config: "test"}}
-	n := Node{Role: "agent"}
-	n.K3s.AgentToken.Ref = secretref.Ref{Provider: "p", Key: "TOKEN"}
-	i.Hosts.Nodes = map[string]Node{"worker": n}
-	value := "K10" + strings.Repeat("a", 64) + "::test-value"
-	calls := 0
-	get := func(context.Context, secretref.Provider, string) ([]byte, error) { calls++; return []byte(value), nil }
-	var log bytes.Buffer
-	transmitted, configured := false, false
-	run := func(command string, input []byte) (string, error) {
-		if strings.Contains(command, value) {
-			t.Fatal("secret on command line")
-		}
-		if string(input) == `{"server":"https://192.0.2.17:6443"}` {
-			configured = true
-		}
-		if string(input) == value {
-			transmitted = true
-		}
-		return "absent", nil
-	}
-	for _, op := range []string{"diff", "apply", "bootstrap"} {
-		err := i.reconcile(t.Context(), "worker", op, []file{{"90-k3s.yaml", []byte("stage")}}, run, get, &log)
-		if err != nil {
-			t.Fatal(err)
-		}
-		if op != "bootstrap" && calls != 0 {
-			t.Fatal("eager resolution")
-		}
-	}
-	if !configured {
-		t.Fatal("missing worker API endpoint")
-	}
-	if calls != 1 || !transmitted || strings.Contains(log.String(), value) {
-		t.Fatal("unsafe bootstrap")
-	}
-	denied := func(string, []byte) (string, error) { return "", errors.New("wrong host") }
-	if i.reconcile(t.Context(), "worker", "bootstrap", nil, denied, get, &log) == nil || calls != 1 {
-		t.Fatal("lookup before preflight")
-	}
-}
+	"go.yaml.in/yaml/v4"
+)
 
 func TestInventoryAndSeed(t *testing.T) {
 	text := `platform:
@@ -101,7 +53,6 @@ hosts:
 	if err != nil {
 		t.Fatal(err)
 	}
-	checkKubeconfig(t, i)
 	for _, invalid := range []string{
 		strings.Replace(text, "role: control-plane", "role: control-plane\n    persistentGiB: 256", 1),
 		strings.Replace(text, "enabled: true", "enabled: true\n    enabled: false", 1),

@@ -22,7 +22,7 @@ func TestDiscoverApprovals(t *testing.T) {
 		}
 		return Release{Image: ref, Sequence: releases[ref]}, nil
 	}
-	pick := func() (Release, error) { return choose(t.Context(), repo, runs, resolve, verify) }
+	pick := func() (Release, error) { return choose(t.Context(), repo, runs, resolve, verify, 1) }
 	if got, err := pick(); err != nil || got.Image != repo+"@"+b || calls != 2 {
 		t.Fatal(got, err, calls)
 	}
@@ -40,7 +40,7 @@ func TestDiscoverApprovals(t *testing.T) {
 	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if _, err := choose(ctx, repo, runs, resolve, verify); !errors.Is(err, context.Canceled) {
+	if _, err := choose(ctx, repo, runs, resolve, verify, 1); !errors.Is(err, context.Canceled) {
 		t.Fatal(err)
 	}
 	if _, err := Discover(t.Context(), "unknown"); !errors.Is(err, blocked) {

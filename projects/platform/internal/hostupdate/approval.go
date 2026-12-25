@@ -8,7 +8,7 @@ import (
 
 // Evidence contains authenticated claims only. The registry verifier must
 // check the signature, issuer, subject, repository, ref and pinned reusable
-// workflow before constructing each value. MatchApproval does no cryptography.
+// workflow before constructing each value. matchApproval does no cryptography.
 type Evidence struct {
 	Image, Workflow, Revision, Source, Run, Attempt, PredicateType string
 }
@@ -32,10 +32,6 @@ const (
 )
 
 const workflowRoot = "sphr2k/ci/.github/workflows/platform-kairos-"
-
-func MatchApproval(build, signer Evidence, p Approval) (Release, error) {
-	return matchApproval(build, signer, p, clusterHosts)
-}
 
 func matchApproval(build, signer Evidence, p Approval, host profile) (Release, error) {
 	if !host.owns(build.Image) {
