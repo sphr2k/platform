@@ -68,6 +68,16 @@ func (m *memoryKeyring) DeleteAll(service string) error {
 	return nil
 }
 
+func (m *memoryKeyring) ListUsers(service string) ([]string, error) {
+	var users []string
+	for key := range m.values {
+		if user, ok := strings.CutPrefix(key, service+"\x00"); ok {
+			users = append(users, user)
+		}
+	}
+	return users, nil
+}
+
 func newOAuthTestServer(t *testing.T, tokenHandler http.HandlerFunc) *httptest.Server {
 	t.Helper()
 	var base string
