@@ -15,7 +15,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/ssh"
 )
 
@@ -117,14 +116,12 @@ func (s *Source) Connect(ctx context.Context, inventory Inventory, name string) 
 
 const (
 	marker      = "/etc/platform-host"
-	updateState = "/usr/local/var/lib/platform-update/"
-	edgeUpdate  = "/etc/platform-edge-update.json"
 	updateTimer = "transactional-update.timer"
 	clockWait   = "chrony-wait.service"
 )
 
 // factsScript prints every fact below a heading. It changes nothing.
-const factsScript = `for f in ` + marker + ` /etc/os-release /etc/kairos-release ` + edgeUpdate + ` ` + updateState + `edge.json /proc/loadavg /proc/uptime /proc/meminfo; do
+const factsScript = `for f in ` + marker + ` /etc/os-release /etc/kairos-release /proc/loadavg /proc/uptime /proc/meminfo; do
 if test -f "$f"; then echo "@@ $f"; cat "$f"; echo; fi
 done
 echo "@@ hostname"; hostname -s
@@ -151,7 +148,7 @@ var unwanted = []string{
 	"cockpit.socket",
 }
 
-const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket edge-ingress.service systemd-networkd.service platform-edge-update.timer"
+const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket edge-ingress.service systemd-networkd.service"
 
 type facts map[string]string
 
@@ -254,15 +251,6 @@ func (f facts) agent() string {
 	var build struct{ Version string }
 	_ = json.Unmarshal([]byte(f["agent"]), &build)
 	return build.Version
-}
-
-// journal is the update journal of the edge.
-func (f facts) journal() *hostupdate.Journal {
-	var journal hostupdate.Journal
-	if json.Unmarshal([]byte(f[updateState+"edge.json"]), &journal) != nil || journal.Installed.Sequence == 0 {
-		return nil
-	}
-	return &journal
 }
 
 func (f facts) uptime() time.Duration {
