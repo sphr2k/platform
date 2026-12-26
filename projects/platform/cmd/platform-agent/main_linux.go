@@ -1,5 +1,6 @@
 // Command platform-agent runs on every managed host. It serves local Kairos
-// observations, verifies containers in the OCI hook and applies Kairos updates.
+// observations, verifies containers in the OCI hook, writes node configuration
+// and applies Kairos updates.
 package main
 
 import (
@@ -15,6 +16,7 @@ import (
 	"syscall"
 
 	"github.com/google/uuid"
+	"github.com/sphr2k/platform/projects/platform/internal/agent/nodeconfig"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nri"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/peer"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/rpc"
@@ -47,6 +49,12 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "install" {
 		log.Fatal(protocol.Install(context.Background(), protocol.Socket, os.Stdout))
 	}
+	if len(os.Args) == 2 && os.Args[1] == nodeconfig.Command {
+		if err := nodeconfig.Main(context.Background(), os.Stdin, os.Stdout); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
 	if len(os.Args) > 1 && slices.Contains([]string{"server-update", "edge-update", "verify-update", "imageguard"}, os.Args[1]) {
 		root := updateCommands()
 		root.AddCommand(imageguardCommands())
@@ -57,6 +65,7 @@ func main() {
 	}
 	enableNRI := flag.Bool("imageguard-nri", false, "register ImageGuard on the local NRI socket")
 	gid := flag.Uint64("operator-gid", 0, "non-root GID that may open the agent socket")
+	allowed := flag.String("node-config-policy-allowed-paths", "/run", "comma-separated directories that a NodeConfigPolicy may write to")
 	flag.Parse()
 	if os.Geteuid() != 0 || *gid == 0 || *gid >= 1<<31 {
 		log.Fatal("require root and a valid non-root operator GID")
@@ -95,7 +104,10 @@ func main() {
 	if err = os.Chmod(protocol.Socket, 0660); err != nil {
 		log.Fatal(err)
 	}
-	if err = rpc.Serve(ctx, l, peers.Identify, install, protocol.Status{BootID: id, Version: version, Kairos: kairosVersion()}, k3s.PolicyPath(), connected.Load); err != nil {
+	configure := func(ctx context.Context, files []protocol.NodeConfigFile) ([]protocol.NodeConfigFailure, error) {
+		return nodeconfig.Run(ctx, nodeconfig.Request{Allowed: strings.Split(*allowed, ","), Files: files})
+	}
+	if err = rpc.Serve(ctx, l, peers.Identify, install, configure, protocol.Status{BootID: id, Version: version, Kairos: kairosVersion()}, k3s.PolicyPath(), connected.Load); err != nil {
 		log.Fatal(err)
 	}
 }

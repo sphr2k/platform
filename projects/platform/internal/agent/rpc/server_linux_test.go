@@ -33,9 +33,12 @@ func serve(t *testing.T, c peer.Container, install func(context.Context, string)
 		}
 		return peer.Caller{ID: "id", Container: c}, nil
 	}
+	configure := func(_ context.Context, files []protocol.NodeConfigFile) ([]protocol.NodeConfigFailure, error) {
+		return []protocol.NodeConfigFailure{{Path: files[0].Path, Message: "test"}}, nil
+	}
 	done := make(chan error, 1)
 	go func() {
-		done <- Serve(ctx, l, identify, install, expected, socket+".json", func() bool { return false })
+		done <- Serve(ctx, l, identify, install, configure, expected, socket+".json", func() bool { return false })
 	}()
 	return socket, cancel, done
 }
@@ -51,6 +54,10 @@ func TestEndpointsHaveOneCaller(t *testing.T) {
 			got, err := protocol.Observe(t.Context(), socket)
 			if (err == nil && got == expected) != (c == peer.Operator) {
 				t.Fatalf("status %+v: %v", got, err)
+			}
+			failures, err := protocol.ApplyNodeConfig(t.Context(), socket, []protocol.NodeConfigFile{{Path: "/run/a"}})
+			if (err == nil && len(failures) == 1 && failures[0].Path == "/run/a") != (c == peer.Operator) {
+				t.Fatalf("node config %v: %v", failures, err)
 			}
 			if err := protocol.Install(t.Context(), socket, new(bytes.Buffer)); err == nil || asked != (c == peer.Installer) {
 				t.Fatalf("install reached %v: %v", asked, err)

@@ -2,6 +2,8 @@
 package resources
 
 import (
+	"maps"
+
 	"github.com/cosi-project/runtime/pkg/resource"
 	"github.com/cosi-project/runtime/pkg/resource/meta/spec"
 	"github.com/cosi-project/runtime/pkg/resource/typed"
@@ -14,9 +16,14 @@ type BootSpec struct {
 	K3sVersion string
 	BootID     string
 	Confirmed  bool
+	// Labels of the Node select its configuration policies.
+	Labels map[string]string
 }
 
-func (s BootSpec) DeepCopy() BootSpec { return s }
+func (s BootSpec) DeepCopy() BootSpec {
+	s.Labels = maps.Clone(s.Labels)
+	return s
+}
 
 type Boot = typed.Resource[BootSpec, bootExtension]
 type bootExtension struct{}

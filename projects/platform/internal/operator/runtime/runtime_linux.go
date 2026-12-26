@@ -14,6 +14,7 @@ import (
 	"k8s.io/client-go/tools/cache"
 	"k8s.io/client-go/tools/record"
 
+	"github.com/sphr2k/platform/projects/platform/internal/operator/nodeconfig"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/observer"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/policy"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/resources"
@@ -48,6 +49,12 @@ func Run(ctx context.Context, client core.CoreV1Interface, policies dynamic.Inte
 		return err
 	}
 	if err := engine.RegisterController(&policy.Report{Node: name, Version: version, Client: policies, Observe: observe}); err != nil {
+		return err
+	}
+	apply := func(ctx context.Context, files []protocol.NodeConfigFile) ([]protocol.NodeConfigFailure, error) {
+		return protocol.ApplyNodeConfig(ctx, protocol.Socket, files)
+	}
+	if err := engine.RegisterController(&nodeconfig.Controller{Node: name, Client: policies, Apply: apply}); err != nil {
 		return err
 	}
 	events := record.NewBroadcaster()
