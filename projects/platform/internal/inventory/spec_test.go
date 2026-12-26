@@ -6,7 +6,7 @@ import (
 
 func TestSpec(t *testing.T) {
 	w := Window{"Europe/Berlin", "03:00", "04:00"}
-	s := Spec{Platform: &Platform{OS: Distribution{"leap", "16.1"}, Kubernetes: Distribution{Distribution: "k3s"}, Updates: Updates{Window: w}}, Cluster: &Cluster{Name: "demo", Context: "demo", API: "192.168.10.1", GitOps: GitOps{Repository: "repo", Revision: "main"}}}
+	s := Spec{Platform: &Platform{OS: Distribution{"leap", "16.1"}, Kubernetes: Distribution{"k3s", "1.35"}, Updates: Updates{Window: w}}, Cluster: &Cluster{Name: "demo", Context: "demo", API: "192.168.10.1", GitOps: GitOps{Repository: "repo", Revision: "main"}}}
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
 	}

@@ -45,7 +45,7 @@ var minor = regexp.MustCompile(`^[1-9][0-9]*\.[0-9]+$`)
 func (s Spec) Validate() error {
 	p, c := s.Platform, s.Cluster
 	bad := errors.New("invalid platform or cluster: expected one k3s cluster on openSUSE Leap with distinct maintenance windows")
-	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) {
+	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) || !minor.MatchString(p.Kubernetes.Version) {
 		return bad
 	}
 	return p.Updates.Window.Validate()

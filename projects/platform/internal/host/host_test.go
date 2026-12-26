@@ -9,7 +9,7 @@ import (
 func TestInventory(t *testing.T) {
 	text := `platform:
   os: {distribution: leap, version: "16.1"}
-  kubernetes: {distribution: k3s}
+  kubernetes: {distribution: k3s, version: "1.35"}
   updates:
     enabled: true
     maintenanceWindow: {timezone: Europe/Berlin, controlPlane: "03:00", worker: "04:00"}
@@ -50,6 +50,8 @@ hosts:
 	}
 	for _, invalid := range []string{
 		strings.Replace(text, "role: control-plane", "role: control-plane\n    model: rpi4", 1),
+		// Charts are rendered for this version.
+		strings.Replace(text, "distribution: k3s, version: \"1.35\"", "distribution: k3s", 1),
 		strings.Replace(text, "enabled: true", "enabled: true\n    enabled: false", 1),
 		strings.Replace(text, "version: \"16.1\"", "version: 16.1", 1),
 		strings.Replace(text, "      serverToken: {secretRef: {provider: lab, key: TOKEN}}\n", "", 1),
