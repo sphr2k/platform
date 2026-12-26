@@ -10,7 +10,7 @@ metadata:
   name: platform-operator
 rules:
   - apiGroups: ["platform.sphr2k.io"]
-    resources: ["imageguardpolicies", "nodeupdatepolicies"]
+    resources: ["imageguardpolicies"]
     resourceNames: ["default"]
     verbs: ["list", "watch"]
   - apiGroups: ["platform.sphr2k.io"]
@@ -20,7 +20,7 @@ rules:
     resources: ["nodeconfigpolicies/status"]
     verbs: ["patch"]
   - apiGroups: ["platform.sphr2k.io"]
-    resources: ["imageguardpolicies/status", "nodeupdatepolicies/status"]
+    resources: ["imageguardpolicies/status"]
     resourceNames: ["default"]
     verbs: ["patch"]
   # The deployment repository limits this to its own nodes with resourceNames.

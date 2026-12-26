@@ -66,20 +66,3 @@ func (w Window) Validate() error {
 	}
 	return nil
 }
-func (w Window) Contains(now time.Time, server bool) bool {
-	z, e := time.LoadLocation(w.Timezone)
-	if e != nil {
-		return false
-	}
-	start := w.Worker
-	if server {
-		start = w.ControlPlane
-	}
-	tm, e := time.Parse("15:04", start)
-	if e != nil {
-		return false
-	}
-	local := now.In(z)
-	mins := (local.Hour()-tm.Hour())*60 + local.Minute() - tm.Minute()
-	return mins >= 0 && mins < 60
-}

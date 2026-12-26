@@ -9,7 +9,7 @@ import (
 var GroupVersion = schema.GroupVersion{Group: "platform.sphr2k.io", Version: "v1alpha1"}
 
 func AddToScheme(s *runtime.Scheme) error {
-	s.AddKnownTypes(GroupVersion, &ImageGuardPolicy{}, &ImageGuardPolicyList{}, &NodeUpdatePolicy{}, &NodeUpdatePolicyList{}, &NodeConfigPolicy{}, &NodeConfigPolicyList{})
+	s.AddKnownTypes(GroupVersion, &ImageGuardPolicy{}, &ImageGuardPolicyList{}, &NodeConfigPolicy{}, &NodeConfigPolicyList{})
 	metav1.AddToGroupVersion(s, GroupVersion)
 	return nil
 }

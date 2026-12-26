@@ -11,7 +11,7 @@ func TestPolicyScheme(t *testing.T) {
 	if err := AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"ImageGuardPolicy", "ImageGuardPolicyList", "NodeUpdatePolicy", "NodeUpdatePolicyList", "NodeConfigPolicy", "NodeConfigPolicyList"} {
+	for _, kind := range []string{"ImageGuardPolicy", "ImageGuardPolicyList", "NodeConfigPolicy", "NodeConfigPolicyList"} {
 		gvk := GroupVersion.WithKind(kind)
 		if _, err := scheme.New(gvk); err != nil {
 			t.Fatal(err)
@@ -24,12 +24,5 @@ func TestIndependentSnapshots(t *testing.T) {
 	guard.DeepCopy().Spec.Signers["example"].Images[0] = "changed"
 	if guard.Spec.Signers["example"].Images[0] != "example.org/image" {
 		t.Fatal("shared image slice")
-	}
-	policy := &NodeUpdatePolicy{Status: NodeUpdatePolicyStatus{Active: &UpdateGrant{Sequence: 1}, Nodes: map[string]NodeObservation{"a": {UID: "uid"}}}}
-	snapshot := policy.DeepCopy()
-	snapshot.Status.Active.Sequence++
-	delete(snapshot.Status.Nodes, "a")
-	if policy.Status.Active.Sequence != 1 || policy.Status.Nodes["a"].UID != "uid" {
-		t.Fatal("shared update state")
 	}
 }
