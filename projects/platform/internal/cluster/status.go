@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"maps"
+	"regexp"
 	"slices"
 	"strings"
 
@@ -53,6 +54,8 @@ type Application struct {
 
 func (a Application) good() bool { return a.Sync == "Synced" && a.Health == "Healthy" }
 
+var applicationSets = schema.GroupVersionResource{Group: "argoproj.io", Version: "v1alpha1", Resource: "applicationsets"}
+
 var secretStores = schema.GroupVersionResource{Group: "external-secrets.io", Version: "v1", Resource: "clustersecretstores"}
 
 func (k *kind) observe(ctx context.Context) (*Status, error) {
@@ -75,16 +78,20 @@ func (k *kind) observe(ctx context.Context) (*Status, error) {
 		status.Problem = err.Error()
 		return status, nil
 	}
-	status.State, status.tone = "Ready", resource.Good
-	switch {
-	case slices.ContainsFunc(status.Nodes, func(n Node) bool { return !n.Ready }):
-		status.State, status.tone = "Degraded", resource.Bad
-	case status.Root == nil:
-		status.State, status.tone = "Bootstrapping", resource.Attention
-	case slices.ContainsFunc(status.Apps, func(a Application) bool { return !a.good() }):
-		status.State, status.tone = "Progressing", resource.Attention
-	}
+	status.summarize()
 	return status, nil
+}
+
+func (s *Status) summarize() {
+	s.State, s.tone = "Ready", resource.Good
+	switch {
+	case slices.ContainsFunc(s.Nodes, func(n Node) bool { return !n.Ready }):
+		s.State, s.tone = "Degraded", resource.Bad
+	case s.Root == nil:
+		s.State, s.tone = "Bootstrapping", resource.Attention
+	case !s.Root.good() || len(s.Apps) == 0 || slices.ContainsFunc(s.Apps, func(a Application) bool { return !a.good() }):
+		s.State, s.tone = "Progressing", resource.Attention
+	}
 }
 
 func (s *Status) read(ctx context.Context, inventory host.Inventory, api access) error {
@@ -126,10 +133,24 @@ func (s *Status) read(ctx context.Context, inventory host.Inventory, api access)
 			}
 		}
 	}
+	return s.readApplications(ctx, api)
+}
+
+func (s *Status) readApplications(ctx context.Context, api access) error {
 	apps, err := Applications(ctx, api.dynamic.Resource(applications).Namespace(argoNamespace))
 	if err != nil {
 		return err
 	}
+	declared, err := declaredApplications(ctx, api.dynamic.Resource(applicationSets).Namespace(argoNamespace))
+	if err != nil {
+		return err
+	}
+	for _, name := range declared {
+		if !slices.ContainsFunc(apps, func(a Application) bool { return a.Name == name }) {
+			apps = append(apps, Application{Name: name, Sync: "Missing", Health: "Missing"})
+		}
+	}
+	slices.SortFunc(apps, func(a, b Application) int { return strings.Compare(a.Name, b.Name) })
 	for _, app := range apps {
 		if app.Name == rootName {
 			s.Root = &app
@@ -163,6 +184,45 @@ func Applications(ctx context.Context, client lister) ([]Application, error) {
 	}
 	slices.SortFunc(result, func(a, b Application) int { return strings.Compare(a.Name, b.Name) })
 	return result, nil
+}
+
+var elementName = regexp.MustCompile(`^\{\{\s*\.(\w+)\s*\}\}$`)
+
+// declaredApplications names what the ApplicationSets generate, whether it exists yet or not. The root keeps the sets
+// themselves up to date. Only list generators are supported: a child that is overlooked would not be reported as missing.
+func declaredApplications(ctx context.Context, client lister) ([]string, error) {
+	list, err := client.List(ctx, metav1.ListOptions{})
+	if apierrors.IsNotFound(err) || meta.IsNoMatchError(err) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var names []string
+	for _, set := range list.Items {
+		template, _, _ := unstructured.NestedString(set.Object, "spec", "template", "metadata", "name")
+		field := elementName.FindStringSubmatch(template)
+		generators, _, err := unstructured.NestedSlice(set.Object, "spec", "generators")
+		if err != nil || field == nil {
+			return nil, fmt.Errorf("ApplicationSet %s: unsupported name template or generators", set.GetName())
+		}
+		for _, entry := range generators {
+			generator, _ := entry.(map[string]any)
+			elements, exists, err := unstructured.NestedSlice(generator, "list", "elements")
+			if err != nil || !exists || len(generator) != 1 {
+				return nil, fmt.Errorf("ApplicationSet %s: only list generators are supported", set.GetName())
+			}
+			for _, element := range elements {
+				values, _ := element.(map[string]any)
+				name, _ := values[field[1]].(string)
+				if name == "" {
+					return nil, fmt.Errorf("ApplicationSet %s: an element has no %s", set.GetName(), field[1])
+				}
+				names = append(names, name)
+			}
+		}
+	}
+	return names, nil
 }
 
 func (s *Status) View() resource.View {
