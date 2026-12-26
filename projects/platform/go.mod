@@ -17,7 +17,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/sphr2k/charmcli v0.0.0-20261206002538-ea3082de95af
-	github.com/sphr2k/ci/evidence v0.0.0-20261226141442-4230b1db5f55
+	github.com/sphr2k/ci/evidence v0.1.1
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.62.0
