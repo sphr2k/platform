@@ -20,6 +20,7 @@ import (
 	core "k8s.io/api/core/v1"
 	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
+	"k8s.io/apimachinery/pkg/apis/meta/v1/unstructured"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/runtime/schema"
 	dynamicfake "k8s.io/client-go/dynamic/fake"
@@ -180,6 +181,66 @@ spec:
 		if _, err := rootApplication([]byte(bad), target); err == nil {
 			t.Fatal("accepted an unexpected root")
 		}
+	}
+}
+
+func TestSummaryAgreesWithTheApplications(t *testing.T) {
+	type object = map[string]any
+	app := func(name, sync, health string) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: object{"apiVersion": "argoproj.io/v1alpha1", "kind": "Application",
+			"metadata": object{"name": name, "namespace": argoNamespace},
+			"status":   object{"sync": object{"status": sync}, "health": object{"status": health}}}}
+	}
+	set := func(template string, generator object) *unstructured.Unstructured {
+		return &unstructured.Unstructured{Object: object{"apiVersion": "argoproj.io/v1alpha1", "kind": "ApplicationSet",
+			"metadata": object{"name": "apps", "namespace": argoNamespace},
+			"spec":     object{"generators": []any{generator}, "template": object{"metadata": object{"name": template}}}}}
+	}
+	declared := object{"list": object{"elements": []any{object{"name": "dns"}, object{"name": "web"}}}}
+	sets := set("{{ .name }}", declared)
+	root, dns, web := app(rootName, "Synced", "Healthy"), app("dns", "Synced", "Healthy"), app("web", "Synced", "Healthy")
+	for name, test := range map[string]struct {
+		objects           []runtime.Object
+		state, apps, note string
+	}{
+		"complete":            {[]runtime.Object{sets, root, dns, web}, "Ready", "2/2", ""},
+		"unhealthy root":      {[]runtime.Object{sets, app(rootName, "OutOfSync", "Healthy"), dns, web}, "Progressing", "2/2", rootName + ": OutOfSync"},
+		"unhealthy child":     {[]runtime.Object{sets, root, dns, app("web", "Synced", "Degraded")}, "Progressing", "1/2", "web: Synced, Degraded"},
+		"missing child":       {[]runtime.Object{sets, root, dns}, "Progressing", "1/2", "web: Missing"},
+		"unrelated child":     {[]runtime.Object{sets, root, dns, app("other", "Synced", "Healthy")}, "Progressing", "2/3", "web: Missing"},
+		"root alone":          {[]runtime.Object{root}, "Progressing", "0/0", ""},
+		"before the handoff":  {nil, "Bootstrapping", "0/0", ""},
+		"computed name":       {[]runtime.Object{set("x-{{ .name }}", declared), root}, "", "", ""},
+		"combined generator":  {[]runtime.Object{set("{{ .name }}", object{"list": declared["list"], "git": object{}}), root}, "", "", ""},
+		"another generator":   {[]runtime.Object{set("{{ .name }}", object{"git": object{}}), root}, "", "", ""},
+		"element has no name": {[]runtime.Object{set("{{ .title }}", declared), root}, "", "", ""},
+	} {
+		t.Run(name, func(t *testing.T) {
+			kinds := map[schema.GroupVersionResource]string{applications: "ApplicationList", applicationSets: "ApplicationSetList"}
+			status := &Status{Nodes: []Node{{Name: "node", Ready: true}}}
+			err := status.readApplications(t.Context(), access{dynamic: dynamicfake.NewSimpleDynamicClientWithCustomListKinds(runtime.NewScheme(), kinds, test.objects...)})
+			if test.state == "" {
+				if err == nil {
+					t.Fatal("accepted an ApplicationSet that it cannot count")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			status.summarize()
+			view := status.View()
+			if view.Status.Text != test.state || view.Summary[3].Text != test.apps {
+				t.Fatal(view.Status.Text, view.Summary[3].Text)
+			}
+			var notes []string
+			for _, note := range view.Sections[2].Notes {
+				notes = append(notes, note.Text)
+			}
+			if text := strings.Join(notes, "\n"); !strings.Contains(text, test.note) || test.note == "" && text != "" {
+				t.Fatal(text)
+			}
+		})
 	}
 }
 
