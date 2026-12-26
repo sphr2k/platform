@@ -6,9 +6,9 @@ require (
 	cuelang.org/go v0.18.1
 	github.com/containerd/containerd/api v1.12.0
 	github.com/containerd/nri v0.12.5
-	github.com/coreos/go-systemd/v22 v22.7.0
+	github.com/coreos/go-systemd/v22 v22.8.0
 	github.com/cosi-project/runtime v1.17.1
-	github.com/godbus/dbus/v5 v5.2.2
+	github.com/godbus/dbus/v5 v5.2.4
 	github.com/google/go-containerregistry v0.22.1
 	github.com/google/uuid v1.6.0
 	github.com/k0sproject/rig/v2 v2.4.1
