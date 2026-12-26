@@ -11,7 +11,7 @@ func TestPolicyScheme(t *testing.T) {
 	if err := AddToScheme(scheme); err != nil {
 		t.Fatal(err)
 	}
-	for _, kind := range []string{"ImageGuardPolicy", "ImageGuardPolicyList", "NodeUpdatePolicy", "NodeUpdatePolicyList"} {
+	for _, kind := range []string{"ImageGuardPolicy", "ImageGuardPolicyList", "NodeUpdatePolicy", "NodeUpdatePolicyList", "NodeConfigPolicy", "NodeConfigPolicyList"} {
 		gvk := GroupVersion.WithKind(kind)
 		if _, err := scheme.New(gvk); err != nil {
 			t.Fatal(err)

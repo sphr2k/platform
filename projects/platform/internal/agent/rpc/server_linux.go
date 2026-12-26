@@ -38,8 +38,8 @@ func only(want peer.Container, next func(http.ResponseWriter, *http.Request, pee
 
 // Serve answers the containers that identify names. install puts the agent from
 // the image of the given container in place and reports whether it differs from
-// the running one.
-func Serve(ctx context.Context, l net.Listener, identify func(net.Conn) (peer.Caller, error), install func(context.Context, string) (bool, error), status protocol.Status, path string, connected func() bool) error {
+// the running one. configure brings the given files into effect.
+func Serve(ctx context.Context, l net.Listener, identify func(net.Conn) (peer.Caller, error), install func(context.Context, string) (bool, error), configure func(context.Context, []protocol.NodeConfigFile) ([]protocol.NodeConfigFailure, error), status protocol.Status, path string, connected func() bool) error {
 	defer l.Close()
 	cached, err := imageguard.Load(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -76,6 +76,30 @@ func Serve(ctx context.Context, l net.Listener, identify func(net.Conn) (peer.Ca
 		status.Cached = s.Revision
 		status.Mode = s.Spec.Mode
 		respond(w)
+	}))
+	var configMu sync.Mutex
+	mux.HandleFunc("PUT "+protocol.NodeConfigPath, only(peer.Operator, func(w http.ResponseWriter, r *http.Request, _ peer.Caller) {
+		var files []protocol.NodeConfigFile
+		if err := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4<<20)).Decode(&files); err != nil {
+			http.Error(w, "invalid files: "+err.Error(), http.StatusBadRequest)
+			return
+		}
+		// A unit restart can take longer than the timeouts of the server.
+		conn := http.NewResponseController(w)
+		if errors.Join(conn.SetReadDeadline(time.Time{}), conn.SetWriteDeadline(time.Time{})) != nil {
+			http.Error(w, "cannot hold connection", http.StatusInternalServerError)
+			return
+		}
+		configMu.Lock()
+		failures, err := configure(r.Context(), files)
+		configMu.Unlock()
+		if err != nil {
+			log.Printf("node config: %v", err)
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		_ = json.NewEncoder(w).Encode(failures)
 	}))
 	var installMu sync.Mutex
 	installed := make(chan struct{}, 1)

@@ -88,6 +88,7 @@ func (c *Controller) sample(ctx context.Context, store cache.Store) (resources.B
 		return result, fmt.Errorf("node %s unavailable", c.NodeName)
 	}
 	result.NodeUID = string(node.UID)
+	result.Labels = node.Labels
 	result.K3sVersion = node.Status.NodeInfo.KubeletVersion
 	host, err := c.Observe(ctx)
 	if err != nil {
