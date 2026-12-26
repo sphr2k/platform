@@ -120,7 +120,7 @@ const (
 	updateState = "/usr/local/var/lib/platform-update/"
 	edgeUpdate  = "/etc/platform-edge-update.json"
 	updateTimer = "transactional-update.timer"
-	firewall    = "firewalld.service"
+	clockWait   = "chrony-wait.service"
 )
 
 // factsScript prints every fact below a heading. It changes nothing.
@@ -142,7 +142,16 @@ echo "@@ failed"; systemctl --failed --no-legend --plain | cut -d " " -f 1
 echo "@@ restart"; if test -e /run/reboot-required; then echo required; fi
 echo "@@ agent"; for f in /usr/local/bin/platform-agent /usr/lib/platform-agent; do if test -x "$f"; then "$f" --build-info || true; break; fi; done`
 
-const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + firewall + " edge-ingress.service systemd-networkd.service platform-edge-update.timer"
+// unwanted units of the image. The first boot turns them on.
+var unwanted = []string{
+	// Cilium filters the traffic. Both together drop packets of pods.
+	"firewalld.service",
+	// Only Kured restarts a node.
+	"rebootmgr.service",
+	"cockpit.socket",
+}
+
+const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket edge-ingress.service systemd-networkd.service platform-edge-update.timer"
 
 type facts map[string]string
 

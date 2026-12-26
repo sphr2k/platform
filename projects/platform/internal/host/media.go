@@ -53,7 +53,16 @@ func (i Inventory) exportMedia(root, name, to string) (string, error) {
 	if !network {
 		return "", errors.New("no network connection for " + name + " below infrastructure/hosts")
 	}
-	script = append(script, "systemctl enable sshd.service", "systemctl disable jeos-firstboot.service "+firewall+" "+updateTimer, "")
+	// The first boot resets all units to their presets, so enabling them here alone would not last.
+	preset := "enable sshd.service\nenable " + clockWait + "\n"
+	for _, unit := range append([]string{"jeos-firstboot.service", updateTimer}, unwanted...) {
+		preset += "disable " + unit + "\n"
+	}
+	if err := os.WriteFile(filepath.Join(directory, "preset"), []byte(preset), 0o600); err != nil {
+		return "", err
+	}
+	script = append(script, "install -D -m 644 preset /etc/systemd/system-preset/00-platform.preset",
+		"systemctl enable sshd.service "+clockWait, "systemctl disable jeos-firstboot.service firewalld.service rebootmgr.service "+updateTimer, "")
 	keys := strings.Join(i.Hosts.Defaults.SSH.AuthorizedKeys, "\n") + "\n"
 	if err := os.WriteFile(filepath.Join(directory, "authorized_keys"), []byte(keys), 0o600); err != nil {
 		return "", err

@@ -86,7 +86,7 @@ func TestNewWorkerConvergesOnce(t *testing.T) {
 	values := map[string]string{"JOIN": token}
 	plan = machine.plan(inventory, root, "east", values)
 	want := []string{"create " + lanPath, "create " + k3sConfig, "create private file agent-token", "create private file imageguard.json",
-		"start platform-agent.service", "start " + updateTimer, "start k3s-agent.service"}
+		"start " + clockWait, "start platform-agent.service", "start " + updateTimer, "start k3s-agent.service"}
 	if got := targets(plan); !slices.Equal(got, want) || len(plan.Needs) != 0 || len(plan.Notes) != 1 {
 		t.Fatal(got, plan.Needs, plan.Notes)
 	}
@@ -101,7 +101,7 @@ func TestNewWorkerConvergesOnce(t *testing.T) {
 		t.Fatal(got)
 	}
 
-	units := "k3s-agent.service\nplatform-agent.service\n" + updateTimer
+	units := "k3s-agent.service\nplatform-agent.service\n" + clockWait + "\n" + updateTimer
 	machine.facts["active"], machine.facts["enabled"] = units, units
 	// The operator owns the policy on the host after the first start.
 	machine.files[seedPath] = []byte("newer")
@@ -112,7 +112,7 @@ func TestNewWorkerConvergesOnce(t *testing.T) {
 
 func TestExistingValuesAndRunningServicesStay(t *testing.T) {
 	inventory, root := laboratory(), checkout(t)
-	units := "k3s-agent.service\nplatform-agent.service\n" + updateTimer
+	units := "k3s-agent.service\nplatform-agent.service\n" + clockWait + "\n" + updateTimer
 	facts := workerFacts()
 	facts["active"], facts["enabled"] = units, units
 	machine := &fake{t: t, facts: facts, answers: map[string]string{"systemctl show": "first", "umask 077; cat >" + restartMarker: ""}, files: map[string][]byte{
@@ -145,10 +145,10 @@ func TestExistingValuesAndRunningServicesStay(t *testing.T) {
 func TestMissingPackagesHoldK3sBack(t *testing.T) {
 	inventory, root := laboratory(), checkout(t)
 	facts := workerFacts()
-	facts["packages"], facts["programs"], facts["agent"], facts["enabled"] = "", "", "", firewall
+	facts["packages"], facts["programs"], facts["agent"], facts["enabled"] = "", "", "", "firewalld.service\nrebootmgr.service"
 	machine := &fake{t: t, facts: facts, files: map[string][]byte{}, answers: map[string]string{"systemctl show": ""}}
 	got := targets(machine.plan(inventory, root, "east", nil))
-	want := []string{"create " + agentProgram.path, "create " + k3sProgram.path, "delete " + firewall, "start platform-agent.service", "start " + updateTimer, "create packages"}
+	want := []string{"create " + agentProgram.path, "create " + k3sProgram.path, "stop firewalld.service", "stop rebootmgr.service", "start " + clockWait, "start platform-agent.service", "start " + updateTimer, "create packages"}
 	if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
 		t.Fatal(got)
 	}
@@ -182,7 +182,7 @@ func TestMediaContainsNoSecret(t *testing.T) {
 	for _, entry := range entries {
 		names = append(names, entry.Name())
 	}
-	if !slices.Equal(names, []string{"NetworkManager_system-connections_lan.nmconnection", "authorized_keys", "script"}) {
+	if !slices.Equal(names, []string{"NetworkManager_system-connections_lan.nmconnection", "authorized_keys", "preset", "script"}) {
 		t.Fatal(names)
 	}
 	script, err := os.ReadFile(filepath.Join(to, "combustion", "script"))

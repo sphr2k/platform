@@ -82,14 +82,17 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts) erro
 	if err := p.programs(declared, facts); err != nil {
 		return err
 	}
-	if facts.has("enabled", firewall) || facts.has("active", firewall) {
-		// Cilium filters the traffic. Both together drop packets of pods.
-		p.plan.Change(resource.Change{Target: firewall, Action: resource.Delete}, "Disable "+firewall, func(ctx context.Context) error {
-			_, err := p.run(ctx, "systemctl disable --now "+firewall, nil)
+	for _, unit := range unwanted {
+		if !facts.has("enabled", unit) && !facts.has("active", unit) {
+			continue
+		}
+		p.plan.Change(resource.Change{Target: unit, Action: resource.Stop}, "Disable "+unit, func(ctx context.Context) error {
+			_, err := p.run(ctx, "systemctl disable --now "+unit, nil)
 			return err
 		})
 	}
-	services := []string{"platform-agent.service"}
+	// Without the wait, time-sync.target is reached before the clock is right. The Pi has no clock of its own.
+	services := []string{clockWait, "platform-agent.service"}
 	if p.inventory.Platform.Updates.Enabled {
 		services = append(services, updateTimer)
 	}
