@@ -6,11 +6,13 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"os"
 	"time"
 
 	systemd "github.com/coreos/go-systemd/v22/dbus"
 	"github.com/godbus/dbus/v5"
+	"github.com/google/uuid"
 	"github.com/u-root/u-root/pkg/kmodule"
 
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
@@ -33,25 +35,42 @@ func local() Host {
 	}
 }
 
-// Main applies the request on in with full root rights and writes the failures
-// to out.
-func Main(ctx context.Context, in io.Reader, out io.Writer) error {
+// answer is what the transient unit reports to the agent.
+type answer struct {
+	Failures []protocol.NodeConfigFailure `json:"failures"`
+	Error    string                       `json:"error,omitempty"`
+}
+
+// Main applies the request on in with full root rights and writes the answer to
+// the file at path.
+func Main(ctx context.Context, in io.Reader, path string) error {
 	var req Request
-	if err := json.NewDecoder(in).Decode(&req); err != nil {
-		return err
+	var result answer
+	err := json.NewDecoder(in).Decode(&req)
+	if err == nil {
+		result.Failures, err = local().Apply(ctx, req)
 	}
-	failures, err := local().Apply(ctx, req)
 	if err != nil {
-		return err
+		result.Error = err.Error()
 	}
-	for _, f := range failures {
+	for _, f := range result.Failures {
 		fmt.Fprintf(os.Stderr, "%s: %s\n", f.Path, f.Message)
 	}
-	return json.NewEncoder(out).Encode(failures)
+	data, encodeErr := json.Marshal(result)
+	if encodeErr != nil {
+		return errors.Join(err, encodeErr)
+	}
+	// The agent waits for the file, so it must appear complete.
+	partial := path + ".partial"
+	if writeErr := os.WriteFile(partial, data, 0600); writeErr != nil {
+		return errors.Join(err, writeErr)
+	}
+	return errors.Join(err, os.Rename(partial, path))
 }
 
 // Run applies the request outside the sandbox of the agent. Like systemd-run it
-// starts this binary in a transient unit, but only if the host differs.
+// starts this binary in a transient unit, but only if the host differs. It passes
+// no file descriptors, because SELinux keeps the D-Bus broker from reading them.
 func Run(ctx context.Context, req Request) ([]protocol.NodeConfigFailure, error) {
 	if local().Settled(req) {
 		return nil, nil
@@ -69,29 +88,26 @@ func Run(ctx context.Context, req Request) ([]protocol.NodeConfigFailure, error)
 		return nil, err
 	}
 	defer conn.Close()
-	stdin, input, err := os.Pipe()
-	if err != nil {
-		return nil, err
-	}
-	defer input.Close()
-	output, stdout, err := os.Pipe()
-	if err != nil {
-		return nil, errors.Join(err, stdin.Close())
-	}
-	defer output.Close()
+	path := "/run/platform-agent/node-config-" + uuid.NewString() + ".json"
+	defer os.Remove(path)
 	property := func(name string, value any) systemd.Property {
 		return systemd.Property{Name: name, Value: dbus.MakeVariant(value)}
 	}
 	properties := []systemd.Property{
 		systemd.PropDescription("Apply node configuration"),
 		systemd.PropType("exec"),
-		systemd.PropExecStart([]string{exe, Command}, false),
+		systemd.PropExecStart([]string{exe, Command, path}, false),
 		property("CollectMode", "inactive-or-failed"),
 		property("RuntimeMaxUSec", uint64(protocol.NodeConfigTimeout/time.Microsecond)),
-		property("StandardInputFileDescriptor", dbus.UnixFD(stdin.Fd())),
-		property("StandardOutputFileDescriptor", dbus.UnixFD(stdout.Fd())),
-		property("StandardErrorFileDescriptor", dbus.UnixFD(os.Stderr.Fd())), // The journal of the agent.
+		property("StandardInput", "data"),
+		property("StandardInputData", data),
+		property("StandardOutput", "journal"),
+		property("StandardError", "journal"),
 	}
+	ctx, cancel := context.WithTimeout(ctx, protocol.NodeConfigTimeout)
+	defer cancel()
+	tick := time.NewTicker(100 * time.Millisecond)
+	defer tick.Stop()
 	started := make(chan string, 1)
 	for {
 		_, err = conn.StartTransientUnitContext(ctx, unit, "fail", properties, started)
@@ -101,27 +117,38 @@ func Run(ctx context.Context, req Request) ([]protocol.NodeConfigFailure, error)
 		}
 		select {
 		case <-ctx.Done():
-			err = ctx.Err()
-		case <-time.After(100 * time.Millisecond):
-			continue
+			return nil, ctx.Err()
+		case <-tick.C:
 		}
-		break
 	}
-	// systemd has its own copies. Ours would keep the pipes open.
-	if err = errors.Join(err, stdin.Close(), stdout.Close()); err != nil {
+	if err != nil {
 		return nil, fmt.Errorf("start %s: %w", unit, err)
 	}
-	stop := context.AfterFunc(ctx, func() { _ = output.Close() })
-	defer stop()
-	go func() {
-		_, _ = input.Write(data)
-		_ = input.Close()
-	}()
-	var failures []protocol.NodeConfigFailure
-	if err := json.NewDecoder(output).Decode(&failures); err != nil {
-		return nil, fmt.Errorf("%s ended without a result, see the journal of the agent: %w", unit, err)
+	for {
+		data, err := os.ReadFile(path)
+		if err == nil {
+			var result answer
+			if err := json.Unmarshal(data, &result); err != nil {
+				return nil, err
+			}
+			if result.Error != "" {
+				return nil, errors.New(result.Error)
+			}
+			return result.Failures, nil
+		}
+		if !errors.Is(err, fs.ErrNotExist) {
+			return nil, err
+		}
+		select {
+		case <-ctx.Done():
+			return nil, fmt.Errorf("%s gave no answer, see its journal: %w", unit, ctx.Err())
+		case result := <-started:
+			if result != "done" {
+				return nil, fmt.Errorf("%s did not start (%s), see its journal", unit, result)
+			}
+		case <-tick.C:
+		}
 	}
-	return failures, nil
 }
 
 // manager talks to systemd over the system bus.
