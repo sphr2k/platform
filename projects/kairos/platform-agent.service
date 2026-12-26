@@ -15,7 +15,7 @@ RuntimeDirectoryPreserve=yes
 ExecStartPre=/usr/bin/mountpoint -q /var/lib/rancher
 ExecStartPre=/usr/bin/rm -f /run/platform-agent/agent.sock
 UMask=0077
-ExecStart=/usr/lib/platform-agent --operator-gid=65532 --imageguard-nri
+ExecStart=/usr/lib/platform-agent --operator-gid=65532 --imageguard-nri --node-config-policy-allowed-paths=/run
 Restart=on-failure
 RestartSec=5s
 NoNewPrivileges=yes
