@@ -49,8 +49,8 @@ func main() {
 	if len(os.Args) == 2 && os.Args[1] == "install" {
 		log.Fatal(protocol.Install(context.Background(), protocol.Socket, os.Stdout))
 	}
-	if len(os.Args) == 2 && os.Args[1] == nodeconfig.Command {
-		if err := nodeconfig.Main(context.Background(), os.Stdin, os.Stdout); err != nil {
+	if len(os.Args) == 3 && os.Args[1] == nodeconfig.Command {
+		if err := nodeconfig.Main(context.Background(), os.Stdin, os.Args[2]); err != nil {
 			log.Fatal(err)
 		}
 		return

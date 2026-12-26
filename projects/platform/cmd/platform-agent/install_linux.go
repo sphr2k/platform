@@ -15,9 +15,12 @@ import (
 const (
 	agentRepository = "ghcr.io/sphr2k/platform/platform-agent"
 	agentFile       = "/ko-app/platform-agent"
-	// The next start runs this file once. A reboot clears the directory.
-	nextAgent   = "/run/platform-agent/next"
-	activeAgent = "/run/platform-agent/active"
+	// SELinux lets containers use the files next to the socket, but systemd may
+	// not execute those. A reboot clears the directory.
+	agentDir = "/run/platform-agent/bin"
+	// The next start runs this file once.
+	nextAgent   = agentDir + "/next"
+	activeAgent = agentDir + "/active"
 )
 
 // startNext replaces this process with an installed agent, if there is one. The
@@ -56,6 +59,10 @@ func install(ctx context.Context, id string) (bool, error) {
 		return false, fmt.Errorf("verify %s: %s is not a valid signature", img.Digest, decision)
 	}
 
+	// The unit creates the directory. Older units do not.
+	if err := os.MkdirAll(agentDir, 0755); err != nil {
+		return false, err
+	}
 	const partial = nextAgent + ".partial"
 	defer os.Remove(partial)
 	f, err := os.OpenFile(partial, os.O_CREATE|os.O_TRUNC|os.O_WRONLY, 0700)
