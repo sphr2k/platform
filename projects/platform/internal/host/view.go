@@ -33,7 +33,7 @@ func (s *Status) View() resource.View {
 	if i := s.Ingress; i != nil {
 		section := resource.Section{Title: "Ingress"}
 		section.Add("forwarding", check(i.Forwarding, "active", "inactive"))
-		section.Add("network", check(i.Network, "active", "inactive"))
+		section.Add("tunnel", check(i.Tunnel, "configured", "missing"))
 		section.Add("peer", resource.Text(i.Peer))
 		view.Sections = append(view.Sections, section)
 	}
@@ -47,13 +47,10 @@ func (s *Status) systemSection() resource.Section {
 	section := resource.Section{Title: "System"}
 	section.Add("os", resource.Text(y.OS))
 	section.Add("kernel", resource.Text(y.Kernel))
-	section.Add("agent", resource.Text(y.Agent))
-	slot := resource.Text(y.Slot)
-	section.Add("snapshot", resource.Text(y.Snapshot))
-	if y.Slot != "active" {
-		slot = slot.As(resource.Attention)
+	if y.Agent != "" {
+		section.Add("agent", resource.Text(y.Agent))
 	}
-	section.Add("slot", slot)
+	section.Add("snapshot", resource.Text(y.Snapshot))
 	section.Add("load", resource.Text(y.Load))
 	if y.MemoryBytes > 0 {
 		section.Add("memory", usage(y.MemoryBytes-y.MemoryAvailable, y.MemoryBytes))

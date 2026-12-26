@@ -19,7 +19,7 @@ func (k *kind) Info() resource.Info {
 		Name: "host", Plural: "hosts", Short: "The machines, inside and outside the cluster",
 		Columns:  []string{"ROLE", "STATE", "OS", "KUBERNETES", "ADDRESS"},
 		Wide:     []string{"UPDATE WINDOW", "AGENT", "ARCHITECTURE"},
-		Artifact: "media", ArtifactShort: "Write the first-boot configuration for the image of openSUSE Leap",
+		Artifact: "media", ArtifactShort: "Write a disk image of openSUSE Leap with the first-boot configuration",
 	}
 }
 
@@ -72,7 +72,7 @@ func (k *kind) Plan(ctx context.Context, names []string) ([]*resource.Plan, erro
 	return plans, nil
 }
 
-func (k *kind) Export(_ context.Context, names []string, to string) ([]string, error) {
+func (k *kind) Export(ctx context.Context, names []string, to string) ([]string, error) {
 	inventory, err := k.source.Inventory()
 	if err != nil {
 		return nil, err
@@ -80,9 +80,6 @@ func (k *kind) Export(_ context.Context, names []string, to string) ([]string, e
 	if len(names) != 1 {
 		return nil, errors.New("name one host: `platformctl export media NAME`")
 	}
-	if _, ok := inventory.Hosts.Nodes[names[0]]; !ok {
-		return nil, errors.New(names[0] + " is created by OpenTofu and has no installation media")
-	}
-	directory, err := inventory.exportMedia(k.source.Root, names[0], to)
-	return []string{directory}, err
+	image, err := inventory.exportMedia(ctx, k.source.Root, names[0], to)
+	return []string{image}, err
 }

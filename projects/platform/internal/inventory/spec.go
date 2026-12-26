@@ -14,6 +14,8 @@ type Window struct {
 	Timezone     string
 	ControlPlane string `yaml:"controlPlane"`
 	Worker       string
+	// Edge is empty without an edge.
+	Edge string
 }
 type Updates struct {
 	Enabled bool
@@ -64,5 +66,20 @@ func (w Window) Validate() error {
 	if e != nil || f != nil || a.Format("15:04") != w.ControlPlane || b.Format("15:04") != w.Worker || b.Sub(a) < time.Hour {
 		return bad
 	}
+	if _, err := time.Parse("15:04", w.Edge); w.Edge != "" && err != nil {
+		return bad
+	}
 	return nil
+}
+
+// Start is the time at which a host with this role looks for updates.
+func (w Window) Start(role string) string {
+	switch role {
+	case "control-plane":
+		return w.ControlPlane
+	case "edge":
+		return w.Edge
+	default:
+		return w.Worker
+	}
 }

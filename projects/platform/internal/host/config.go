@@ -1,5 +1,5 @@
 // Package host manages the machines independently of Kubernetes availability: the
-// nodes on openSUSE Leap and the edge on Kairos.
+// nodes of the cluster and the edge.
 package host
 
 import (
@@ -87,7 +87,7 @@ type Inventory struct {
 var label = regexp.MustCompile("^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 
 // Directories below infrastructure/hosts that are not hosts.
-var reserved = []string{"common", "control-plane", "worker", "edge"}
+var reserved = []string{"common", "node", "control-plane", "worker", EdgeRole}
 
 var bad = errors.New("invalid host inventory")
 
@@ -197,7 +197,7 @@ func (i Inventory) validate() error {
 			}
 		}
 	}
-	if i.Edge != nil && i.Edge.Name != "" {
+	if i.hasEdge() {
 		if err := i.validateEdge(); err != nil {
 			return err
 		}
