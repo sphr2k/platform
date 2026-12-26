@@ -36,4 +36,8 @@ COPY --from=ghcr.io/sphr2k/platform/platform-agent@sha256:cdedaddb800e5d98189dbd
 RUN --mount=type=bind,source=.,target=/update-src \
     /usr/lib/platform-agent server-update --help | grep -q tick && \
     install -m 0644 -t /usr/lib/systemd/system /update-src/*.service /update-src/*.timer && \
+    install -D -m 0644 /update-src/watchdog.conf /usr/lib/systemd/system.conf.d/50-watchdog.conf && \
+    if [ "$KAIROS_MODEL" = rpi4 ]; then \
+      install -D -m 0644 /update-src/k3s-memory-rpi4.conf /usr/lib/systemd/system/k3s.service.d/50-memory.conf; \
+    fi && \
     systemctl enable platform-agent.service platform-update-check.timer platform-server-update.timer
