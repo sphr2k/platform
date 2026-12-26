@@ -8,7 +8,7 @@ import (
 	"regexp"
 	"strings"
 
-	"github.com/sphr2k/platform/projects/platform/internal/evidence"
+	"github.com/sphr2k/ci/evidence"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 )
 

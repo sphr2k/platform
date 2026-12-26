@@ -6,8 +6,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/sphr2k/platform/projects/platform/internal/evidence"
-	"github.com/sphr2k/platform/projects/platform/internal/evidence/evidencetest"
+	"github.com/sphr2k/ci/evidence"
+	"github.com/sphr2k/ci/evidence/evidencetest"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 )
 

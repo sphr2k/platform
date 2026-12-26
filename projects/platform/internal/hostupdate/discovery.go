@@ -12,7 +12,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/sphr2k/platform/projects/platform/internal/evidence"
+	"github.com/sphr2k/ci/evidence"
 )
 
 type buildRun struct {

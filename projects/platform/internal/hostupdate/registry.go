@@ -10,7 +10,7 @@ import (
 	"time"
 
 	"github.com/sigstore/sigstore-go/pkg/root"
-	"github.com/sphr2k/platform/projects/platform/internal/evidence"
+	"github.com/sphr2k/ci/evidence"
 )
 
 const (
