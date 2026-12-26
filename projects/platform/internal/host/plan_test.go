@@ -228,8 +228,8 @@ func TestEdgeConverges(t *testing.T) {
 	plan := machine.plan(inventory, root, "edge", values)
 	want := []string{"create private file wg-ingress.nmconnection", "create " + edgeRules, "create /etc/window",
 		"start " + clockWait, "start " + updateTimer, "start " + forwarding}
-	if got := targets(plan); !slices.Equal(got, want) {
-		t.Fatal(got)
+	if got := targets(plan); !slices.Equal(got, want) || len(plan.Notes) != 1 {
+		t.Fatal(got, plan.Notes)
 	}
 	machine.apply(plan)
 	if string(machine.files[tunnel]) != "private-key="+key+"\naddress1=10.0.0.1/30\n" || string(machine.files["/etc/window"]) != "02:00 2222\n" ||

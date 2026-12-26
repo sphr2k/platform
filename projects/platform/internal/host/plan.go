@@ -157,7 +157,14 @@ func (p *planner) files(ctx context.Context, desired []file, service string, run
 	}
 	restart := false
 	for _, f := range desired {
+		command, note := activation(f.path)
+		announce := func() {
+			if note != "" && !slices.Contains(p.plan.Notes, note) {
+				p.plan.Notes = append(p.plan.Notes, note)
+			}
+		}
 		if f.secret || f.seed {
+			planned := len(p.plan.Changes)
 			private := secret{path: f.path, value: f.data, missing: f.missing}
 			if f.seed {
 				private.value = nil
@@ -165,6 +172,9 @@ func (p *planner) files(ctx context.Context, desired []file, service string, run
 			err := p.secret(ctx, private, func(ctx context.Context) error { return installSecret(ctx, p.run, f.path, f.data) })
 			if err != nil {
 				return false, err
+			}
+			if len(p.plan.Changes) > planned {
+				announce()
 			}
 			continue
 		}
@@ -176,10 +186,7 @@ func (p *planner) files(ctx context.Context, desired []file, service string, run
 		if exists {
 			change.Action, change.Details = resource.Update, resource.DiffText(old, f.data)
 		}
-		command, note := activation(f.path)
-		if note != "" && !slices.Contains(p.plan.Notes, note) {
-			p.plan.Notes = append(p.plan.Notes, note)
-		}
+		announce()
 		again := running && readByK3s(f.path, service)
 		restart = restart || again
 		p.plan.Change(change, "Write "+f.path, func(ctx context.Context) error {
@@ -214,7 +221,7 @@ func activation(path string) (command, note string) {
 		return "systemctl daemon-reload", ""
 	case path == edgeRules:
 		// Invalid rules must not replace the active ones.
-		return "nft --check -f \"$dst\" && systemctl try-restart " + forwarding, ""
+		return "nft --check -f \"$dst\"\nif systemctl is-active --quiet " + forwarding + "; then systemctl restart " + forwarding + "; fi", ""
 	case strings.HasPrefix(path, "/etc/sysctl.d/"):
 		return "systemctl restart systemd-sysctl.service", ""
 	case strings.HasPrefix(path, "/etc/modules-load.d/"):
