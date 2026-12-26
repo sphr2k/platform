@@ -12,6 +12,7 @@
         "model": {"const": "generic"},
         "architecture": {"const": "amd64"},
         "image": {"type": "string", "pattern": "^ghcr[.]io/sphr2k/platform/kairos-edge@sha256:[a-f0-9]{64}$"},
+        "os": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "kairos"}}},
         "wireguardPrivateKey": {"$ref": "#/$defs/secret"},
         "maintenanceWindow": {
           "type": "object", "additionalProperties": false, "required": ["timezone", "start"],
@@ -25,6 +26,7 @@
             "region": {"type": "string", "pattern": "^[a-z][a-z0-9-]+$"},
             "compartment_id": {"$ref": "#/$defs/text"},
             "ssh_port": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "ssh_user": {"$ref": "#/$defs/text"},
             "ssh_host_key": {"$ref": "#/$defs/text"},
             "wireguard_address": {"type": "string", "format": "ipv4"},
             "wireguard_peer_public_key": {"$ref": "#/$defs/text"}
@@ -33,16 +35,17 @@
       },
       "if": {"minProperties": 2},
       "then": {
-        "required": ["name", "model", "architecture", "wireguardPrivateKey", "maintenanceWindow"],
-        "properties": {"oci": {"required": ["instance_id", "region", "compartment_id", "ssh_port", "ssh_host_key", "wireguard_address", "wireguard_peer_public_key"]}}
+        "required": ["name", "model", "architecture", "os", "wireguardPrivateKey", "maintenanceWindow"],
+        "properties": {"oci": {"required": ["instance_id", "region", "compartment_id", "ssh_port", "ssh_user", "ssh_host_key", "wireguard_address", "wireguard_peer_public_key"]}}
       }
     },
     "gateway": {
       "type": "object", "additionalProperties": false,
-      "required": ["worker", "workerAddress", "publicIPv4", "tls", "podCIDR"],
+      "required": ["worker", "workerAddress", "wireguardPrivateKey", "publicIPv4", "tls", "podCIDR"],
       "properties": {
         "worker": {"$ref": "#/$defs/text"},
         "workerAddress": {"type": "string", "format": "ipv4"},
+        "wireguardPrivateKey": {"$ref": "#/$defs/secret"},
         "publicIPv4": {"type": "string", "format": "ipv4"},
         "podCIDR": {"$ref": "#/$defs/text"},
         "tls": {"type": "object", "required": ["dnsNames"], "properties": {"dnsNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/text"}}}}
@@ -54,14 +57,17 @@
       "type": "object", "additionalProperties": false,
       "required": ["os", "kubernetes", "updates"],
       "properties": {
-        "os": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "kairos"}}},
-        "kubernetes": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "k3s"}}},
+        "os": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "leap"}}},
+        "kubernetes": {
+          "type": "object", "additionalProperties": false,
+          "required": ["distribution"],
+          "properties": {"distribution": {"const": "k3s"}}
+        },
         "updates": {
           "type": "object", "additionalProperties": false,
           "required": ["enabled", "maintenanceWindow"],
           "properties": {
             "enabled": {"type": "boolean"},
-            "setupWithoutRestore": {"type": "boolean", "default": false},
             "maintenanceWindow": {
               "type": "object", "additionalProperties": false,
               "required": ["timezone", "controlPlane", "worker"],
@@ -167,7 +173,7 @@
     },
     "node": {
       "type": "object", "additionalProperties": false,
-      "required": ["role", "model", "architecture", "address", "image", "k3s"],
+      "required": ["role", "architecture", "address", "network", "k3s"],
       "properties": {
         "role": {"enum": ["control-plane", "worker"]},
         "lvm": {
@@ -178,11 +184,8 @@
             "partUUID": {"type": "string", "pattern": "^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$"}
           }
         },
-        "persistentGiB": {"type": "integer", "minimum": 64, "maximum": 512},
-        "model": {"enum": ["generic", "rpi4"]},
         "architecture": {"enum": ["amd64", "arm64"]},
         "address": {"type": "string", "format": "ipv4"},
-        "image": {"type": "string", "pattern": "^ghcr[.]io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$"},
         "network": {
           "type": "object", "additionalProperties": false,
           "required": ["mac", "prefix", "gateway", "dns"],
@@ -205,7 +208,7 @@
         }
       },
       "if": {"properties": {"role": {"const": "control-plane"}}},
-      "then": {"properties": {"lvm": false, "persistentGiB": false, "k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
+      "then": {"properties": {"lvm": false, "k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
       "else": {"properties": {"k3s": {"maxProperties": 1}}}
     }
   }

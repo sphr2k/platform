@@ -1,39 +1,20 @@
 package host
 
 import (
-	"context"
-	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"os"
-	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 )
 
-const mediaRepository = "sphr2k/platform"
-
-// exportMedia downloads the media of a workflow run into a new directory. It
-// uses the GitHub CLI, because artifacts need a login even in a public
-// repository and gh holds the login of the operator.
-func exportMedia(ctx context.Context, name string, node Node, run uint64, seed []byte, to string) (string, error) {
-	id := strconv.FormatUint(run, 10)
-	raw, err := exec.CommandContext(ctx, "gh", "api", "repos/"+mediaRepository+"/actions/runs/"+id).Output()
+// exportMedia writes the configuration that combustion applies on the first
+// boot. It contains the way in and no secret: network, SSH access and the name.
+// Everything else follows with `apply host`.
+func (i Inventory) exportMedia(root, name, to string) (string, error) {
+	files, err := i.files(root, name, func(string) (string, bool) { return "", false })
 	if err != nil {
-		return "", fmt.Errorf("read media run %s: %w", id, err)
-	}
-	var result struct {
-		Path, Conclusion, Event string
-		Branch                  string `json:"head_branch"`
-		Head                    struct {
-			Name string `json:"full_name"`
-		} `json:"head_repository"`
-	}
-	if json.Unmarshal(raw, &result) != nil || result.Path != ".github/workflows/kairos-media.yml" || result.Conclusion != "success" || result.Event != "workflow_dispatch" || result.Branch != "main" || result.Head.Name != mediaRepository {
-		return "", errors.New("expected a successful run of the Kairos media workflow on main")
+		return "", err
 	}
 	if to == "" {
 		to = name + "-media"
@@ -41,76 +22,41 @@ func exportMedia(ctx context.Context, name string, node Node, run uint64, seed [
 	if err := os.Mkdir(to, 0o700); err != nil {
 		return "", err
 	}
-	complete := false
-	defer func() {
-		if !complete {
-			_ = os.RemoveAll(to)
-		}
-	}()
-	artifact := "kairos-k3s-" + node.Model
-	if err := exec.CommandContext(ctx, "gh", "run", "download", id, "--repo", mediaRepository, "--name", artifact, "--dir", to).Run(); err != nil {
-		return "", fmt.Errorf("download %s of run %s: %w", artifact, id, err)
-	}
-	if err := verifyMedia(to, node); err != nil {
+	directory := filepath.Join(to, "combustion")
+	if err := os.Mkdir(directory, 0o700); err != nil {
 		return "", err
 	}
-	if err := os.WriteFile(filepath.Join(to, "10-platform.yaml"), seed, 0o600); err != nil {
-		return "", err
+	script := []string{
+		"#!/bin/bash",
+		"# combustion: network",
+		"set -eux",
+		"mountpoint -q /root || mount /root",
+		"install -d -m 700 /root/.ssh",
+		"install -m 600 authorized_keys /root/.ssh/authorized_keys",
+		"printf %s " + name + " >" + marker,
+		"ln -sf /usr/share/zoneinfo/" + i.Platform.Updates.Window.Timezone + " /etc/localtime",
 	}
-	complete = true
-	return to, nil
-}
-
-func verifyMedia(dir string, n Node) error {
-	invalid := errors.New("media does not match the inventory image and checksums")
-	image, err := os.ReadFile(filepath.Join(dir, "OCI_IMAGE"))
-	if err != nil || strings.TrimSpace(string(image)) != n.Image {
-		return invalid
-	}
-	sums, err := os.ReadFile(filepath.Join(dir, "SHA256SUMS"))
-	if err != nil {
-		return invalid
-	}
-	ext := ".iso"
-	if n.Model == "rpi4" {
-		ext = ".raw"
-	}
-	files, err := os.ReadDir(dir)
-	if err != nil {
-		return err
-	}
-	count := 0
-	for _, file := range files {
-		if !file.Type().IsRegular() {
-			return invalid
-		}
-		if !strings.HasSuffix(file.Name(), ext) {
+	network := false
+	for _, f := range files {
+		if f.secret || !strings.HasPrefix(f.path, "/etc/NetworkManager/") && !strings.HasPrefix(f.path, "/etc/ssh/") &&
+			!strings.HasPrefix(f.path, "/etc/systemd/network/") && f.path != "/etc/hostname" {
 			continue
 		}
-		count++
-		f, err := os.Open(filepath.Join(dir, file.Name()))
-		if err != nil {
-			return err
+		network = network || strings.HasPrefix(f.path, connections)
+		// The medium is a FAT file system without modes and with one flat directory.
+		short := strings.ReplaceAll(strings.TrimPrefix(f.path, "/etc/"), "/", "_")
+		if err := os.WriteFile(filepath.Join(directory, short), f.data, 0o600); err != nil {
+			return "", err
 		}
-		h := sha256.New()
-		size, err := io.Copy(h, f)
-		_ = f.Close()
-		if err != nil || size == 0 {
-			return invalid
-		}
-		expected := fmt.Sprintf("%x", h.Sum(nil))
-		valid := false
-		for _, line := range strings.Split(string(sums), "\n") {
-			if line == expected+" *"+file.Name() || line == expected+"  "+file.Name() {
-				valid = true
-			}
-		}
-		if !valid {
-			return invalid
-		}
+		script = append(script, fmt.Sprintf("install -D -m %o %s %s", f.mode, short, f.path))
 	}
-	if count != 1 {
-		return invalid
+	if !network {
+		return "", errors.New("no network connection for " + name + " below infrastructure/hosts")
 	}
-	return nil
+	script = append(script, "systemctl enable sshd.service", "systemctl disable jeos-firstboot.service "+firewall+" "+updateTimer, "")
+	keys := strings.Join(i.Hosts.Defaults.SSH.AuthorizedKeys, "\n") + "\n"
+	if err := os.WriteFile(filepath.Join(directory, "authorized_keys"), []byte(keys), 0o600); err != nil {
+		return "", err
+	}
+	return to, os.WriteFile(filepath.Join(directory, "script"), []byte(strings.Join(script, "\n")), 0o700)
 }

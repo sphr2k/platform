@@ -12,11 +12,11 @@ import (
 func (s *Status) View() resource.View {
 	view := resource.View{
 		Name: s.Name, Status: resource.Text(s.State).As(s.tone), Problem: s.Problem,
-		Meta: []string{s.Role, s.Address, s.Model + "/" + s.Architecture},
+		Meta: []string{s.Role, s.Address, s.Architecture},
 	}
-	release, window, kubelet, kairos, agent := resource.Value{}, resource.Value{}, "", "", ""
+	window, kubelet, system, agent := resource.Value{}, "", "", ""
 	if s.System != nil {
-		kairos, agent = s.System.Kairos, s.System.Agent
+		system, agent = s.System.OS, s.System.Agent
 		view.Meta = append(view.Meta, "up "+Age(time.Duration(s.System.UptimeSeconds)*time.Second))
 		view.Sections = append(view.Sections, s.systemSection())
 	}
@@ -24,9 +24,6 @@ func (s *Status) View() resource.View {
 		window = resource.Text(u.Window)
 		if u.Window != u.WantedWindow {
 			window = window.As(resource.Attention)
-		}
-		if u.Installed != nil {
-			release = resource.Textf("%d", u.Installed.Sequence)
 		}
 		view.Sections = append(view.Sections, s.updatesSection())
 	}
@@ -44,18 +41,19 @@ func (s *Status) View() resource.View {
 		section.Add("peer", resource.Text(i.Peer))
 		view.Sections = append(view.Sections, section)
 	}
-	view.Summary = []resource.Value{resource.Text(s.Role), view.Status, release, resource.Text(kubelet), resource.Text(s.Address),
-		window, resource.Text(kairos), resource.Text(agent), resource.Text(s.Model)}
+	view.Summary = []resource.Value{resource.Text(s.Role), view.Status, resource.Text(system), resource.Text(kubelet), resource.Text(s.Address),
+		window, resource.Text(agent), resource.Text(s.Architecture)}
 	return view
 }
 
 func (s *Status) systemSection() resource.Section {
 	y := s.System
 	section := resource.Section{Title: "System"}
-	section.Add("kairos", resource.Text(y.Kairos))
+	section.Add("os", resource.Text(y.OS))
 	section.Add("kernel", resource.Text(y.Kernel))
 	section.Add("agent", resource.Text(y.Agent))
 	slot := resource.Text(y.Slot)
+	section.Add("snapshot", resource.Text(y.Snapshot))
 	if y.Slot != "active" {
 		slot = slot.As(resource.Attention)
 	}
@@ -78,6 +76,14 @@ func (s *Status) systemSection() resource.Section {
 func (s *Status) updatesSection() resource.Section {
 	u := s.Updates
 	section := resource.Section{Title: "Updates"}
+	if s.Role != EdgeRole {
+		section.Add("window", resource.Text(u.Window))
+		section.Add("automatic", check(u.Enabled && u.Timer, "active", "timer inactive"))
+		if u.Restart {
+			section.Add("restart", resource.Text("required").As(resource.Attention))
+		}
+		return section
+	}
 	release := func(r *hostupdate.Release) resource.Value {
 		_, digest, _ := strings.Cut(r.Image, "@sha256:")
 		return resource.Textf("release %d · %.12s", r.Sequence, digest)

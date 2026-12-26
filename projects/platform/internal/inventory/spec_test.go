@@ -11,7 +11,7 @@ func TestRoleWindows(t *testing.T) {
 	if !w.Contains(now, true) || w.Contains(now, false) || !w.Contains(now.Add(time.Hour), false) || w.Contains(now.Add(time.Hour), true) {
 		t.Fatal("role separation")
 	}
-	s := Spec{Platform: &Platform{OS: Distribution{"kairos", "4.7"}, Kubernetes: Distribution{"k3s", "1.34"}, Updates: Updates{Window: w}}, Cluster: &Cluster{Name: "demo", Context: "demo", API: "192.168.10.1", GitOps: GitOps{Repository: "repo", Revision: "main"}}}
+	s := Spec{Platform: &Platform{OS: Distribution{"leap", "16.1"}, Kubernetes: Distribution{Distribution: "k3s"}, Updates: Updates{Window: w}}, Cluster: &Cluster{Name: "demo", Context: "demo", API: "192.168.10.1", GitOps: GitOps{Repository: "repo", Revision: "main"}}}
 	if err := s.Validate(); err != nil {
 		t.Fatal(err)
 	}
@@ -20,7 +20,7 @@ func TestRoleWindows(t *testing.T) {
 		t.Fatal("overlapping windows")
 	}
 	s.Platform.Updates.Window = w
-	s.Platform.OS.Version = "4.7.0"
+	s.Platform.OS.Version = "16.1.0"
 	if s.Validate() == nil {
 		t.Fatal("patch is not a minor")
 	}

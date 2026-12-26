@@ -6,8 +6,10 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strconv"
 	"strings"
@@ -31,8 +33,11 @@ type remote func(ctx context.Context, command string, stdin []byte) (string, err
 
 // Declared is one machine of the inventory.
 type Declared struct {
-	Name, Role, Address, Model, Architecture, Image string
-	port                                            int
+	Name, Role, Address, Architecture string
+	// Image is set for the edge only. The nodes update themselves with packages.
+	Image string
+	user  string
+	port  int
 }
 
 // Machines lists the declared hosts: control plane, workers, edge.
@@ -43,10 +48,10 @@ func (i Inventory) Machines() []Declared {
 		if node.Role == "server" {
 			role = ControlPlane
 		}
-		result = append(result, Declared{name, role, node.Address, node.Model, node.Architecture, node.Image, i.Hosts.Defaults.SSH.Port})
+		result = append(result, Declared{Name: name, Role: role, Address: node.Address, Architecture: node.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Hosts.Defaults.SSH.Port})
 	}
 	if e := i.Edge; e != nil && e.Name != "" {
-		result = append(result, Declared{e.Name, EdgeRole, i.Gateway.Public, e.Model, e.Architecture, e.Image, e.OCI.Port})
+		result = append(result, Declared{Name: e.Name, Role: EdgeRole, Address: i.Gateway.Public, Architecture: e.Architecture, Image: e.Image, user: e.OCI.User, port: e.OCI.Port})
 	}
 	order := []string{ControlPlane, Worker, EdgeRole}
 	slices.SortFunc(result, func(a, b Declared) int {
@@ -91,16 +96,20 @@ func (s *Source) Connect(ctx context.Context, inventory Inventory, name string) 
 			return nil, nil, err
 		}
 	}
-	session, err := ssh.Open(ctx, ssh.Target{Address: declared.Address, Port: declared.port, User: inventory.Hosts.Defaults.SSH.User, KnownHosts: known})
+	session, err := ssh.Open(ctx, ssh.Target{Address: declared.Address, Port: declared.port, User: declared.user, KnownHosts: known})
 	if err != nil {
 		forget()
 		return nil, nil, err
+	}
+	shell := "/bin/sh -eu -c "
+	if declared.user != "root" {
+		shell = "sudo -n " + shell
 	}
 	run := func(ctx context.Context, command string, stdin []byte) (string, error) {
 		if strings.Contains(command, "'") {
 			return "", errors.New("remote commands must not contain single quotes")
 		}
-		out, err := session.Run(ctx, "sudo -n /bin/sh -eu -c '"+command+"'", stdin)
+		out, err := session.Run(ctx, shell+"'"+command+"'", stdin)
 		return strings.TrimSpace(out), err
 	}
 	return run, func() error { session.Close(); forget(); return nil }, nil
@@ -110,23 +119,30 @@ const (
 	marker      = "/etc/platform-host"
 	updateState = "/usr/local/var/lib/platform-update/"
 	edgeUpdate  = "/etc/platform-edge-update.json"
-	agentBinary = "/usr/lib/platform-agent"
+	updateTimer = "transactional-update.timer"
+	firewall    = "firewalld.service"
 )
 
 // factsScript prints every fact below a heading. It changes nothing.
-const factsScript = `for f in ` + marker + ` /etc/kairos-release ` + topologyPath + ` ` + edgeUpdate + ` ` + updateState + `state.json ` + updateState + `edge.json /proc/loadavg /proc/uptime /proc/meminfo; do
+const factsScript = `for f in ` + marker + ` /etc/os-release /etc/kairos-release ` + edgeUpdate + ` ` + updateState + `edge.json /proc/loadavg /proc/uptime /proc/meminfo; do
 if test -f "$f"; then echo "@@ $f"; cat "$f"; echo; fi
 done
 echo "@@ hostname"; hostname -s
 echo "@@ machine"; uname -m
 echo "@@ kernel"; uname -r
 echo "@@ mode"; ls /run/cos 2>/dev/null || true
-echo "@@ mounts"; for m in /oem /usr/local /var/lib/rancher; do if mountpoint -q "$m"; then echo "$m"; fi; done
-echo "@@ disk"; df -B1 --output=size,used /usr/local | tail -n 1
-echo "@@ programs"; for f in /usr/bin/k3s /usr/sbin/nft; do if test -x "$f"; then echo "$f"; fi; done
-echo "@@ active"; for u in k3s.service k3s-agent.service edge-ingress.service systemd-networkd.service platform-server-update.timer platform-edge-update.timer; do if systemctl is-active --quiet "$u"; then echo "$u"; fi; done
+echo "@@ root"; findmnt -no OPTIONS /
+echo "@@ mounts"; for m in /oem /usr/local /var; do if mountpoint -q "$m"; then echo "$m"; fi; done
+echo "@@ disk"; d=/var; if test -f /etc/kairos-release; then d=/usr/local; fi; df -B1 --output=size,used $d | tail -n 1
+echo "@@ programs"; for f in /usr/local/bin/k3s /usr/bin/k3s /usr/sbin/nft; do if test -x "$f"; then echo "$f"; fi; done
+echo "@@ packages"; if command -v rpm >/dev/null; then rpm -qa --qf "%{NAME}\n"; fi
+echo "@@ active"; for u in ` + units + `; do if systemctl is-active --quiet "$u"; then echo "$u"; fi; done
+echo "@@ enabled"; for u in ` + units + `; do if systemctl is-enabled --quiet "$u" 2>/dev/null; then echo "$u"; fi; done
 echo "@@ failed"; systemctl --failed --no-legend --plain | cut -d " " -f 1
-echo "@@ agent"; if test -x ` + agentBinary + `; then ` + agentBinary + ` --build-info || true; fi`
+echo "@@ restart"; if test -e /run/reboot-required; then echo required; fi
+echo "@@ agent"; for f in /usr/local/bin/platform-agent /usr/lib/platform-agent; do if test -x "$f"; then "$f" --build-info || true; break; fi; done`
+
+const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + firewall + " edge-ingress.service systemd-networkd.service platform-edge-update.timer"
 
 type facts map[string]string
 
@@ -155,26 +171,12 @@ func (f facts) has(heading, word string) bool {
 }
 
 // mismatch says why this machine must not be managed as the declared one.
-func (f facts) mismatch(declared Declared) string {
+func (f facts) mismatch(declared Declared, version string) string {
 	machine := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[declared.Architecture]
 	name, marked := f[marker]
-	mounts := []string{"/oem", "/usr/local"}
-	if declared.Role == EdgeRole {
+	if declared.Role == EdgeRole && !marked {
 		// The first apply writes the marker of the edge.
-		if !marked {
-			name = f["hostname"]
-		}
-		if f.has("programs", "/usr/bin/k3s") {
-			return "the edge must not contain k3s"
-		}
-		if !f.has("programs", "/usr/sbin/nft") {
-			return "nftables is missing in the image"
-		}
-	} else {
-		mounts = append(mounts, "/var/lib/rancher")
-		if !f.has("programs", "/usr/bin/k3s") {
-			return "k3s is missing in the image"
-		}
+		name = f["hostname"]
 	}
 	if name != declared.Name {
 		return fmt.Sprintf("the machine calls itself %q", name)
@@ -182,15 +184,34 @@ func (f facts) mismatch(declared Declared) string {
 	if f["machine"] != machine {
 		return fmt.Sprintf("the machine is %s, the inventory says %s", f["machine"], declared.Architecture)
 	}
+	if declared.Role == EdgeRole {
+		return f.edgeMismatch()
+	}
+	if f.release("ID") != "opensuse-leap" || f.release("VARIANT_ID") != "transactional" {
+		return "the machine does not run the immutable openSUSE Leap"
+	}
+	if live := f.release("VERSION_ID"); live != version {
+		return fmt.Sprintf("the machine runs openSUSE Leap %s, the inventory says %s", live, version)
+	}
+	return ""
+}
+
+func (f facts) edgeMismatch() string {
 	if _, ok := f["/etc/kairos-release"]; !ok {
 		return "the machine does not run Kairos"
+	}
+	if f.has("programs", "/usr/bin/k3s") {
+		return "the edge must not contain k3s"
+	}
+	if !f.has("programs", "/usr/sbin/nft") {
+		return "nftables is missing in the image"
 	}
 	for _, mode := range []string{"live_mode", "recovery_mode"} {
 		if f.has("mode", mode) {
 			return "the machine runs in " + strings.TrimSuffix(mode, "_mode") + " mode"
 		}
 	}
-	for _, mount := range mounts {
+	for _, mount := range []string{"/oem", "/usr/local"} {
 		if !f.has("mounts", mount) {
 			return mount + " is not mounted"
 		}
@@ -198,22 +219,38 @@ func (f facts) mismatch(declared Declared) string {
 	return ""
 }
 
+// release reads a key of the files that name the operating system.
 func (f facts) release(key string) string {
-	for _, line := range strings.Split(f["/etc/kairos-release"], "\n") {
-		if value, ok := strings.CutPrefix(line, key+"="); ok {
-			return strings.Trim(value, `"`)
+	for _, name := range []string{"/etc/kairos-release", "/etc/os-release"} {
+		for _, line := range strings.Split(f[name], "\n") {
+			if value, ok := strings.CutPrefix(line, key+"="); ok {
+				return strings.Trim(value, `"`)
+			}
 		}
 	}
 	return ""
 }
 
-func (f facts) journal(role string) *hostupdate.Journal {
-	name := "state.json"
-	if role == EdgeRole {
-		name = "edge.json"
+var snapshotPath = regexp.MustCompile(`subvol=/@/\.snapshots/([0-9]+)/snapshot`)
+
+// snapshot is the number of the running system on a node.
+func (f facts) snapshot() string {
+	if match := snapshotPath.FindStringSubmatch(f["root"]); match != nil {
+		return match[1]
 	}
+	return ""
+}
+
+func (f facts) agent() string {
+	var build struct{ Version string }
+	_ = json.Unmarshal([]byte(f["agent"]), &build)
+	return build.Version
+}
+
+// journal is the update journal of the edge.
+func (f facts) journal() *hostupdate.Journal {
 	var journal hostupdate.Journal
-	if json.Unmarshal([]byte(f[updateState+name]), &journal) != nil || journal.Installed.Sequence == 0 {
+	if json.Unmarshal([]byte(f[updateState+"edge.json"]), &journal) != nil || journal.Installed.Sequence == 0 {
 		return nil
 	}
 	return &journal
@@ -279,18 +316,26 @@ done`, nil)
 	return result, nil
 }
 
-// secretState compares a private file without reading it back.
+// secretState compares a private file without reading it back. A line break at
+// the end does not count.
 func secretState(ctx context.Context, run remote, path string, value []byte) (string, error) {
 	if value == nil {
 		return run(ctx, `test ! -L `+path+`; if test -f `+path+`; then echo present; else echo absent; fi`, nil)
 	}
-	return run(ctx, `test ! -L `+path+`; if test ! -f `+path+`; then echo absent; elif cmp -s - `+path+`; then echo same; else echo differs; fi`, value)
+	return run(ctx, `test ! -L `+path+`; if test ! -f `+path+`; then echo absent; elif test "$(cat)" = "$(cat `+path+`)"; then echo same; else echo differs; fi`, value)
 }
 
 // installSecret writes a private file once and never replaces another value.
 func installSecret(ctx context.Context, run remote, path string, value []byte) error {
 	_, err := run(ctx, installPrefix(path)+`if test -e "$dst"; then cmp -s "$tmp" "$dst" || { echo "another value exists" >&2; exit 1; }; exit 0; fi
-mv -fT "$tmp" "$dst"`, value)
+mv -fT "$tmp" "$dst"
+if command -v restorecon >/dev/null; then restorecon "$dst"; fi`, value)
+	return err
+}
+
+// writeFile replaces a file of a node and then runs the command that activates it.
+func writeFile(ctx context.Context, run remote, path string, mode fs.FileMode, content []byte, activate string) error {
+	_, err := run(ctx, installPrefix(path)+fmt.Sprintf("chmod %o \"$tmp\"\nmv -fT \"$tmp\" \"$dst\"\nrestorecon \"$dst\"\n", mode)+activate, content)
 	return err
 }
 
@@ -302,9 +347,10 @@ mv -fT "$tmp" "$dst"`, stage)
 }
 
 func installPrefix(path string) string {
-	return `umask 077
-dst=` + path + `
+	return `dst=` + path + `
+umask 022
 mkdir -p "$(dirname "$dst")"
+umask 077
 test ! -L "$dst"
 if test -e "$dst"; then test -f "$dst"; fi
 tmp=$(mktemp -d "$(dirname "$dst")/.platform.XXXXXXXX")

@@ -7,9 +7,11 @@ import (
 	"net/netip"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
+	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 	"golang.org/x/crypto/ssh"
 )
@@ -17,9 +19,11 @@ import (
 type Edge struct {
 	Name, Model, Architecture, Image string
 	Key                              secretref.Value                  `yaml:"wireguardPrivateKey"`
+	OS                               inventory.Distribution           `yaml:"os"`
 	Window                           struct{ Timezone, Start string } `yaml:"maintenanceWindow"`
 	OCI                              struct {
 		Port    int    `yaml:"ssh_port"`
+		User    string `yaml:"ssh_user"`
 		HostKey string `yaml:"ssh_host_key"`
 		Address string `yaml:"wireguard_address"`
 		Peer    string `yaml:"wireguard_peer_public_key"`
@@ -33,7 +37,7 @@ func wireguardKey(s string) bool {
 
 func (i Inventory) validateEdge() error {
 	e := i.Edge
-	if e == nil || !label.MatchString(e.Name) || i.Hosts.Nodes[e.Name].Role != "" || i.Gateway.Worker == "" {
+	if e == nil || !label.MatchString(e.Name) || !label.MatchString(e.OCI.User) || i.Hosts.Nodes[e.Name].Role != "" || i.Gateway.Worker == "" {
 		return bad
 	}
 	a, err := netip.ParseAddr(e.OCI.Address)
@@ -51,9 +55,40 @@ func (i Inventory) validateEdge() error {
 	return i.Secrets.Providers.Check(e.Key)
 }
 
-func (i Inventory) edgeFiles(root, bin string) ([]file, []byte, error) {
+var filename = regexp.MustCompile("^[0-9]{2}-[a-z0-9-]+[.]yaml$")
+
+// stage is a managed OEM stage of Kairos.
+type stage struct {
+	name string
+	data []byte
+}
+
+func (i Inventory) oemFiles(root string) ([]stage, error) {
+	path := filepath.Join(root, "infrastructure", "hosts", "edge", "oem")
+	entries, err := os.ReadDir(path)
+	if err != nil {
+		return nil, err
+	}
+	var result []stage
+	for _, e := range entries {
+		if !filename.MatchString(e.Name()) || !e.Type().IsRegular() {
+			return nil, errors.New("invalid managed OEM filename")
+		}
+		b, err := os.ReadFile(filepath.Join(path, e.Name()))
+		if err != nil {
+			return nil, err
+		}
+		if !strings.HasPrefix(string(b), "#cloud-config\n") {
+			return nil, errors.New("expected Kairos cloud-config")
+		}
+		result = append(result, stage{e.Name(), b})
+	}
+	return result, nil
+}
+
+func (i Inventory) edgeFiles(root, bin string) ([]stage, []byte, error) {
 	e := i.Edge
-	files, err := i.oemFiles(root, e.Name, "edge")
+	files, err := i.oemFiles(root)
 	if err != nil {
 		return nil, nil, err
 	}
@@ -65,7 +100,7 @@ func (i Inventory) edgeFiles(root, bin string) ([]file, []byte, error) {
 		return nil, nil, bad
 	}
 	rules := strings.ReplaceAll(string(data), "WORKER_IP", i.Gateway.Address)
-	update, err := json.Marshal(map[string]any{"name": e.Name, "model": e.Model, "architecture": e.Architecture, "image": e.Image, "kairosMinor": i.Platform.OS.Version, "timezone": e.Window.Timezone, "window": e.Window.Start, "enabled": e.Image != "" && i.Platform.Updates.Enabled, "wireguardInterface": "wg-ingress", "ingressService": "edge-ingress.service"})
+	update, err := json.Marshal(map[string]any{"name": e.Name, "model": e.Model, "architecture": e.Architecture, "image": e.Image, "kairosMinor": e.OS.Version, "timezone": e.Window.Timezone, "window": e.Window.Start, "enabled": e.Image != "" && i.Platform.Updates.Enabled, "wireguardInterface": "wg-ingress", "ingressService": "edge-ingress.service"})
 	if err != nil {
 		return nil, nil, err
 	}

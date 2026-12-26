@@ -113,6 +113,9 @@ spec:
                 fieldRef:
                   fieldPath: metadata.uid
           securityContext:
+            # On hosts with SELinux, other types may not connect to the socket of the agent.
+            seLinuxOptions:
+              type: spc_t
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:
@@ -131,6 +134,8 @@ spec:
           image: ghcr.io/sphr2k/platform/platform-agent
           args: ["install"]
           securityContext:
+            seLinuxOptions:
+              type: spc_t
             allowPrivilegeEscalation: false
             readOnlyRootFilesystem: true
             capabilities:

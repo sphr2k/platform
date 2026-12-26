@@ -27,11 +27,12 @@ func (i Inventory) placement(id string) map[string]string {
 	return labels
 }
 
+// registrationLabels is a YAML list in one line, for the k3s configuration.
 func (i Inventory) registrationLabels(id string) string {
 	labels := i.placement(id)
-	var lines []string
+	var items []string
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
-		lines = append(lines, "- "+k+"="+labels[k])
+		items = append(items, `"`+k+"="+labels[k]+`"`)
 	}
-	return strings.Join(lines, "\n              ")
+	return "[" + strings.Join(items, ", ") + "]"
 }

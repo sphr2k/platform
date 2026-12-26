@@ -1,170 +1,238 @@
 package host
 
 import (
-	"encoding/json"
 	"errors"
+	"fmt"
+	"io/fs"
 	"net/url"
 	"os"
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 )
 
-// file is a managed OEM stage.
+// file is a managed file of a node.
 type file struct {
-	name string
+	path string
+	mode fs.FileMode
 	data []byte
+	// secret files are compared on the host and never replaced or shown.
+	secret  bool
+	missing []string
+	// seed files belong to another writer once they exist.
+	seed bool
 }
 
-var filename = regexp.MustCompile("^[0-9]{2}-[a-z0-9-]+[.]yaml$")
-var safeToken = regexp.MustCompile("^[!-~]+$")
-var secure = regexp.MustCompile("^K10[[:xdigit:]]{64}::[^[:space:]]+$")
+var (
+	placeholder = regexp.MustCompile(`\{\{ ([A-Za-z0-9.]+) \}\}`)
+	safePath    = regexp.MustCompile(`^(/[A-Za-z0-9_@.-]+)+$`)
+	packageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+._-]*$`)
+	safeToken   = regexp.MustCompile("^[!-~]+$")
+	secure      = regexp.MustCompile("^K10[[:xdigit:]]{64}::[^[:space:]]+$")
+)
 
-// files renders the managed OEM stages of a cluster host.
-func (i Inventory) files(root, id string) ([]file, error) {
+const connections = "/etc/NetworkManager/system-connections/"
+
+// directories lists the sources of a node. A later one replaces files of an earlier one.
+func (i Inventory) directories(root, id string) []string {
 	role := "worker"
-	switch i.Hosts.Nodes[id].Role {
-	case "server":
+	if i.Hosts.Nodes[id].Role == "server" {
 		role = "control-plane"
-	case "agent":
-	default:
-		return nil, bad
 	}
-
-	return i.oemFiles(root, id, role)
+	var result []string
+	for _, name := range []string{"common", role, id} {
+		result = append(result, filepath.Join(root, "infrastructure", "hosts", name))
+	}
+	return result
 }
-func (i Inventory) oemFiles(root, id, role string) ([]file, error) {
+
+// files renders the trees below infrastructure/hosts/*/files for a node. Each
+// path in a tree is the path on the host.
+func (i Inventory) files(root, id string, lookup secretref.Lookup) ([]file, error) {
+	values, err := i.values(root, id)
+	if err != nil {
+		return nil, err
+	}
+	secrets := i.secrets(id)
+	found := map[string]file{}
+	for _, directory := range i.directories(root, id) {
+		tree := filepath.Join(directory, "files")
+		err := filepath.WalkDir(tree, func(name string, entry fs.DirEntry, err error) error {
+			if errors.Is(err, fs.ErrNotExist) && name == tree {
+				return nil
+			}
+			if err != nil || entry.IsDir() {
+				return err
+			}
+			relative, err := filepath.Rel(tree, name)
+			if err != nil {
+				return err
+			}
+			path := "/" + filepath.ToSlash(relative)
+			info, err := entry.Info()
+			if err != nil {
+				return err
+			}
+			if !info.Mode().IsRegular() || !safePath.MatchString(path) {
+				return fmt.Errorf("%s: expected a regular file with a plain name", name)
+			}
+			content, err := os.ReadFile(name)
+			if err != nil {
+				return err
+			}
+			rendered := file{path: path, mode: 0o644}
+			switch {
+			case info.Mode()&0o100 != 0:
+				rendered.mode = 0o755
+			case strings.HasPrefix(path, connections):
+				rendered.mode = 0o600
+			}
+			if err := i.render(&rendered, string(content), values, secrets, lookup); err != nil {
+				return fmt.Errorf("%s: %w", name, err)
+			}
+			found[path] = rendered
+			return nil
+		})
+		if err != nil {
+			return nil, err
+		}
+	}
 	var result []file
-	seen := map[string]bool{}
-	for _, dir := range []string{"common", role} {
-		path := filepath.Join(root, "infrastructure", "hosts", dir, "oem")
-		entries, err := os.ReadDir(path)
-		if dir == "common" && os.IsNotExist(err) {
+	for _, f := range found {
+		result = append(result, f)
+	}
+	slices.SortFunc(result, func(a, b file) int { return strings.Compare(a.path, b.path) })
+	return result, nil
+}
+
+func (i Inventory) render(f *file, content string, values map[string]string, secrets map[string]credential, lookup secretref.Lookup) error {
+	var problem error
+	content = placeholder.ReplaceAllStringFunc(content, func(match string) string {
+		name := placeholder.FindStringSubmatch(match)[1]
+		if value, ok := values[name]; ok {
+			f.seed = f.seed || name == snapshotValue
+			return value
+		}
+		secret, ok := secrets[name]
+		if !ok {
+			problem = errors.Join(problem, fmt.Errorf("unknown value %s", match))
+			return ""
+		}
+		f.secret, f.mode = true, 0o600
+		value, err := i.Secrets.Providers.Resolve(secret.reference, lookup)
+		var missing secretref.MissingError
+		switch {
+		case errors.As(err, &missing):
+			f.missing = append(f.missing, missing.Key)
+		case err != nil:
+			problem = errors.Join(problem, err)
+		case !secret.valid(string(value)):
+			problem = errors.Join(problem, fmt.Errorf("invalid value for %s", match))
+		}
+		return string(value)
+	})
+	if problem != nil {
+		return problem
+	}
+	if strings.Contains(content, "{{") {
+		return errors.New("malformed placeholder")
+	}
+	if f.secret || f.seed {
+		f.mode = 0o600
+	}
+	if len(f.missing) == 0 {
+		f.data = []byte(content)
+	}
+	return nil
+}
+
+const snapshotValue = "imageguard.snapshot"
+
+// values are the public facts that a file may name.
+func (i Inventory) values(root, id string) (map[string]string, error) {
+	n := i.Hosts.Nodes[id]
+	policy, err := loadPolicy(root)
+	if err != nil {
+		return nil, err
+	}
+	snapshot, err := compileSeed(policy)
+	if err != nil {
+		return nil, fmt.Errorf("ImageGuard bootstrap: %w", err)
+	}
+	window := i.Platform.Updates.Window
+	start := window.Worker
+	if n.Role == "server" {
+		start = window.ControlPlane
+	}
+	return map[string]string{
+		"host.name":             id,
+		"host.address":          n.Address,
+		"host.prefix":           strconv.Itoa(n.Network.Prefix),
+		"host.gateway":          n.Network.Gateway,
+		"host.dns":              n.Network.DNS,
+		"host.mac":              strings.ToUpper(n.Network.MAC),
+		"host.labels":           i.registrationLabels(id),
+		"ssh.port":              strconv.Itoa(i.Hosts.Defaults.SSH.Port),
+		"cluster.apiServerHost": i.Cluster.API,
+		"gateway.publicIPv4":    i.Gateway.Public,
+		"gateway.workerAddress": i.Gateway.Address,
+		"updates.start":         start,
+		"updates.timezone":      window.Timezone,
+		snapshotValue:           string(snapshot),
+	}, nil
+}
+
+type credential struct {
+	reference secretref.Value
+	valid     func(string) bool
+}
+
+// secrets are the private values that a file may name. A node knows only its own.
+func (i Inventory) secrets(id string) map[string]credential {
+	n := i.Hosts.Nodes[id]
+	result := map[string]credential{}
+	if n.Role == "server" {
+		result["k3s.agentToken"] = credential{n.K3s.AgentToken, safeToken.MatchString}
+		result["k3s.serverToken"] = credential{n.K3s.ServerToken, safeToken.MatchString}
+		result["k3s.oidcIssuer"] = credential{n.K3s.Issuer, validIssuer}
+		result["k3s.oidcClientID"] = credential{n.K3s.Client, safeToken.MatchString}
+	} else {
+		// The token of a worker carries the checksum of the cluster CA.
+		result["k3s.agentToken"] = credential{n.K3s.AgentToken, secure.MatchString}
+	}
+	if i.Gateway.Worker == id {
+		result["gateway.wireguardPrivateKey"] = credential{i.Gateway.Key, wireguardKey}
+	}
+	return result
+}
+
+func validIssuer(issuer string) bool {
+	u, err := url.Parse(issuer)
+	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && safeToken.MatchString(issuer)
+}
+
+// packages lists what a node needs in addition to the image of openSUSE.
+func (i Inventory) packages(root, id string) ([]string, error) {
+	var result []string
+	for _, directory := range i.directories(root, id) {
+		content, err := os.ReadFile(filepath.Join(directory, "packages"))
+		if errors.Is(err, fs.ErrNotExist) {
 			continue
 		}
 		if err != nil {
 			return nil, err
 		}
-		for _, e := range entries {
-			name := e.Name()
-			if !filename.MatchString(name) || seen[name] || !e.Type().IsRegular() {
-				return nil, errors.New("invalid or duplicate managed OEM filename")
+		for _, name := range strings.Fields(string(content)) {
+			if !packageName.MatchString(name) {
+				return nil, fmt.Errorf("%s: invalid package name %q", directory, name)
 			}
-			if name == "91-imageguard.yaml" && role == "edge" {
-				continue
-			}
-			if name == "95-wg-ingress.yaml" && i.Gateway.Worker != id {
-				continue
-			}
-			seen[name] = true
-			b, err := os.ReadFile(filepath.Join(path, name))
-			if err != nil {
-				return nil, err
-			}
-			if !strings.HasPrefix(string(b), "#cloud-config\n") {
-				return nil, errors.New("expected Kairos cloud-config")
-			}
-			if name == "91-imageguard.yaml" {
-				b, err = renderSeed(root, b)
-				if err != nil {
-					return nil, err
-				}
-			}
-			b = []byte(strings.ReplaceAll(string(b), "{{ cluster.apiServerHost }}", i.Cluster.API))
-			if name == "90-k3s.yaml" {
-				b = []byte(strings.ReplaceAll(string(b), "{{ placement.labels }}", i.registrationLabels(id)))
-			}
-			if name == "95-wg-ingress.yaml" {
-				b = []byte(strings.NewReplacer("{{ gateway.publicIPv4 }}", i.Gateway.Public, "{{ gateway.workerAddress }}", i.Gateway.Address).Replace(string(b)))
-			}
-			if role == "edge" {
-				result = append(result, file{name, b})
-				continue
-			}
-			if strings.Contains(string(b), "{{ cluster.") || strings.Contains(string(b), "{{ gateway.") {
-				return nil, bad
-			}
-			result = append(result, file{name, b})
+			result = append(result, name)
 		}
 	}
-	if role != "edge" && !seen["90-k3s.yaml"] {
-		return nil, errors.New("missing k3s OEM stage")
-	}
-	slices.SortFunc(result, func(a, b file) int { return strings.Compare(a.name, b.name) })
-	return result, nil
-}
-
-const privateDir = "/var/lib/rancher/k3s/"
-
-// secret is a private file. Its value is missing when keys are not available.
-type secret struct {
-	path    string
-	value   []byte
-	missing []string
-}
-
-// private lists the private files of a cluster host.
-func (i Inventory) private(n Node, lookup secretref.Lookup) ([]secret, error) {
-	resolve := func(target *secret, v secretref.Value) (string, error) {
-		value, err := i.Secrets.Providers.Resolve(v, lookup)
-		var missing secretref.MissingError
-		if errors.As(err, &missing) {
-			target.missing = append(target.missing, missing.Key)
-			return "", nil
-		}
-		return string(value), err
-	}
-	agent, config := secret{path: privateDir + "agent-token"}, secret{path: privateDir + "90-private.yaml"}
-	join, err := resolve(&agent, n.K3s.AgentToken)
-	if err != nil {
-		return nil, err
-	}
-	if len(agent.missing) == 0 {
-		if !safeToken.MatchString(join) || n.Role == "agent" && !secure.MatchString(join) {
-			return nil, errors.New("invalid k3s agent token")
-		}
-		agent.value = []byte(join)
-	}
-	settings := map[string]any{"server": "https://" + i.Cluster.API + ":6443"}
-	result := []secret{agent}
-	if n.Role == "server" {
-		server := secret{path: privateDir + "server-token"}
-		token, err := resolve(&server, n.K3s.ServerToken)
-		if err != nil {
-			return nil, err
-		}
-		if len(server.missing) == 0 {
-			if !safeToken.MatchString(token) || token == join {
-				return nil, errors.New("expected a server token that differs from the agent token")
-			}
-			server.value = []byte(token)
-		}
-		result = []secret{server, agent}
-		issuer, err := resolve(&config, n.K3s.Issuer)
-		if err != nil {
-			return nil, err
-		}
-		client, err := resolve(&config, n.K3s.Client)
-		if err != nil {
-			return nil, err
-		}
-		if len(config.missing) == 0 && !validOIDC(issuer, client) {
-			return nil, errors.New("invalid OIDC configuration")
-		}
-		settings = map[string]any{"kube-apiserver-arg": []string{"oidc-issuer-url=" + issuer, "oidc-client-id=" + client}}
-	}
-	if len(config.missing) == 0 {
-		if config.value, err = json.Marshal(settings); err != nil {
-			return nil, err
-		}
-	}
-	return append(result, config), nil
-}
-
-func validOIDC(issuer, client string) bool {
-	u, err := url.Parse(issuer)
-	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && safeToken.MatchString(issuer) && safeToken.MatchString(client)
+	slices.Sort(result)
+	return slices.Compact(result), nil
 }

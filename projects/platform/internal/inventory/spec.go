@@ -16,9 +16,8 @@ type Window struct {
 	Worker       string
 }
 type Updates struct {
-	Enabled             bool
-	SetupWithoutRestore bool   `yaml:"setupWithoutRestore"`
-	Window              Window `yaml:"maintenanceWindow"`
+	Enabled bool
+	Window  Window `yaml:"maintenanceWindow"`
 }
 type Platform struct {
 	OS         Distribution `yaml:"os"`
@@ -45,8 +44,8 @@ var minor = regexp.MustCompile(`^[1-9][0-9]*\.[0-9]+$`)
 
 func (s Spec) Validate() error {
 	p, c := s.Platform, s.Cluster
-	bad := errors.New("invalid platform or cluster: expected one Kairos/k3s cluster with minor versions and distinct maintenance windows")
-	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "kairos" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) || !minor.MatchString(p.Kubernetes.Version) {
+	bad := errors.New("invalid platform or cluster: expected one k3s cluster on openSUSE Leap with distinct maintenance windows")
+	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) {
 		return bad
 	}
 	return p.Updates.Window.Validate()
