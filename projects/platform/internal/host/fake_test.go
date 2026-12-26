@@ -31,7 +31,7 @@ func (f *fake) run(_ context.Context, command string, input []byte) (string, err
 			f.t.Fatal("secret on the command line")
 		}
 	}
-	for _, forbidden := range []string{"'", "systemctl restart", "reboot"} {
+	for _, forbidden := range []string{"'", "restart k3s", "systemctl reboot"} {
 		if strings.Contains(command, forbidden) && command != factsScript {
 			f.t.Fatalf("command contains %q: %s", forbidden, command)
 		}

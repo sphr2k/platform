@@ -6,27 +6,20 @@ import (
 	"os"
 	"sync"
 
-	"github.com/spf13/pflag"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
 )
 
 // kind makes the machines of the inventory available to the verbs.
-type kind struct {
-	source *Source
-	media  uint64
-}
+type kind struct{ source *Source }
 
 func NewKind(source *Source) resource.Kind { return &kind{source: source} }
 
 func (k *kind) Info() resource.Info {
 	return resource.Info{
-		Name: "host", Plural: "hosts", Short: "The Kairos machines, inside and outside the cluster",
-		Columns:  []string{"ROLE", "STATE", "RELEASE", "KUBERNETES", "ADDRESS"},
-		Wide:     []string{"UPDATE WINDOW", "KAIROS", "AGENT", "MODEL"},
-		Artifact: "media", ArtifactShort: "Download verified installation media and write the first-boot configuration",
-		ExportFlags: func(flags *pflag.FlagSet) {
-			flags.Uint64Var(&k.media, "run", 0, "Reviewed run of the Kairos media workflow")
-		},
+		Name: "host", Plural: "hosts", Short: "The machines, inside and outside the cluster",
+		Columns:  []string{"ROLE", "STATE", "OS", "KUBERNETES", "ADDRESS"},
+		Wide:     []string{"UPDATE WINDOW", "AGENT", "ARCHITECTURE"},
+		Artifact: "media", ArtifactShort: "Write the first-boot configuration for the image of openSUSE Leap",
 	}
 }
 
@@ -79,25 +72,17 @@ func (k *kind) Plan(ctx context.Context, names []string) ([]*resource.Plan, erro
 	return plans, nil
 }
 
-func (k *kind) Export(ctx context.Context, names []string, to string) ([]string, error) {
+func (k *kind) Export(_ context.Context, names []string, to string) ([]string, error) {
 	inventory, err := k.source.Inventory()
 	if err != nil {
 		return nil, err
 	}
 	if len(names) != 1 {
-		return nil, errors.New("name one host: `platformctl export media NAME --run ID`")
+		return nil, errors.New("name one host: `platformctl export media NAME`")
 	}
-	node, ok := inventory.Hosts.Nodes[names[0]]
-	if !ok {
+	if _, ok := inventory.Hosts.Nodes[names[0]]; !ok {
 		return nil, errors.New(names[0] + " is created by OpenTofu and has no installation media")
 	}
-	if k.media == 0 {
-		return nil, errors.New("name the reviewed media workflow run with --run")
-	}
-	seed, err := inventory.seed(names[0])
-	if err != nil {
-		return nil, err
-	}
-	directory, err := exportMedia(ctx, names[0], node, k.media, seed, to)
+	directory, err := inventory.exportMedia(k.source.Root, names[0], to)
 	return []string{directory}, err
 }

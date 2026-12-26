@@ -43,6 +43,26 @@ func DiffYAML(old, next []byte) []string {
 	return result
 }
 
+// DiffText names the lines that differ between two versions of a file.
+func DiffText(old, next []byte) []string {
+	found := compare(nil, tree(string(old)+"\n#\n"), tree(string(next)+"\n#\n"))
+	result := make([]string, len(found))
+	for i, d := range found {
+		result[i] = strings.TrimSpace(d.text)
+	}
+	return limit(result, "only order or empty lines differ")
+}
+
+func limit(details []string, none string) []string {
+	if len(details) == 0 {
+		return []string{none}
+	}
+	if len(details) > maxDetails {
+		return append(details[:maxDetails], fmt.Sprintf("… %d more", len(details)-maxDetails))
+	}
+	return details
+}
+
 // commonFile counts the leading path elements up to the one file that contains
 // all differences. The name of the stage already identifies it.
 func commonFile(found []difference) int {

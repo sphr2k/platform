@@ -1,16 +1,16 @@
-// Package host manages Kairos nodes independently of Kubernetes availability.
+// Package host manages the machines independently of Kubernetes availability: the
+// nodes on openSUSE Leap and the edge on Kairos.
 package host
 
 import (
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/netip"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 
-	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 	"go.yaml.in/yaml/v4"
@@ -50,11 +50,10 @@ func (s StaticNetwork) validate(a netip.Addr) error {
 }
 
 type Node struct {
-	LVM                                       *VolumeGroup   `yaml:"lvm,omitempty"`
-	PersistentGiB                             int            `yaml:"persistentGiB,omitempty"`
-	Network                                   *StaticNetwork `yaml:"network,omitempty"`
-	Address, Model, Architecture, Role, Image string
-	K3s                                       struct {
+	LVM                         *VolumeGroup `yaml:"lvm,omitempty"`
+	Network                     StaticNetwork
+	Address, Architecture, Role string
+	K3s                         struct {
 		ServerToken secretref.Value `yaml:"serverToken,omitempty"`
 		AgentToken  secretref.Value `yaml:"agentToken,omitempty"`
 		Issuer      secretref.Value `yaml:"oidcIssuer,omitempty"`
@@ -70,8 +69,9 @@ type Inventory struct {
 	}
 	Gateway struct {
 		Worker  string
-		Address string `yaml:"workerAddress"`
-		Public  string `yaml:"publicIPv4"`
+		Address string          `yaml:"workerAddress"`
+		Key     secretref.Value `yaml:"wireguardPrivateKey"`
+		Public  string          `yaml:"publicIPv4"`
 	}
 	Edge *Edge
 	Auth struct {
@@ -85,7 +85,10 @@ type Inventory struct {
 }
 
 var label = regexp.MustCompile("^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
-var image = regexp.MustCompile("^ghcr[.]io/[a-z0-9_./-]+@sha256:[a-f0-9]{64}$")
+
+// Directories below infrastructure/hosts that are not hosts.
+var reserved = []string{"common", "control-plane", "worker", "edge"}
+
 var bad = errors.New("invalid host inventory")
 
 func Load(file string) (Inventory, error) {
@@ -150,20 +153,15 @@ func (i Inventory) validate() error {
 	servers := 0
 	for id, n := range i.Hosts.Nodes {
 		a, err := netip.ParseAddr(n.Address)
-		if id == "common" || !label.MatchString(id) || err != nil || !a.Is4() || !a.IsPrivate() || seen[n.Address] || !image.MatchString(n.Image) {
-			return fmt.Errorf("%w: address or image", bad)
+		if slices.Contains(reserved, id) || !label.MatchString(id) || err != nil || !a.Is4() || !a.IsPrivate() || seen[n.Address] {
+			return fmt.Errorf("%w: name or address of %s", bad, id)
 		}
 		seen[n.Address] = true
-		if n.Network != nil {
-			mac := strings.ToLower(n.Network.MAC)
-			if seen[mac] || n.Network.validate(a) != nil {
-				return fmt.Errorf("%w: static network for %s", bad, id)
-			}
-			seen[mac] = true
+		mac := strings.ToLower(n.Network.MAC)
+		if seen[mac] || n.Network.validate(a) != nil {
+			return fmt.Errorf("%w: static network for %s", bad, id)
 		}
-		if !(n.Model == "rpi4" && n.Architecture == "arm64" || n.Model == "generic" && n.Architecture == "amd64") {
-			return bad
-		}
+		seen[mac] = true
 		refs := []secretref.Value{n.K3s.AgentToken}
 		switch n.Role {
 		case "server":
@@ -189,6 +187,9 @@ func (i Inventory) validate() error {
 		if i.Hosts.Nodes[g.Worker].Role != "agent" {
 			return bad
 		}
+		if err := i.Secrets.Providers.Check(g.Key); err != nil {
+			return err
+		}
 		for _, v := range []string{g.Public, g.Address} {
 			a, err := netip.ParseAddr(v)
 			if err != nil || !a.Is4() || !a.IsGlobalUnicast() {
@@ -205,61 +206,4 @@ func (i Inventory) validate() error {
 		return bad
 	}
 	return nil
-}
-func (i Inventory) seed(id string) ([]byte, error) {
-	s := i.Hosts.Defaults.SSH
-	n := i.Hosts.Nodes[id]
-	files := []any{map[string]any{"path": "/etc/platform-host", "permissions": 384, "content": id}, map[string]any{"path": "/etc/ssh/sshd_config.d/00-platform.conf", "permissions": 420, "content": fmt.Sprintf("Port %d\nPasswordAuthentication no\nKbdInteractiveAuthentication no\n", s.Port)}}
-	topology, err := i.updateConfig(id)
-	if err != nil {
-		return nil, err
-	}
-	files = append(files, map[string]any{"path": "/etc/platform-update.json", "permissions": 384, "content": string(topology)})
-	stage := map[string]any{"name": "Host access", "files": files, "users": map[string]any{s.User: map[string]any{"groups": []string{"admin"}, "ssh_authorized_keys": s.AuthorizedKeys}}}
-	stages := map[string]any{"boot": []any{stage}}
-	if lan := n.Network; lan != nil {
-		content := fmt.Sprintf("[Match]\nMACAddress=%s\n\n[Network]\nDHCP=no\nAddress=%s/%d\nGateway=%s\nDNS=%s\nIPv6AcceptRA=yes\n", lan.MAC, n.Address, lan.Prefix, lan.Gateway, lan.DNS)
-		network := []any{map[string]any{"name": "Static wired LAN", "files": []any{map[string]any{"path": "/etc/systemd/network/01-" + id + ".network", "permissions": 420, "content": content}}}}
-		stages["rootfs.before"] = network
-		stages["initramfs"] = network
-	}
-	doc := map[string]any{"hostname": id, "stages": stages}
-	if n.Model == "generic" {
-		doc["install"] = map[string]any{"auto": false}
-	}
-	// Marshal keeps long lines whole. The encoder wraps them, which would show as a change on every host.
-	content, err := yaml.Marshal(doc)
-	return append([]byte("#cloud-config\n"), content...), err
-}
-
-func (i Inventory) updateConfig(id string) ([]byte, error) {
-	n, ok := i.Hosts.Nodes[id]
-	if !ok {
-		return nil, bad
-	}
-	minor := i.Platform.Kubernetes.Version
-	if !hostupdate.ValidMinor(minor) {
-		return nil, bad
-	}
-	t := hostupdate.Topology{Updates: i.Platform.Updates, KairosMinor: i.Platform.OS.Version, Minor: minor, Name: id, Role: n.Role, Model: n.Model, Workers: map[string]string{}}
-	for name, other := range i.Hosts.Nodes {
-		switch other.Role {
-		case "server":
-			if t.Server != "" {
-				return nil, bad
-			}
-			t.Server, t.ServerModel = name, other.Model
-		case "agent":
-			if n.Role == "server" {
-				t.Workers[name] = other.Model
-			}
-		default:
-			return nil, bad
-		}
-	}
-	if t.Server == "" {
-		return nil, bad
-	}
-	t.SetupWithoutRestore = n.Role == "server" && i.Platform.Updates.SetupWithoutRestore
-	return json.Marshal(t)
 }

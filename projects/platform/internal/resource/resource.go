@@ -131,6 +131,7 @@ const (
 	Update = "update"
 	Delete = "delete"
 	Start  = "start"
+	Stop   = "stop"
 )
 
 // Step is one unit of work of an apply.

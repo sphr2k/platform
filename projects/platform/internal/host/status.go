@@ -25,7 +25,6 @@ type Status struct {
 	Name         string            `json:"name"`
 	Role         string            `json:"role"`
 	Address      string            `json:"address"`
-	Model        string            `json:"model"`
 	Architecture string            `json:"architecture"`
 	State        string            `json:"state"`
 	Problem      string            `json:"problem,omitempty"`
@@ -38,10 +37,11 @@ type Status struct {
 }
 
 type System struct {
-	Kairos          string   `json:"kairos"`
+	OS              string   `json:"os"`
 	Kernel          string   `json:"kernel"`
 	Agent           string   `json:"agent"`
-	Slot            string   `json:"slot"`
+	Slot            string   `json:"slot,omitempty"`
+	Snapshot        string   `json:"snapshot,omitempty"`
 	UptimeSeconds   int64    `json:"uptimeSeconds"`
 	Load            string   `json:"load"`
 	MemoryBytes     uint64   `json:"memoryBytes"`
@@ -54,6 +54,7 @@ type System struct {
 type Updates struct {
 	Enabled       bool                `json:"enabled"`
 	Timer         bool                `json:"timerActive"`
+	Restart       bool                `json:"restartRequired"`
 	Installed     *hostupdate.Release `json:"installed,omitempty"`
 	Pending       *hostupdate.Release `json:"pending,omitempty"`
 	Approved      *hostupdate.Release `json:"approved,omitempty"`
@@ -152,7 +153,7 @@ func (s *Source) observe(ctx context.Context, names []string, detail bool) ([]re
 	group.Go(func() { known = s.members(ctx, inventory, detail) })
 	for i, name := range names {
 		declared := inventory.host(name)
-		statuses[i] = &Status{Name: name, Role: declared.Role, Address: declared.Address, Model: declared.Model, Architecture: declared.Architecture}
+		statuses[i] = &Status{Name: name, Role: declared.Role, Address: declared.Address, Architecture: declared.Architecture}
 		group.Go(func() {
 			run, end, err := s.Connect(ctx, inventory, name)
 			if err != nil {
@@ -166,9 +167,9 @@ func (s *Source) observe(ctx context.Context, names []string, detail bool) ([]re
 	group.Wait()
 	for i, status := range statuses {
 		status.evaluate(inventory, machines[i], failures[i], known)
-		if updates := status.Updates; detail && updates != nil {
+		if updates := status.Updates; detail && updates != nil && status.Role == EdgeRole {
 			group.Go(func() {
-				release, err := approved(ctx, inventory, inventory.host(status.Name).Image)
+				release, err := approved(ctx, inventory.Edge)
 				if err != nil {
 					updates.ApprovedError = err.Error()
 					return
@@ -189,7 +190,7 @@ func (s *Status) evaluate(inventory Inventory, facts facts, failure error, known
 	if facts != nil {
 		s.system(facts)
 		s.updates(inventory, facts)
-		if reason := facts.mismatch(inventory.host(s.Name)); reason != "" {
+		if reason := facts.mismatch(inventory.host(s.Name), inventory.Platform.OS.Version); reason != "" {
 			failure = errors.New(reason)
 		}
 	}
@@ -234,8 +235,11 @@ func (s *Status) system(facts facts) {
 	total, available := facts.memory()
 	size, used := facts.disk()
 	s.System = &System{
-		Kairos: facts.release("KAIROS_INIT_VERSION"), Kernel: facts["kernel"], UptimeSeconds: int64(facts.uptime() / time.Second),
+		OS: facts.release("PRETTY_NAME"), Snapshot: facts.snapshot(), Agent: facts.agent(), Kernel: facts["kernel"], UptimeSeconds: int64(facts.uptime() / time.Second),
 		MemoryBytes: total, MemoryAvailable: available, DiskBytes: size, DiskUsed: used, FailedUnits: strings.Fields(facts["failed"]),
+	}
+	if version := facts.release("KAIROS_INIT_VERSION"); version != "" {
+		s.System.OS = "Kairos " + version
 	}
 	if load := strings.Fields(facts["/proc/loadavg"]); len(load) > 2 {
 		s.System.Load = strings.Join(load[:3], " ")
@@ -244,10 +248,6 @@ func (s *Status) system(facts facts) {
 		if slot, ok := strings.CutSuffix(mode, "_mode"); ok {
 			s.System.Slot = slot
 		}
-	}
-	var build struct{ Version string }
-	if json.Unmarshal([]byte(facts["agent"]), &build) == nil {
-		s.System.Agent = build.Version
 	}
 }
 
@@ -265,21 +265,16 @@ func (s *Status) updates(inventory Inventory, facts facts) {
 		u.WantedWindow = inventory.Edge.Window.Start + " " + inventory.Edge.Window.Timezone
 		u.Timer = facts.has("active", "platform-edge-update.timer")
 	} else {
-		start := func(controlPlane, worker string) string {
-			if s.Role == ControlPlane {
-				return controlPlane
-			}
-			return worker
+		start := window.Worker
+		if s.Role == ControlPlane {
+			start = window.ControlPlane
 		}
-		var live hostupdate.Topology
-		if json.Unmarshal([]byte(facts[topologyPath]), &live) == nil {
-			u.Enabled = live.Updates.Enabled
-			u.Window = start(live.Updates.Window.ControlPlane, live.Updates.Window.Worker) + " " + live.Updates.Window.Timezone
-		}
-		u.WantedWindow = start(window.ControlPlane, window.Worker) + " " + window.Timezone
-		u.Timer = facts.has("active", "platform-server-update.timer")
+		u.Window = start + " " + window.Timezone
+		u.WantedWindow = u.Window
+		u.Enabled, u.Timer = facts.has("enabled", updateTimer), facts.has("active", updateTimer)
+		u.Restart = facts["restart"] != ""
 	}
-	if journal := facts.journal(s.Role); journal != nil {
+	if journal := facts.journal(); journal != nil {
 		u.Installed = &journal.Installed
 		if journal.Pending != nil {
 			u.Pending = &journal.Pending.Target
