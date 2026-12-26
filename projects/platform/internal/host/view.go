@@ -5,7 +5,6 @@ import (
 	"strings"
 	"time"
 
-	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
 )
 
@@ -22,9 +21,6 @@ func (s *Status) View() resource.View {
 	}
 	if u := s.Updates; u != nil {
 		window = resource.Text(u.Window)
-		if u.Window != u.WantedWindow {
-			window = window.As(resource.Attention)
-		}
 		view.Sections = append(view.Sections, s.updatesSection())
 	}
 	if s.Node != nil {
@@ -76,47 +72,10 @@ func (s *Status) systemSection() resource.Section {
 func (s *Status) updatesSection() resource.Section {
 	u := s.Updates
 	section := resource.Section{Title: "Updates"}
-	if s.Role != EdgeRole {
-		section.Add("window", resource.Text(u.Window))
-		section.Add("automatic", check(u.Enabled && u.Timer, "active", "timer inactive"))
-		if u.Restart {
-			section.Add("restart", resource.Text("required").As(resource.Attention))
-		}
-		return section
-	}
-	release := func(r *hostupdate.Release) resource.Value {
-		_, digest, _ := strings.Cut(r.Image, "@sha256:")
-		return resource.Textf("release %d · %.12s", r.Sequence, digest)
-	}
-	if u.Installed == nil {
-		section.Add("installed", resource.Text("no update journal").As(resource.Attention))
-	} else {
-		section.Add("installed", release(u.Installed))
-	}
-	switch {
-	case u.Approved != nil:
-		approved := release(u.Approved)
-		if u.Installed != nil && u.Installed.Sequence == u.Approved.Sequence {
-			approved = approved.As(resource.Good)
-		} else {
-			approved = approved.As(resource.Attention)
-		}
-		section.Add("approved", approved)
-	case u.ApprovedError != "":
-		section.Add("approved", resource.Text("unknown: "+u.ApprovedError).As(resource.Attention))
-	}
-	if u.Pending != nil {
-		section.Add("pending", release(u.Pending).As(resource.Attention))
-	}
 	section.Add("window", resource.Text(u.Window))
-	switch {
-	case !u.Enabled:
-		section.Add("automatic", resource.Text("disabled").As(resource.Attention))
-	default:
-		section.Add("automatic", check(u.Timer, "active", "timer inactive"))
-	}
-	if u.Window != u.WantedWindow {
-		section.Notes = append(section.Notes, resource.Textf("⚠ the inventory says %s, see `platformctl plan host %s`", u.WantedWindow, s.Name).As(resource.Attention))
+	section.Add("automatic", check(u.Enabled && u.Timer, "active", "timer inactive"))
+	if u.Restart {
+		section.Add("restart", resource.Text("required").As(resource.Attention))
 	}
 	return section
 }

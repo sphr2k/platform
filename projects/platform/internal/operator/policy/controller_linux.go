@@ -7,8 +7,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"regexp"
-	_ "time/tzdata"
 
 	"github.com/cosi-project/runtime/pkg/controller"
 	"github.com/cosi-project/runtime/pkg/safe"
@@ -22,14 +20,10 @@ import (
 
 	api "github.com/sphr2k/platform/projects/platform/api/v1alpha1"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
-	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/operator/resources"
 )
 
-const (
-	Images  = "imageguardpolicies"
-	Updates = "nodeupdatepolicies"
-)
+const Images = "imageguardpolicies"
 
 type Controller struct {
 	Kind   string
@@ -108,8 +102,6 @@ func transition(kind string, previous, next resources.PolicySpec, err error) res
 	return previous
 }
 
-var minor = regexp.MustCompile("^[1-9][0-9]*[.][0-9]+$")
-
 func compile(kind string, fields map[string]any) (any, error) {
 	decode := func(dst any) error {
 		return runtime.DefaultUnstructuredConverter.FromUnstructuredWithValidation(fields, dst, true)
@@ -121,17 +113,6 @@ func compile(kind string, fields map[string]any) (any, error) {
 			return nil, err
 		}
 		return imageguard.Compile(s.Policy())
-	case Updates:
-		var s api.NodeUpdatePolicySpec
-		if err := decode(&s); err != nil {
-			return nil, err
-		}
-		if s.MaxUnavailable != 1 || !minor.MatchString(string(s.Kairos)) || !minor.MatchString(string(s.Kubernetes)) {
-			return nil, errors.New("invalid update limits or versions")
-		}
-		w := s.MaintenanceWindow
-		window := inventory.Window{Timezone: w.Timezone, ControlPlane: string(w.ControlPlane), Worker: string(w.Worker)}
-		return s, window.Validate()
 	default:
 		return nil, errors.New("unknown policy")
 	}

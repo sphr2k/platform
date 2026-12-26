@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 
-	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 )
@@ -374,9 +373,4 @@ func (p *planner) edge(ctx context.Context) error {
 		}})
 	}
 	return nil
-}
-
-// approved finds the newest release that the edge may install.
-func approved(ctx context.Context, edge *Edge) (hostupdate.Release, error) {
-	return hostupdate.Latest(ctx, edge.Image, edge.OS.Version)
 }

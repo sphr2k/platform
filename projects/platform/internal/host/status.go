@@ -2,7 +2,6 @@ package host
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -10,7 +9,6 @@ import (
 	"time"
 
 	api "github.com/sphr2k/platform/projects/platform/api/v1alpha1"
-	"github.com/sphr2k/platform/projects/platform/internal/hostupdate"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
 	core "k8s.io/api/core/v1"
@@ -51,16 +49,12 @@ type System struct {
 	FailedUnits     []string `json:"failedUnits,omitempty"`
 }
 
+// Updates of a node. The edge has none.
 type Updates struct {
-	Enabled       bool                `json:"enabled"`
-	Timer         bool                `json:"timerActive"`
-	Restart       bool                `json:"restartRequired"`
-	Installed     *hostupdate.Release `json:"installed,omitempty"`
-	Pending       *hostupdate.Release `json:"pending,omitempty"`
-	Approved      *hostupdate.Release `json:"approved,omitempty"`
-	ApprovedError string              `json:"approvedError,omitempty"`
-	Window        string              `json:"window"`
-	WantedWindow  string              `json:"wantedWindow"`
+	Enabled bool   `json:"enabled"`
+	Timer   bool   `json:"timerActive"`
+	Restart bool   `json:"restartRequired"`
+	Window  string `json:"window"`
 }
 
 type NodeStatus struct {
@@ -167,18 +161,7 @@ func (s *Source) observe(ctx context.Context, names []string, detail bool) ([]re
 	group.Wait()
 	for i, status := range statuses {
 		status.evaluate(inventory, machines[i], failures[i], known)
-		if updates := status.Updates; detail && updates != nil && status.Role == EdgeRole {
-			group.Go(func() {
-				release, err := approved(ctx, inventory.Edge)
-				if err != nil {
-					updates.ApprovedError = err.Error()
-					return
-				}
-				updates.Approved = &release
-			})
-		}
 	}
-	group.Wait()
 	result := make([]resource.Object, len(statuses))
 	for i, status := range statuses {
 		result[i] = status
@@ -252,35 +235,18 @@ func (s *Status) system(facts facts) {
 }
 
 func (s *Status) updates(inventory Inventory, facts facts) {
-	window := inventory.Platform.Updates.Window
-	u := &Updates{}
 	if s.Role == EdgeRole {
-		var live struct {
-			Enabled          bool
-			Timezone, Window string
-		}
-		if json.Unmarshal([]byte(facts[edgeUpdate]), &live) == nil {
-			u.Enabled, u.Window = live.Enabled, live.Window+" "+live.Timezone
-		}
-		u.WantedWindow = inventory.Edge.Window.Start + " " + inventory.Edge.Window.Timezone
-		u.Timer = facts.has("active", "platform-edge-update.timer")
-	} else {
-		start := window.Worker
-		if s.Role == ControlPlane {
-			start = window.ControlPlane
-		}
-		u.Window = start + " " + window.Timezone
-		u.WantedWindow = u.Window
-		u.Enabled, u.Timer = facts.has("enabled", updateTimer), facts.has("active", updateTimer)
-		u.Restart = facts["restart"] != ""
+		return
 	}
-	if journal := facts.journal(); journal != nil {
-		u.Installed = &journal.Installed
-		if journal.Pending != nil {
-			u.Pending = &journal.Pending.Target
-		}
+	window := inventory.Platform.Updates.Window
+	start := window.Worker
+	if s.Role == ControlPlane {
+		start = window.ControlPlane
 	}
-	s.Updates = u
+	s.Updates = &Updates{
+		Enabled: facts.has("enabled", updateTimer), Timer: facts.has("active", updateTimer),
+		Restart: facts["restart"] != "", Window: start + " " + window.Timezone,
+	}
 }
 
 func (s *Status) node(node core.Node, known members) {

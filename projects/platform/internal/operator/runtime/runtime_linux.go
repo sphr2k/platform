@@ -40,15 +40,13 @@ func Run(ctx context.Context, client core.CoreV1Interface, policies dynamic.Inte
 	if err != nil {
 		return err
 	}
-	for _, kind := range []string{policy.Images, policy.Updates} {
-		if err := engine.RegisterController(&policy.Controller{Kind: kind, Client: policies}); err != nil {
-			return err
-		}
+	if err := engine.RegisterController(&policy.Controller{Kind: policy.Images, Client: policies}); err != nil {
+		return err
 	}
 	if err := engine.RegisterController(&policy.AuditSync{Node: name}); err != nil {
 		return err
 	}
-	if err := engine.RegisterController(&policy.Report{Node: name, Version: version, Client: policies, Observe: observe}); err != nil {
+	if err := engine.RegisterController(&policy.Report{Node: name, Client: policies, Observe: observe}); err != nil {
 		return err
 	}
 	apply := func(ctx context.Context, files []protocol.NodeConfigFile) ([]protocol.NodeConfigFailure, error) {

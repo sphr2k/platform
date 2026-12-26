@@ -58,11 +58,7 @@
       "required": ["os", "kubernetes", "updates"],
       "properties": {
         "os": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "leap"}}},
-        "kubernetes": {
-          "type": "object", "additionalProperties": false,
-          "required": ["distribution"],
-          "properties": {"distribution": {"const": "k3s"}}
-        },
+        "kubernetes": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "k3s"}}},
         "updates": {
           "type": "object", "additionalProperties": false,
           "required": ["enabled", "maintenanceWindow"],

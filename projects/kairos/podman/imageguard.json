@@ -1,9 +1,0 @@
-{
-  "version": "1.0.0",
-  "hook": {
-    "path": "/usr/lib/platform-agent",
-    "args": ["/usr/lib/platform-agent", "imageguard", "hook"]
-  },
-  "when": { "always": true },
-  "stages": ["createRuntime"]
-}

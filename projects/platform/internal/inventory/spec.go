@@ -45,7 +45,7 @@ var minor = regexp.MustCompile(`^[1-9][0-9]*\.[0-9]+$`)
 func (s Spec) Validate() error {
 	p, c := s.Platform, s.Cluster
 	bad := errors.New("invalid platform or cluster: expected one k3s cluster on openSUSE Leap with distinct maintenance windows")
-	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) {
+	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) || !minor.MatchString(p.Kubernetes.Version) {
 		return bad
 	}
 	return p.Updates.Window.Validate()
@@ -65,21 +65,4 @@ func (w Window) Validate() error {
 		return bad
 	}
 	return nil
-}
-func (w Window) Contains(now time.Time, server bool) bool {
-	z, e := time.LoadLocation(w.Timezone)
-	if e != nil {
-		return false
-	}
-	start := w.Worker
-	if server {
-		start = w.ControlPlane
-	}
-	tm, e := time.Parse("15:04", start)
-	if e != nil {
-		return false
-	}
-	local := now.In(z)
-	mins := (local.Hour()-tm.Hour())*60 + local.Minute() - tm.Minute()
-	return mins >= 0 && mins < 60
 }

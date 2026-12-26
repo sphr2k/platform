@@ -74,7 +74,7 @@ func install(ctx context.Context, id string) (bool, error) {
 	if err = errors.Join(err, f.Close()); err != nil {
 		return false, err
 	}
-	// The agent of the Kairos image does not know its image digest, so compare files.
+	// The agent does not know its image digest, so compare files.
 	running, err := runningHash()
 	if err != nil {
 		return false, err

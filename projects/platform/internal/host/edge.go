@@ -100,7 +100,8 @@ func (i Inventory) edgeFiles(root, bin string) ([]stage, []byte, error) {
 		return nil, nil, bad
 	}
 	rules := strings.ReplaceAll(string(data), "WORKER_IP", i.Gateway.Address)
-	update, err := json.Marshal(map[string]any{"name": e.Name, "model": e.Model, "architecture": e.Architecture, "image": e.Image, "kairosMinor": e.OS.Version, "timezone": e.Window.Timezone, "window": e.Window.Start, "enabled": e.Image != "" && i.Platform.Updates.Enabled, "wireguardInterface": "wg-ingress", "ingressService": "edge-ingress.service"})
+	// No Kairos image is built any more. The timer in the image of the edge stays quiet.
+	update, err := json.Marshal(map[string]any{"name": e.Name, "model": e.Model, "architecture": e.Architecture, "image": e.Image, "kairosMinor": e.OS.Version, "timezone": e.Window.Timezone, "window": e.Window.Start, "enabled": false, "wireguardInterface": "wg-ingress", "ingressService": "edge-ingress.service"})
 	if err != nil {
 		return nil, nil, err
 	}

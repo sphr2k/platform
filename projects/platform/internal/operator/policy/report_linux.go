@@ -3,7 +3,6 @@ package policy
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"github.com/cosi-project/runtime/pkg/controller"
@@ -20,10 +19,9 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
-// Report writes what this node observes into the status of both policies.
+// Report writes what this node observes into the status of the image policy.
 type Report struct {
 	Node    string
-	Version string
 	Client  dynamic.Interface
 	Observe func(context.Context) (protocol.Status, error)
 }
@@ -31,7 +29,6 @@ type Report struct {
 func (*Report) Name() string { return "StatusReport" }
 func (*Report) Inputs() []controller.Input {
 	return []controller.Input{
-		{Namespace: "operator", Type: resources.BootType, Kind: controller.InputWeak},
 		{Namespace: "operator", Type: resources.PolicyType, Kind: controller.InputWeak},
 	}
 }
@@ -47,13 +44,6 @@ func (c *Report) Run(ctx context.Context, rt controller.Runtime, log *zap.Logger
 		case <-tick.C:
 		case <-rt.EventCh():
 		}
-		boot, err := safe.ReaderGet[*resources.Boot](ctx, rt, resources.NewBoot(c.Node).Metadata())
-		if state.IsNotFoundError(err) {
-			continue
-		}
-		if err != nil {
-			return err
-		}
 		images, err := safe.ReaderGet[*resources.Policy](ctx, rt, resources.NewPolicy(Images).Metadata())
 		if state.IsNotFoundError(err) {
 			continue
@@ -62,27 +52,21 @@ func (c *Report) Run(ctx context.Context, rt controller.Runtime, log *zap.Logger
 			return err
 		}
 		// The next round repeats a failed report.
-		if err := c.report(ctx, *boot.TypedSpec(), images.TypedSpec().Problem); err != nil && ctx.Err() == nil {
+		if err := c.report(ctx, images.TypedSpec().Problem); err != nil && ctx.Err() == nil {
 			log.Warn("policy status not written", zap.Error(err))
 		}
 	}
 }
 
-func (c *Report) report(ctx context.Context, boot resources.BootSpec, problem string) error {
+func (c *Report) report(ctx context.Context, problem string) error {
 	host, err := c.Observe(ctx)
 	if err != nil {
 		problem = "agent unreachable: " + err.Error()
 	}
-	return errors.Join(
-		c.patch(ctx, Images, api.ImageGuardNode{
-			ObservedGeneration: host.Cached.Generation, Digest: host.Cached.Digest, Mode: host.Mode,
-			Connected: host.Connected, LastFailure: host.Failure, Problem: problem,
-		}),
-		c.patch(ctx, Updates, api.NodeObservation{
-			UID: boot.NodeUID, BootID: boot.BootID, KairosVersion: host.Kairos, K3sVersion: boot.K3sVersion,
-			AgentVersion: host.Version, OperatorVersion: c.Version,
-		}),
-	)
+	return c.patch(ctx, Images, api.ImageGuardNode{
+		ObservedGeneration: host.Cached.Generation, Digest: host.Cached.Digest, Mode: host.Mode,
+		Connected: host.Connected, LastFailure: host.Failure, Problem: problem,
+	})
 }
 
 // patch merges only this node's entry. The API server drops unchanged writes.

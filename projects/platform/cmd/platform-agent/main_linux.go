@@ -1,6 +1,5 @@
-// Command platform-agent runs on every managed host. It serves local Kairos
-// observations, verifies containers in the OCI hook, writes node configuration
-// and applies Kairos updates.
+// Command platform-agent runs on every managed host. It serves local
+// observations, verifies containers in the OCI hook and writes node configuration.
 package main
 
 import (
@@ -10,12 +9,12 @@ import (
 	"net"
 	"os"
 	"os/signal"
-	"slices"
 	"strings"
 	"sync/atomic"
 	"syscall"
 
 	"github.com/google/uuid"
+	"github.com/spf13/cobra"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nodeconfig"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nri"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/peer"
@@ -55,8 +54,8 @@ func main() {
 		}
 		return
 	}
-	if len(os.Args) > 1 && slices.Contains([]string{"server-update", "edge-update", "verify-update", "imageguard"}, os.Args[1]) {
-		root := updateCommands()
+	if len(os.Args) > 1 && os.Args[1] == "imageguard" {
+		root := &cobra.Command{Use: "platform-agent", SilenceUsage: true}
 		root.AddCommand(imageguardCommands())
 		if root.Execute() != nil {
 			os.Exit(1)
@@ -107,19 +106,7 @@ func main() {
 	configure := func(ctx context.Context, files []protocol.NodeConfigFile) ([]protocol.NodeConfigFailure, error) {
 		return nodeconfig.Run(ctx, nodeconfig.Request{Allowed: strings.Split(*allowed, ","), Files: files})
 	}
-	if err = rpc.Serve(ctx, l, peers.Identify, install, configure, protocol.Status{BootID: id, Version: version, Kairos: kairosVersion()}, k3s.PolicyPath(), connected.Load); err != nil {
+	if err = rpc.Serve(ctx, l, peers.Identify, install, configure, protocol.Status{BootID: id, Version: version}, k3s.PolicyPath(), connected.Load); err != nil {
 		log.Fatal(err)
 	}
-}
-
-// kairosVersion returns the Kairos release that built this host image. The other
-// version keys in the file belong to our own image.
-func kairosVersion() string {
-	data, _ := os.ReadFile("/etc/kairos-release")
-	for line := range strings.Lines(string(data)) {
-		if value, ok := strings.CutPrefix(line, "KAIROS_INIT_VERSION="); ok {
-			return strings.Trim(strings.TrimSpace(value), `"`)
-		}
-	}
-	return ""
 }
