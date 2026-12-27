@@ -33,8 +33,9 @@ func laboratory() Inventory {
 	var i Inventory
 	i.Cluster = &inventory.Cluster{API: "192.0.2.17"}
 	i.Platform = &inventory.Platform{
-		OS:      inventory.Distribution{Distribution: "leap", Version: "16.1"},
-		Updates: inventory.Updates{Enabled: true, Window: inventory.Window{Timezone: "Europe/Berlin", ControlPlane: "03:00", Worker: "04:00"}},
+		OS:         inventory.Distribution{Distribution: "leap", Version: "16.1"},
+		Kubernetes: inventory.Image{Distribution: "k3s", Version: "v1.35.1-k3s1"},
+		Updates:    inventory.Updates{Enabled: true, Window: inventory.Window{Timezone: "Europe/Berlin", ControlPlane: "03:00", Worker: "04:00"}},
 	}
 	i.Secrets.Providers = secretref.Providers{"test": {Type: "doppler", Project: "example", Config: "test"}}
 	worker := Node{Role: "agent", Architecture: "amd64", Address: "192.0.2.18", Network: StaticNetwork{MAC: "02:00:00:00:00:0a", Prefix: 24}}
@@ -55,8 +56,7 @@ func checkout(t *testing.T) string {
 	root := t.TempDir()
 	write(t, root, "cluster/platform/15-platform-operator/30-imageguard.yaml", "apiVersion: platform.sphr2k.io/v1alpha1\nkind: ImageGuardPolicy\nmetadata: {name: default}\nspec: {mode: enforce}\n")
 	pin := "@sha256:" + strings.Repeat("a", 64) + "\n"
-	write(t, root, agentProgram.manifest, "  - image: "+agentProgram.repository+":v1.2.3"+pin)
-	write(t, root, k3sProgram.manifest, "  image: "+k3sProgram.repository+":v1.35.1-k3s1"+pin)
+	write(t, root, agentManifest, "  - image: "+agentProgram.repository+":v1.2.3"+pin)
 	const hosts = "infrastructure/hosts/"
 	write(t, root, hosts+"node/files"+seedPath, "{{ imageguard.snapshot }}\n")
 	write(t, root, hosts+"node/packages", "k3s-selinux\n")
@@ -151,6 +151,45 @@ func TestMissingPackagesHoldK3sBack(t *testing.T) {
 	want := []string{"create " + agentProgram.path, "create " + k3sProgram.path, "stop firewalld.service", "stop rebootmgr.service", "start " + clockWait, "start " + updateTimer, "start platform-agent.service", "create packages"}
 	if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
 		t.Fatal(got)
+	}
+}
+
+func TestServerStartsItsDatastoreFirst(t *testing.T) {
+	inv, root := laboratory(), checkout(t)
+	inv.Platform.Datastore = &inventory.Datastore{Image: inventory.Image{Distribution: "t4", Version: "1.8.2"}}
+	d := inv.Platform.Datastore
+	d.S3.Endpoint, d.S3.Bucket = "https://s3.example.org", "state"
+	d.S3.AccessKeyID, d.S3.SecretAccessKey = reference("ID"), reference("SECRET")
+	const unit, environment = "/etc/systemd/system/" + datastoreUnit, "/etc/t4/environment"
+	write(t, root, "infrastructure/hosts/control-plane/files"+unit, "ExecStart=t4 run --s3-endpoint {{ datastore.endpoint }} --s3-bucket {{ datastore.bucket }}\n")
+	write(t, root, "infrastructure/hosts/control-plane/files"+environment, "ID={{ datastore.accessKeyID }}\nKEY={{ datastore.secretAccessKey }}\n")
+	facts := workerFacts()
+	facts[marker], facts["machine"] = "central", "aarch64"
+	machine := &fake{t: t, facts: facts, secrets: []string{"hidden"}, files: map[string][]byte{}, answers: map[string]string{"systemctl show": ""}}
+	values := map[string]string{"ID": "id", "SECRET": "hidden"}
+	got := targets(machine.plan(inv, root, "central", values))
+	for _, want := range []string{"create " + unit, "create private file environment", "create " + t4Program.path} {
+		if !slices.Contains(got, want) {
+			t.Fatal("missing", want, got)
+		}
+	}
+	if !slices.Equal(got[len(got)-2:], []string{"start " + datastoreUnit, "start k3s.service"}) {
+		t.Fatal(got)
+	}
+
+	// The cluster replaces the program later. A running service keeps its flags.
+	facts["programs"] += "\n" + t4Program.path
+	facts["active"], facts["enabled"] = datastoreUnit, datastoreUnit
+	machine.files[unit] = []byte("old\n")
+	plan := machine.plan(inv, root, "central", values)
+	if slices.Contains(targets(plan), "create "+t4Program.path) || !slices.ContainsFunc(plan.Risks, func(risk string) bool { return strings.HasPrefix(risk, datastoreUnit) }) {
+		t.Fatal(targets(plan), plan.Risks)
+	}
+
+	// A worker knows nothing of the datastore.
+	write(t, root, "infrastructure/hosts/worker/files/etc/leak", "{{ datastore.secretAccessKey }}\n")
+	if _, err := inv.files(root, "east", func(key string) (string, bool) { return "x", true }); err == nil {
+		t.Fatal("a worker received the credentials of the datastore")
 	}
 }
 

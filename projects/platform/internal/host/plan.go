@@ -8,6 +8,7 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 )
@@ -61,14 +62,14 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 		}
 		services = append(services, forwarding)
 	} else {
-		service, err := p.node(ctx, declared, facts, files)
+		members, err := p.node(ctx, declared, facts, files)
 		if err != nil {
 			return err
 		}
 		services = append(services, "platform-agent.service")
 		// k3s needs the SELinux rules of its package before it creates any file.
 		if len(missing) == 0 {
-			services = append(services, service)
+			services = append(services, members...)
 		}
 	}
 	p.units(facts, services)
@@ -87,13 +88,13 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 	return nil
 }
 
-// node plans what only a member of the cluster has. It returns the service of k3s.
-func (p *planner) node(ctx context.Context, declared Declared, facts facts, files []file) (string, error) {
+// node plans what only a member of the cluster has. It returns the services of k3s in starting order.
+func (p *planner) node(ctx context.Context, declared Declared, facts facts, files []file) ([]string, error) {
 	node := p.inventory.Hosts.Nodes[declared.Name]
 	if group := node.LVM; group != nil {
 		present, err := group.present(ctx, p.run)
 		if err != nil {
-			return "", err
+			return nil, err
 		}
 		if !present {
 			p.plan.Change(resource.Change{Target: "volume group " + group.Name, Action: resource.Create, Details: []string{group.device()}},
@@ -107,16 +108,26 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts, file
 	running := facts.has("active", service)
 	invocation, pending, err := p.invocation(ctx, service)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	restart, err := p.files(ctx, files, service, running, invocation)
 	if err != nil {
-		return "", err
+		return nil, err
 	}
 	if running && (restart || invocation != "" && pending == invocation) {
 		p.plan.Risks = append(p.plan.Risks, service+" keeps its old flags until it is restarted")
 	}
-	return service, p.programs(declared, facts)
+	services := []string{service}
+	if p.inventory.usesDatastore(declared.Name) {
+		services = []string{datastoreUnit, service}
+		changed := func(c resource.Change) bool {
+			return c.Target == "/etc/systemd/system/"+datastoreUnit && c.Action == resource.Update
+		}
+		if facts.has("active", datastoreUnit) && slices.ContainsFunc(p.plan.Changes, changed) {
+			p.plan.Risks = append(p.plan.Risks, datastoreUnit+" keeps its old flags until it is restarted")
+		}
+	}
+	return services, p.programs(declared, facts)
 }
 
 // units plans the services that have to run and those that must not.
@@ -238,7 +249,7 @@ func activation(path string) (command, note string) {
 
 // programs plans the binaries that do not come from packages.
 func (p *planner) programs(declared Declared, facts facts) error {
-	agent, err := agentProgram.release(p.root)
+	agent, err := agentRelease(p.root)
 	if err != nil {
 		return err
 	}
@@ -249,14 +260,16 @@ func (p *planner) programs(declared Declared, facts facts) error {
 		}
 		p.program(change, declared, agentProgram, agent, "systemctl try-restart platform-agent.service")
 	}
-	if facts.has("programs", k3sProgram.path) {
-		return nil
+	first := func(b binary, image inventory.Image, activate string) {
+		if !facts.has("programs", b.path) {
+			r := b.pinned(image)
+			p.program(resource.Change{Target: b.path, Action: resource.Create, Details: []string{r.String()}}, declared, b, r, activate)
+		}
 	}
-	k3s, err := k3sProgram.release(p.root)
-	if err != nil {
-		return err
+	if p.inventory.usesDatastore(declared.Name) {
+		first(t4Program, p.inventory.Platform.Datastore.Image, "")
 	}
-	p.program(resource.Change{Target: k3sProgram.path, Action: resource.Create, Details: []string{k3s.String()}}, declared, k3sProgram, k3s, "ln -sf k3s /usr/local/bin/kubectl")
+	first(k3sProgram, p.inventory.Platform.Kubernetes, "ln -sf k3s /usr/local/bin/kubectl")
 	return nil
 }
 

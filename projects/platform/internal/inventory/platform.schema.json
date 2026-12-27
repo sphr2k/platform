@@ -47,7 +47,42 @@
       "required": ["os", "kubernetes", "updates"],
       "properties": {
         "os": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "leap"}}},
-        "kubernetes": {"$ref": "#/$defs/release", "properties": {"distribution": {"const": "k3s"}}},
+        "kubernetes": {
+          "type": "object", "additionalProperties": false,
+          "required": ["distribution", "version", "digest"],
+          "properties": {
+            "distribution": {"const": "k3s"},
+            "version": {"type": "string", "pattern": "^v[1-9][0-9]*[.][0-9]+[.][0-9]+-k3s[0-9]+$"},
+            "digest": {"$ref": "#/$defs/digest"}
+          }
+        },
+        "datastore": {
+          "type": "object", "additionalProperties": false,
+          "required": ["distribution", "version", "digest", "s3", "peer"],
+          "properties": {
+            "distribution": {"const": "t4"},
+            "version": {"type": "string", "pattern": "^[0-9]+[.][0-9]+[.][0-9]+$"},
+            "digest": {"$ref": "#/$defs/digest"},
+            "s3": {
+              "type": "object", "additionalProperties": false,
+              "required": ["endpoint", "bucket", "accessKeyID", "secretAccessKey"],
+              "properties": {
+                "endpoint": {"type": "string", "pattern": "^https://[^/@ ]+$"},
+                "bucket": {"type": "string", "pattern": "^[a-z0-9][a-z0-9.-]{1,61}[a-z0-9]$"},
+                "accessKeyID": {"$ref": "#/$defs/secret"},
+                "secretAccessKey": {"$ref": "#/$defs/secret"}
+              }
+            },
+            "peer": {
+              "type": "object", "additionalProperties": false,
+              "required": ["certificate", "privateKey"],
+              "properties": {
+                "certificate": {"$ref": "#/$defs/secret"},
+                "privateKey": {"$ref": "#/$defs/secret"}
+              }
+            }
+          }
+        },
         "updates": {
           "type": "object", "additionalProperties": false,
           "required": ["enabled", "maintenanceWindow"],
@@ -134,6 +169,7 @@
   },
   "$defs": {
     "text": {"type": "string", "minLength": 1},
+    "digest": {"type": "string", "pattern": "^sha256:[a-f0-9]{64}$"},
     "time": {"type": "string", "pattern": "^([01][0-9]|2[0-3]):[0-5][0-9]$"},
     "release": {
       "type": "object", "additionalProperties": false,

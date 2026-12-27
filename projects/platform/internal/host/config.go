@@ -139,6 +139,13 @@ func (i Inventory) validate() error {
 			return bad
 		}
 	}
+	if d := i.Platform.Datastore; d != nil {
+		for _, r := range []secretref.Value{d.S3.AccessKeyID, d.S3.SecretAccessKey, d.Peer.Certificate, d.Peer.PrivateKey} {
+			if err := i.Secrets.Providers.Check(r); err != nil {
+				return err
+			}
+		}
+	}
 	s := i.Hosts.Defaults.SSH
 	if !label.MatchString(s.User) || s.Port < 1 || s.Port > 65535 || len(s.AuthorizedKeys) == 0 {
 		return bad
