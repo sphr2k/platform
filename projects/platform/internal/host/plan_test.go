@@ -193,6 +193,33 @@ func TestServerStartsItsDatastoreFirst(t *testing.T) {
 	}
 }
 
+func TestWorkerBecomesServer(t *testing.T) {
+	inv, root := laboratory(), checkout(t)
+	inv.Platform.Datastore = &inventory.Datastore{Image: inventory.Image{Distribution: "t4", Version: "1.8.2"}}
+	east := inv.Hosts.Nodes["east"]
+	east.Server, east.K3s.ServerToken = true, reference("SERVER")
+	inv.Hosts.Nodes["east"] = east
+	const serverToken = "/var/lib/rancher/k3s/server-token"
+	write(t, root, "infrastructure/hosts/server/files"+serverToken, "{{ k3s.serverToken }}\n")
+	write(t, root, "infrastructure/hosts/agent/files/etc/other", "not for a server\n")
+	facts := workerFacts()
+	facts["active"], facts["enabled"] = "k3s-agent.service", "k3s-agent.service"
+	machine := &fake{t: t, facts: facts, files: map[string][]byte{}, answers: map[string]string{"systemctl show": ""}}
+	plan := machine.plan(inv, root, "east", map[string]string{"JOIN": "password", "SERVER": "hidden"})
+	got := targets(plan)
+	want := []string{"create " + t4Program.path, "stop k3s-agent.service", "start " + clockWait, "start " + updateTimer, "start platform-agent.service", "start " + datastoreUnit, "start k3s.service"}
+	if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
+		t.Fatal(got)
+	}
+	if !slices.Contains(got, "create private file server-token") || slices.Contains(got, "create /etc/other") {
+		t.Fatal(got)
+	}
+	// It still counts as a worker for the placement of pods.
+	if labels := inv.placement("east"); labels[roleLabel] != "worker" {
+		t.Fatal(labels)
+	}
+}
+
 func TestPlanRefusesTheWrongMachine(t *testing.T) {
 	inventory := laboratory()
 	for heading, text := range map[string]string{marker: "west", "machine": "aarch64", "/etc/os-release": "ID=debian"} {

@@ -44,7 +44,11 @@ const connections = "/etc/NetworkManager/system-connections/"
 func (i Inventory) directories(root, id string) []string {
 	names := []string{"common", EdgeRole}
 	if role := i.host(id).Role; role != EdgeRole {
-		names = []string{"common", "node", role, id}
+		service := "agent"
+		if i.Hosts.Nodes[id].server() {
+			service = "server"
+		}
+		names = []string{"common", "node", service, role, id}
 	}
 	var result []string
 	for _, name := range names {
@@ -207,13 +211,13 @@ func (i Inventory) secrets(id string) map[string]credential {
 	}
 	n := i.Hosts.Nodes[id]
 	result := map[string]credential{}
-	if n.Role == "server" {
+	if n.server() {
 		result["k3s.agentToken"] = credential{n.K3s.AgentToken, safeToken.MatchString}
 		result["k3s.serverToken"] = credential{n.K3s.ServerToken, safeToken.MatchString}
 		result["k3s.oidcIssuer"] = credential{n.K3s.Issuer, validIssuer}
 		result["k3s.oidcClientID"] = credential{n.K3s.Client, safeToken.MatchString}
 	} else {
-		// The token of a worker carries the checksum of the cluster CA.
+		// The token of an agent carries the checksum of the cluster CA.
 		result["k3s.agentToken"] = credential{n.K3s.AgentToken, secure.MatchString}
 	}
 	if i.usesDatastore(id) {
@@ -231,7 +235,7 @@ func (i Inventory) secrets(id string) map[string]credential {
 
 // usesDatastore is true for a server whose k3s keeps its state in T4.
 func (i Inventory) usesDatastore(id string) bool {
-	return i.Platform.Datastore != nil && i.Hosts.Nodes[id].Role == "server"
+	return i.Platform.Datastore != nil && i.Hosts.Nodes[id].server()
 }
 
 func validCertificate(text string) bool {

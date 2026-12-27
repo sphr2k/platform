@@ -70,6 +70,32 @@ hosts:
 			t.Fatal("invalid inventory passed schema or provider checks")
 		}
 	}
+	second := text + `  xps:
+    role: worker
+    server: true
+    architecture: amd64
+    address: 192.168.10.2
+    network: {mac: "02:00:00:00:00:02", prefix: 24, gateway: 192.168.10.254, dns: 192.168.10.254}
+    k3s:
+      agentToken: {secretRef: {provider: lab, key: JOIN}}
+      serverToken: {secretRef: {provider: lab, key: TOKEN}}
+      oidcIssuer: {secretRef: {provider: lab, key: ISSUER}}
+      oidcClientID: {secretRef: {provider: lab, key: CLIENT}}
+`
+	if i, err := load(second); err != nil || !i.Hosts.Nodes["xps"].server() || i.host("xps").Role != Worker {
+		t.Fatal("a worker can be a server too", err)
+	}
+	datastore := second[strings.Index(second, "  datastore:"):strings.Index(second, "  updates:")]
+	for _, invalid := range []string{
+		strings.Replace(second, datastore, "", 1),
+		strings.Replace(second, "    server: true\n", "", 1),
+		strings.Replace(second, "role: control-plane", "role: control-plane\n    server: true", 1),
+		strings.Replace(second, "role: worker\n    server: true", "role: control-plane", 1),
+	} {
+		if _, err := load(invalid); err == nil {
+			t.Fatal("accepted an invalid second server")
+		}
+	}
 	for _, value := range []string{"192.168.11.1", "192.168.10.1", "192.168.10.255", "invalid"} {
 		if _, err := load(strings.Replace(text, "192.168.10.254", value, 1)); err == nil {
 			t.Fatal(value)

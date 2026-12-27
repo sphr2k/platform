@@ -53,7 +53,9 @@ type Node struct {
 	LVM                         *VolumeGroup `yaml:"lvm,omitempty"`
 	Network                     StaticNetwork
 	Address, Architecture, Role string
-	K3s                         struct {
+	// Server makes a worker a server of k3s as well. It keeps its role and runs pods.
+	Server bool
+	K3s    struct {
 		ServerToken secretref.Value `yaml:"serverToken,omitempty"`
 		AgentToken  secretref.Value `yaml:"agentToken,omitempty"`
 		Issuer      secretref.Value `yaml:"oidcIssuer,omitempty"`
@@ -84,10 +86,13 @@ type Inventory struct {
 	Other       map[string]any `yaml:",inline"`
 }
 
+// server is true for every node that runs the API.
+func (n Node) server() bool { return n.Role == "server" || n.Server }
+
 var label = regexp.MustCompile("^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 
 // Directories below infrastructure/hosts that are not hosts.
-var reserved = []string{"common", "node", "control-plane", "worker", EdgeRole}
+var reserved = []string{"common", "node", "server", "agent", "control-plane", "worker", EdgeRole}
 
 var bad = errors.New("invalid host inventory")
 
@@ -170,14 +175,21 @@ func (i Inventory) validate() error {
 		}
 		seen[mac] = true
 		refs := []secretref.Value{n.K3s.AgentToken}
-		switch n.Role {
-		case "server":
-			servers++
-			if n.Address != i.Cluster.API || n.K3s.AgentToken == n.K3s.ServerToken {
+		switch {
+		case n.server():
+			if n.K3s.AgentToken == n.K3s.ServerToken {
 				return bad
 			}
+			if n.Role == "server" {
+				servers++
+				if n.Address != i.Cluster.API {
+					return bad
+				}
+			} else if i.Platform.Datastore == nil {
+				return fmt.Errorf("%w: %s needs platform.datastore, because SQLite serves one server only", bad, id)
+			}
 			refs = []secretref.Value{n.K3s.ServerToken, n.K3s.AgentToken, n.K3s.Issuer, n.K3s.Client}
-		case "agent":
+		case n.Role == "agent":
 			if n.K3s.ServerToken != (secretref.Value{}) || n.K3s.Issuer != (secretref.Value{}) || n.K3s.Client != (secretref.Value{}) {
 				return bad
 			}
