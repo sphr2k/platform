@@ -33,7 +33,7 @@ type Info struct {
 	Single bool
 	// Columns head the summary of an object. Wide ones follow the others.
 	Columns, Wide []string
-	// Artifact is what the kind exports.
+	// Artifact is what the kind exports. Without one it has no export.
 	Artifact, ArtifactShort string
 	PlanFlags, ExportFlags  func(*pflag.FlagSet)
 }

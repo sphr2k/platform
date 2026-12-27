@@ -69,8 +69,9 @@ type Inventory struct {
 		Key     secretref.Value `yaml:"wireguardPrivateKey"`
 		Public  string          `yaml:"publicIPv4"`
 	}
-	Edge *Edge
-	Auth struct {
+	Edge   *Edge
+	Router *inventory.Router
+	Auth   struct {
 		KubernetesAPI struct {
 			Issuer   string
 			ClientID string `yaml:"clientID"`
@@ -184,6 +185,11 @@ func (i Inventory) validate() error {
 	}
 	if i.hasEdge() {
 		if err := i.validateEdge(); err != nil {
+			return err
+		}
+	}
+	if i.Router != nil {
+		if err := i.Router.Validate(i.Secrets.Providers); err != nil {
 			return err
 		}
 	}
