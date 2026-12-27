@@ -105,9 +105,9 @@ func (s *Status) read(ctx context.Context, inventory host.Inventory, api access)
 		return err
 	}
 	for _, node := range nodes.Items {
-		entry := Node{Name: node.Name, Role: host.Worker, Version: node.Status.NodeInfo.KubeletVersion, Runtime: node.Status.NodeInfo.ContainerRuntimeVersion}
+		entry := Node{Name: node.Name, Role: host.Agent, Version: node.Status.NodeInfo.KubeletVersion, Runtime: node.Status.NodeInfo.ContainerRuntimeVersion}
 		if _, ok := node.Labels["node-role.kubernetes.io/control-plane"]; ok {
-			entry.Role = host.ControlPlane
+			entry.Role = host.Server
 		}
 		for _, condition := range node.Status.Conditions {
 			if condition.Type == core.NodeReady {

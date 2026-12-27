@@ -92,7 +92,7 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 
 // k3sServices returns the service of this node and the one that must not run next to it.
 func k3sServices(n Node) (service, other string) {
-	if n.server() {
+	if n.Role == Server {
 		return "k3s.service", "k3s-agent.service"
 	}
 	return "k3s-agent.service", "k3s.service"
@@ -276,7 +276,7 @@ func (p *planner) programs(declared Declared, facts facts) error {
 	if p.inventory.usesDatastore(declared.Name) {
 		first(t4Program, p.inventory.Platform.Datastore.Image, "")
 	}
-	first(k3sProgram, p.inventory.Platform.Kubernetes, "ln -sf k3s /usr/local/bin/kubectl")
+	first(k3sProgram, p.inventory.Platform.Kubernetes.Image, "ln -sf k3s /usr/local/bin/kubectl")
 	return nil
 }
 

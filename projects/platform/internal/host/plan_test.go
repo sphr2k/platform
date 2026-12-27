@@ -34,13 +34,13 @@ func laboratory() Inventory {
 	i.Cluster = &inventory.Cluster{API: "192.0.2.17"}
 	i.Platform = &inventory.Platform{
 		OS:         inventory.Distribution{Distribution: "leap", Version: "16.1"},
-		Kubernetes: inventory.Image{Distribution: "k3s", Version: "v1.35.1-k3s1"},
-		Updates:    inventory.Updates{Enabled: true, Window: inventory.Window{Timezone: "Europe/Berlin", ControlPlane: "03:00", Worker: "04:00"}},
+		Kubernetes: inventory.Kubernetes{Image: inventory.Image{Distribution: "k3s", Version: "v1.35.1-k3s1"}},
+		Updates:    inventory.Updates{Enabled: true, Window: inventory.Window{Timezone: "Europe/Berlin", Nodes: "04:00"}},
 	}
 	i.Secrets.Providers = secretref.Providers{"test": {Type: "doppler", Project: "example", Config: "test"}}
-	worker := Node{Role: "agent", Architecture: "amd64", Address: "192.0.2.18", Network: StaticNetwork{MAC: "02:00:00:00:00:0a", Prefix: 24}}
-	worker.K3s.AgentToken = reference("JOIN")
-	i.Hosts.Nodes = map[string]Node{"central": {Role: "server", Architecture: "arm64"}, "east": worker}
+	worker := Node{Role: Agent, Architecture: "amd64", Address: "192.0.2.18", Network: StaticNetwork{MAC: "02:00:00:00:00:0a", Prefix: 24}}
+	worker.JoinToken = reference("JOIN")
+	i.Hosts.Nodes = map[string]Node{"central": {Role: Server, Architecture: "arm64"}, "east": worker}
 	return i
 }
 
@@ -60,9 +60,9 @@ func checkout(t *testing.T) string {
 	const hosts = "infrastructure/hosts/"
 	write(t, root, hosts+"node/files"+seedPath, "{{ imageguard.snapshot }}\n")
 	write(t, root, hosts+"node/packages", "k3s-selinux\n")
-	write(t, root, hosts+"worker/files"+tokenPath, "{{ k3s.agentToken }}\n")
-	write(t, root, hosts+"worker/files"+k3sConfig, "server: https://{{ cluster.apiServerHost }}:6443\nnode-label: {{ host.labels }}\n")
-	write(t, root, hosts+"control-plane/files/etc/other", "not for a worker\n")
+	write(t, root, hosts+"agent/files"+tokenPath, "{{ k3s.agentToken }}\n")
+	write(t, root, hosts+"agent/files"+k3sConfig, "server: https://{{ cluster.apiServerHost }}:6443\nnode-label: {{ host.labels }}\n")
+	write(t, root, hosts+"server/files/etc/other", "not for an agent\n")
 	write(t, root, hosts+"east/files"+lanPath, "mac-address={{ host.mac }}\naddress1={{ host.address }}/{{ host.prefix }}\n")
 	return root
 }
@@ -161,8 +161,8 @@ func TestServerStartsItsDatastoreFirst(t *testing.T) {
 	d.S3.Endpoint, d.S3.Bucket = "https://s3.example.org", "state"
 	d.S3.AccessKeyID, d.S3.SecretAccessKey = reference("ID"), reference("SECRET")
 	const unit, environment = "/etc/systemd/system/" + datastoreUnit, "/etc/t4/environment"
-	write(t, root, "infrastructure/hosts/control-plane/files"+unit, "ExecStart=t4 run --s3-endpoint {{ datastore.endpoint }} --s3-bucket {{ datastore.bucket }}\n")
-	write(t, root, "infrastructure/hosts/control-plane/files"+environment, "ID={{ datastore.accessKeyID }}\nKEY={{ datastore.secretAccessKey }}\n")
+	write(t, root, "infrastructure/hosts/server/files"+unit, "ExecStart=t4 run --s3-endpoint {{ datastore.endpoint }} --s3-bucket {{ datastore.bucket }}\n")
+	write(t, root, "infrastructure/hosts/server/files"+environment, "ID={{ datastore.accessKeyID }}\nKEY={{ datastore.secretAccessKey }}\n")
 	facts := workerFacts()
 	facts[marker], facts["machine"] = "central", "aarch64"
 	machine := &fake{t: t, facts: facts, secrets: []string{"hidden"}, files: map[string][]byte{}, answers: map[string]string{"systemctl show": ""}}
@@ -186,37 +186,47 @@ func TestServerStartsItsDatastoreFirst(t *testing.T) {
 		t.Fatal(targets(plan), plan.Risks)
 	}
 
-	// A worker knows nothing of the datastore.
-	write(t, root, "infrastructure/hosts/worker/files/etc/leak", "{{ datastore.secretAccessKey }}\n")
+	// An agent knows nothing of the datastore.
+	write(t, root, "infrastructure/hosts/agent/files/etc/leak", "{{ datastore.secretAccessKey }}\n")
 	if _, err := inv.files(root, "east", func(key string) (string, bool) { return "x", true }); err == nil {
-		t.Fatal("a worker received the credentials of the datastore")
+		t.Fatal("an agent received the credentials of the datastore")
 	}
 }
 
-func TestWorkerBecomesServer(t *testing.T) {
+func TestAgentBecomesServer(t *testing.T) {
 	inv, root := laboratory(), checkout(t)
 	inv.Platform.Datastore = &inventory.Datastore{Image: inventory.Image{Distribution: "t4", Version: "1.8.2"}}
 	east := inv.Hosts.Nodes["east"]
-	east.Server, east.K3s.ServerToken = true, reference("SERVER")
+	east.Role, east.JoinToken = Server, secretref.Value{}
 	inv.Hosts.Nodes["east"] = east
+	inv.Platform.Kubernetes.AgentToken, inv.Platform.Kubernetes.ServerToken = reference("PASSWORD"), reference("SERVER")
+	write(t, root, "infrastructure/hosts/server/files/etc/taints", "{{ host.taints }}\n")
+	write(t, root, "infrastructure/hosts/server/files"+tokenPath, "{{ k3s.agentToken }}\n")
 	const serverToken = "/var/lib/rancher/k3s/server-token"
 	write(t, root, "infrastructure/hosts/server/files"+serverToken, "{{ k3s.serverToken }}\n")
-	write(t, root, "infrastructure/hosts/agent/files/etc/other", "not for a server\n")
+	write(t, root, "infrastructure/hosts/agent/files/etc/agent", "not for a server\n")
 	facts := workerFacts()
 	facts["active"], facts["enabled"] = "k3s-agent.service", "k3s-agent.service"
 	machine := &fake{t: t, facts: facts, files: map[string][]byte{}, answers: map[string]string{"systemctl show": ""}}
-	plan := machine.plan(inv, root, "east", map[string]string{"JOIN": "password", "SERVER": "hidden"})
+	plan := machine.plan(inv, root, "east", map[string]string{"PASSWORD": "password", "SERVER": "hidden"})
 	got := targets(plan)
 	want := []string{"create " + t4Program.path, "stop k3s-agent.service", "start " + clockWait, "start " + updateTimer, "start platform-agent.service", "start " + datastoreUnit, "start k3s.service"}
 	if len(got) < len(want) || !slices.Equal(got[len(got)-len(want):], want) {
 		t.Fatal(got)
 	}
-	if !slices.Contains(got, "create private file server-token") || slices.Contains(got, "create /etc/other") {
+	if !slices.Contains(got, "create private file server-token") || slices.Contains(got, "create /etc/agent") {
 		t.Fatal(got)
 	}
-	// It still counts as a worker for the placement of pods.
-	if labels := inv.placement("east"); labels[roleLabel] != "worker" {
-		t.Fatal(labels)
+	// Without a taint it still runs ordinary pods.
+	east.Taints = []string{"node-role.kubernetes.io/control-plane:NoSchedule"}
+	free := inv.placement("east")[roleLabel]
+	inv.Hosts.Nodes["east"] = east
+	files, err := inv.files(root, "east", func(string) (string, bool) { return "x", true })
+	if err != nil || free != "worker" || inv.placement("east")[roleLabel] != "control-plane" {
+		t.Fatal(free, err)
+	}
+	if i := slices.IndexFunc(files, func(f file) bool { return f.path == "/etc/taints" }); i < 0 || string(files[i].data) != "[\"node-role.kubernetes.io/control-plane:NoSchedule\"]\n" {
+		t.Fatal("wrong taints")
 	}
 }
 
