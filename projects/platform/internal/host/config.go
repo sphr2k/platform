@@ -187,7 +187,8 @@ func (i Inventory) validate() error {
 			return err
 		}
 	}
-	if !reachable {
+	// Several servers may share an address that moves between them. No other node has it.
+	if shared := servers > 1 && !seen[i.Cluster.API]; !reachable && !shared {
 		return fmt.Errorf("%w: no server has the address %s", bad, i.Cluster.API)
 	}
 	if servers > 1 && i.Platform.Datastore == nil {
