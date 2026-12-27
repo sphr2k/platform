@@ -59,10 +59,11 @@ func (k *kind) observe(ctx context.Context, status *Status) error {
 	if err != nil {
 		return err
 	}
-	run, err := k.connect(inventory)
+	run, end, err := k.connect(ctx, inventory)
 	if err != nil {
 		return err
 	}
+	defer end()
 	current, err := read(ctx, run)
 	if err != nil {
 		return err

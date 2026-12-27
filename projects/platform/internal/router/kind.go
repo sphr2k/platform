@@ -16,6 +16,7 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
+	"github.com/sphr2k/platform/projects/platform/internal/ssh"
 )
 
 type kind struct{ source *host.Source }
@@ -51,20 +52,23 @@ func (k *kind) Export(context.Context, []string, string) ([]string, error) {
 	return nil, errors.New("the router has no artifact")
 }
 
-func (k *kind) connect(inventory host.Inventory) (run, error) {
+func (k *kind) connect(ctx context.Context, inventory host.Inventory) (run, func() error, error) {
 	password, err := inventory.Secrets.Providers.Resolve(inventory.Router.Password, os.LookupEnv)
 	if err != nil {
-		return nil, fmt.Errorf("%w: run the command through `fnox exec -- platformctl …`", err)
+		return nil, nil, fmt.Errorf("%w: run the command through `fnox exec -- platformctl …`", err)
 	}
 	known, err := k.source.KnownHostsFile()
 	if err != nil {
-		return nil, err
+		return nil, nil, err
 	}
-	connection, err := newConnection(inventory.Router.Address, inventory.Router.User, string(password), known)
+	session, err := ssh.OpenLCOS(ctx, ssh.Target{
+		Address: inventory.Router.Address, Port: 22, User: inventory.Router.User, KnownHosts: known,
+	}, string(password))
 	if err != nil {
-		return nil, err
+		return nil, nil, fmt.Errorf("no SSH connection to the router: %w", err)
 	}
-	return connection.run, nil
+	return func(ctx context.Context, command string) (string, error) { return session.Run(ctx, command, nil) },
+		func() error { session.Close(); return nil }, nil
 }
 
 // read collects the tables that platformctl manages.
@@ -86,11 +90,12 @@ func (k *kind) Plan(ctx context.Context, _ []string) ([]*resource.Plan, error) {
 		return nil, err
 	}
 	plan := &resource.Plan{Name: "router", Context: []resource.Field{{Name: "address", Value: resource.Text(inventory.Router.Address)}}}
-	run, err := k.connect(inventory)
+	run, end, err := k.connect(ctx, inventory)
 	if err != nil {
 		plan.Blocked = err.Error()
 		return []*resource.Plan{plan}, nil
 	}
+	plan.Close = end
 	current, err := read(ctx, run)
 	if err == nil {
 		err = compare(*inventory.Router, inventory.Secrets.Providers, os.LookupEnv, current, run, plan)
