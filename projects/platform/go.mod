@@ -21,7 +21,7 @@ require (
 	github.com/sphr2k/charmcli v0.0.0-20261206002538-ea3082de95af
 	github.com/sphr2k/ci/evidence v0.1.1
 	github.com/u-root/u-root v0.16.0
-	github.com/ulikunitz/xz v0.5.15
+	github.com/ulikunitz/xz v0.5.18
 	go.uber.org/zap v1.28.0
 	go.yaml.in/yaml/v4 v4.0.0
 	golang.org/x/crypto v0.62.0
