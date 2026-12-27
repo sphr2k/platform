@@ -70,7 +70,7 @@ func (i Inventory) host(name string) Declared {
 // Connect opens a verified connection as root. The edge brings its own host key.
 func (s *Source) Connect(ctx context.Context, inventory Inventory, name string) (remote, func() error, error) {
 	declared := inventory.host(name)
-	known, err := s.knownHosts()
+	known, err := s.KnownHostsFile()
 	if err != nil {
 		return nil, nil, err
 	}

@@ -15,6 +15,7 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/cluster"
 	"github.com/sphr2k/platform/projects/platform/internal/host"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
+	"github.com/sphr2k/platform/projects/platform/internal/router"
 )
 
 type box struct {
@@ -71,14 +72,17 @@ func run(t *testing.T, kind resource.Kind, args ...string) (code int, stdout, st
 
 func TestEveryVerbWorksOnEveryKind(t *testing.T) {
 	source := &host.Source{}
-	root := newRoot(charmcli.NewRuntime(charmcli.Streams{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}), host.NewKind(source), cluster.NewKind(source), app.NewKind(source))
-	for _, kind := range []struct{ name, plural, artifact string }{{"host", "hosts", "media"}, {"cluster", "cluster", "kubeconfig"}, {"app", "apps", "manifests"}} {
+	root := newRoot(charmcli.NewRuntime(charmcli.Streams{Out: &bytes.Buffer{}, Err: &bytes.Buffer{}}), host.NewKind(source), cluster.NewKind(source), app.NewKind(source), router.NewKind(source))
+	for _, kind := range []struct{ name, plural, artifact string }{{"host", "hosts", "media"}, {"cluster", "cluster", "kubeconfig"}, {"app", "apps", "manifests"}, {"router", "router", ""}} {
 		for _, verb := range []string{"plan", "apply", "get", "describe"} {
 			for _, name := range []string{kind.name, kind.plural} {
 				if cmd, rest, err := root.Find([]string{verb, name}); err != nil || len(rest) != 0 || cmd.RunE == nil {
 					t.Errorf("missing %s %s", verb, name)
 				}
 			}
+		}
+		if kind.artifact == "" {
+			continue
 		}
 		if cmd, rest, err := root.Find([]string{"export", kind.artifact}); err != nil || len(rest) != 0 || cmd.RunE == nil {
 			t.Errorf("missing export %s", kind.artifact)

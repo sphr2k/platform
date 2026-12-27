@@ -15,6 +15,7 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/cluster"
 	"github.com/sphr2k/platform/projects/platform/internal/host"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
+	"github.com/sphr2k/platform/projects/platform/internal/router"
 	"golang.org/x/term"
 )
 
@@ -28,7 +29,7 @@ func Main(version, revision, date string) int {
 	application := charmcli.New(charmcli.WithBuildInfo(charmcli.BuildInfo{Version: version, Commit: revision, Date: date}))
 	return application.Run(context.Background(), os.Args[1:], charmcli.DefaultStreams(), func(runtime *charmcli.Runtime) *cobra.Command {
 		source := &host.Source{}
-		root := newRoot(runtime, host.NewKind(source), cluster.NewKind(source), app.NewKind(source))
+		root := newRoot(runtime, host.NewKind(source), cluster.NewKind(source), app.NewKind(source), router.NewKind(source))
 		flags := root.PersistentFlags()
 		flags.StringVar(&source.Root, "repo-root", ".", "Homelab checkout")
 		flags.StringVar(&source.File, "platform-file", "platform.yaml", "Inventory, relative to the checkout")
@@ -45,7 +46,7 @@ func newRoot(runtime *charmcli.Runtime, kinds ...resource.Kind) *cobra.Command {
 	}
 	root := &cobra.Command{
 		Use:   "platformctl",
-		Short: "Manage the hosts, the cluster and the apps of the homelab",
+		Short: "Manage the hosts, the cluster, the apps and the router of the homelab",
 		Example: `platformctl get hosts
 platformctl describe host xps
 platformctl plan host xps
@@ -77,6 +78,9 @@ platformctl export kubeconfig`,
 	} {
 		parent := &cobra.Command{Use: verb.use, Short: verb.short, GroupID: verb.group, Args: cobra.NoArgs}
 		for _, kind := range kinds {
+			if verb.use == "export" && kind.Info().Artifact == "" {
+				continue
+			}
 			parent.AddCommand(verb.build(kind))
 		}
 		root.AddCommand(parent)

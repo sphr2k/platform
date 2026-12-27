@@ -59,7 +59,8 @@ func (s *Source) REST(inventory Inventory) (*rest.Config, error) {
 	return clientcmd.BuildConfigFromFlags("", path)
 }
 
-func (s *Source) knownHosts() (string, error) {
+// KnownHostsFile has the verified host keys.
+func (s *Source) KnownHostsFile() (string, error) {
 	if s.KnownHosts != "" {
 		return s.KnownHosts, nil
 	}
