@@ -63,6 +63,7 @@ type Cluster struct {
 	ExternalSecrets *ExternalSecrets `yaml:"externalSecrets,omitempty"`
 	Name, Context   string
 	API             string `yaml:"apiServerHost"`
+	Domain          string
 	GitOps          GitOps `yaml:"gitops"`
 }
 type Spec struct {
