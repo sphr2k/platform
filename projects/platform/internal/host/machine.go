@@ -33,10 +33,8 @@ type remote func(ctx context.Context, command string, stdin []byte) (string, err
 // Declared is one machine of the inventory.
 type Declared struct {
 	Name, Role, Address, Architecture string
-	// Image is set for the edge only. The nodes update themselves with packages.
-	Image string
-	user  string
-	port  int
+	user                              string
+	port                              int
 }
 
 // Machines lists the declared hosts: control plane, workers, edge.
@@ -49,8 +47,8 @@ func (i Inventory) Machines() []Declared {
 		}
 		result = append(result, Declared{Name: name, Role: role, Address: node.Address, Architecture: node.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Hosts.Defaults.SSH.Port})
 	}
-	if e := i.Edge; e != nil && e.Name != "" {
-		result = append(result, Declared{Name: e.Name, Role: EdgeRole, Address: i.Gateway.Public, Architecture: e.Architecture, Image: e.Image, user: e.OCI.User, port: e.OCI.Port})
+	if i.hasEdge() {
+		result = append(result, Declared{Name: EdgeRole, Role: EdgeRole, Address: i.Gateway.Public, Architecture: i.Edge.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Edge.OCI.Port})
 	}
 	order := []string{ControlPlane, Worker, EdgeRole}
 	slices.SortFunc(result, func(a, b Declared) int {
@@ -61,6 +59,9 @@ func (i Inventory) Machines() []Declared {
 	})
 	return result
 }
+
+// hasEdge is false for an inventory that only names the location at Oracle.
+func (i Inventory) hasEdge() bool { return i.Edge != nil && i.Edge.Architecture != "" }
 
 func (i Inventory) host(name string) Declared {
 	for _, declared := range i.Machines() {
@@ -118,37 +119,36 @@ const (
 	marker      = "/etc/platform-host"
 	updateTimer = "transactional-update.timer"
 	clockWait   = "chrony-wait.service"
+	forwarding  = "edge-ingress.service"
 )
 
 // factsScript prints every fact below a heading. It changes nothing.
-const factsScript = `for f in ` + marker + ` /etc/os-release /etc/kairos-release /proc/loadavg /proc/uptime /proc/meminfo; do
+const factsScript = `for f in ` + marker + ` /etc/os-release /proc/loadavg /proc/uptime /proc/meminfo; do
 if test -f "$f"; then echo "@@ $f"; cat "$f"; echo; fi
 done
-echo "@@ hostname"; hostname -s
 echo "@@ machine"; uname -m
 echo "@@ kernel"; uname -r
-echo "@@ mode"; ls /run/cos 2>/dev/null || true
 echo "@@ root"; findmnt -no OPTIONS /
-echo "@@ mounts"; for m in /oem /usr/local /var; do if mountpoint -q "$m"; then echo "$m"; fi; done
-echo "@@ disk"; d=/var; if test -f /etc/kairos-release; then d=/usr/local; fi; df -B1 --output=size,used $d | tail -n 1
-echo "@@ programs"; for f in /usr/local/bin/k3s /usr/bin/k3s /usr/sbin/nft; do if test -x "$f"; then echo "$f"; fi; done
+echo "@@ disk"; df -B1 --output=size,used /var | tail -n 1
+echo "@@ programs"; for f in /usr/local/bin/k3s; do if test -x "$f"; then echo "$f"; fi; done
 echo "@@ packages"; if command -v rpm >/dev/null; then rpm -qa --qf "%{NAME}\n"; fi
 echo "@@ active"; for u in ` + units + `; do if systemctl is-active --quiet "$u"; then echo "$u"; fi; done
 echo "@@ enabled"; for u in ` + units + `; do if systemctl is-enabled --quiet "$u" 2>/dev/null; then echo "$u"; fi; done
 echo "@@ failed"; systemctl --failed --no-legend --plain | cut -d " " -f 1
 echo "@@ restart"; if test -e /run/reboot-required; then echo required; fi
-echo "@@ agent"; for f in /usr/local/bin/platform-agent /usr/lib/platform-agent; do if test -x "$f"; then "$f" --build-info || true; break; fi; done`
+echo "@@ agent"; f=/usr/local/bin/platform-agent; if test -x "$f"; then "$f" --build-info || true; fi
+echo "@@ tunnel"; ls -d /sys/class/net/wg-ingress 2>/dev/null || true`
 
 // unwanted units of the image. The first boot turns them on.
 var unwanted = []string{
 	// Cilium filters the traffic. Both together drop packets of pods.
 	"firewalld.service",
-	// Only Kured restarts a node.
+	// Only Kured restarts a node. The edge restarts itself after an update.
 	"rebootmgr.service",
 	"cockpit.socket",
 }
 
-const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket edge-ingress.service systemd-networkd.service"
+const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket " + forwarding
 
 type facts map[string]string
 
@@ -179,19 +179,11 @@ func (f facts) has(heading, word string) bool {
 // mismatch says why this machine must not be managed as the declared one.
 func (f facts) mismatch(declared Declared, version string) string {
 	machine := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[declared.Architecture]
-	name, marked := f[marker]
-	if declared.Role == EdgeRole && !marked {
-		// The first apply writes the marker of the edge.
-		name = f["hostname"]
-	}
-	if name != declared.Name {
+	if name := f[marker]; name != declared.Name {
 		return fmt.Sprintf("the machine calls itself %q", name)
 	}
 	if f["machine"] != machine {
 		return fmt.Sprintf("the machine is %s, the inventory says %s", f["machine"], declared.Architecture)
-	}
-	if declared.Role == EdgeRole {
-		return f.edgeMismatch()
 	}
 	if f.release("ID") != "opensuse-leap" || f.release("VARIANT_ID") != "transactional" {
 		return "the machine does not run the immutable openSUSE Leap"
@@ -202,36 +194,11 @@ func (f facts) mismatch(declared Declared, version string) string {
 	return ""
 }
 
-func (f facts) edgeMismatch() string {
-	if _, ok := f["/etc/kairos-release"]; !ok {
-		return "the machine does not run Kairos"
-	}
-	if f.has("programs", "/usr/bin/k3s") {
-		return "the edge must not contain k3s"
-	}
-	if !f.has("programs", "/usr/sbin/nft") {
-		return "nftables is missing in the image"
-	}
-	for _, mode := range []string{"live_mode", "recovery_mode"} {
-		if f.has("mode", mode) {
-			return "the machine runs in " + strings.TrimSuffix(mode, "_mode") + " mode"
-		}
-	}
-	for _, mount := range []string{"/oem", "/usr/local"} {
-		if !f.has("mounts", mount) {
-			return mount + " is not mounted"
-		}
-	}
-	return ""
-}
-
-// release reads a key of the files that name the operating system.
+// release reads a key of the file that names the operating system.
 func (f facts) release(key string) string {
-	for _, name := range []string{"/etc/kairos-release", "/etc/os-release"} {
-		for _, line := range strings.Split(f[name], "\n") {
-			if value, ok := strings.CutPrefix(line, key+"="); ok {
-				return strings.Trim(value, `"`)
-			}
+	for _, line := range strings.Split(f["/etc/os-release"], "\n") {
+		if value, ok := strings.CutPrefix(line, key+"="); ok {
+			return strings.Trim(value, `"`)
 		}
 	}
 	return ""
@@ -239,7 +206,7 @@ func (f facts) release(key string) string {
 
 var snapshotPath = regexp.MustCompile(`subvol=/@/\.snapshots/([0-9]+)/snapshot`)
 
-// snapshot is the number of the running system on a node.
+// snapshot is the number of the running system.
 func (f facts) snapshot() string {
 	if match := snapshotPath.FindStringSubmatch(f["root"]); match != nil {
 		return match[1]
@@ -330,16 +297,9 @@ if command -v restorecon >/dev/null; then restorecon "$dst"; fi`, value)
 	return err
 }
 
-// writeFile replaces a file of a node and then runs the command that activates it.
+// writeFile replaces a file and then runs the command that activates it.
 func writeFile(ctx context.Context, run remote, path string, mode fs.FileMode, content []byte, activate string) error {
 	_, err := run(ctx, installPrefix(path)+fmt.Sprintf("chmod %o \"$tmp\"\nmv -fT \"$tmp\" \"$dst\"\nrestorecon \"$dst\"\n", mode)+activate, content)
-	return err
-}
-
-// activateStage runs an OEM stage and keeps it only if it succeeded.
-func activateStage(ctx context.Context, run remote, path string, stage []byte) error {
-	_, err := run(ctx, installPrefix(path)+`kairos-agent run-stage --strict=true --override-cloud-init-paths "$tmp" boot >/dev/null 2>&1 || { echo "the boot stage failed, see the journal of the host" >&2; exit 1; }
-mv -fT "$tmp" "$dst"`, stage)
 	return err
 }
 
@@ -352,7 +312,7 @@ test ! -L "$dst"
 if test -e "$dst"; then test -f "$dst"; fi
 tmp=$(mktemp -d "$(dirname "$dst")/.platform.XXXXXXXX")
 work=$tmp
-tmp=$work/stage.yaml
+tmp=$work/file
 trap "rm -f -- $tmp; rmdir -- $work" EXIT
 cat >"$tmp"
 chmod 600 "$tmp"

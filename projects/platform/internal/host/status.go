@@ -38,7 +38,6 @@ type System struct {
 	OS              string   `json:"os"`
 	Kernel          string   `json:"kernel"`
 	Agent           string   `json:"agent"`
-	Slot            string   `json:"slot,omitempty"`
 	Snapshot        string   `json:"snapshot,omitempty"`
 	UptimeSeconds   int64    `json:"uptimeSeconds"`
 	Load            string   `json:"load"`
@@ -49,7 +48,7 @@ type System struct {
 	FailedUnits     []string `json:"failedUnits,omitempty"`
 }
 
-// Updates of a node. The edge has none.
+// Updates of the operating system.
 type Updates struct {
 	Enabled bool   `json:"enabled"`
 	Timer   bool   `json:"timerActive"`
@@ -81,7 +80,7 @@ type ImageGuardStatus struct {
 
 type Ingress struct {
 	Forwarding bool   `json:"forwarding"`
-	Network    bool   `json:"network"`
+	Tunnel     bool   `json:"tunnel"`
 	Peer       string `json:"peer"`
 }
 
@@ -180,12 +179,12 @@ func (s *Status) evaluate(inventory Inventory, facts facts, failure error, known
 	set := func(state string, tone resource.Tone) { s.State, s.tone = state, tone }
 	if s.Role == EdgeRole {
 		if facts != nil {
-			s.Ingress = &Ingress{Forwarding: facts.has("active", "edge-ingress.service"), Network: facts.has("active", "systemd-networkd.service"), Peer: inventory.Gateway.Worker}
+			s.Ingress = &Ingress{Forwarding: facts.has("active", forwarding), Tunnel: facts["tunnel"] != "", Peer: inventory.Gateway.Worker}
 		}
 		switch {
 		case failure != nil:
 			set("Unknown", resource.Attention)
-		case s.Ingress.Forwarding && s.Ingress.Network:
+		case s.Ingress.Forwarding && s.Ingress.Tunnel:
 			set("Ready", resource.Good)
 		default:
 			set("NotReady", resource.Bad)
@@ -221,31 +220,16 @@ func (s *Status) system(facts facts) {
 		OS: facts.release("PRETTY_NAME"), Snapshot: facts.snapshot(), Agent: facts.agent(), Kernel: facts["kernel"], UptimeSeconds: int64(facts.uptime() / time.Second),
 		MemoryBytes: total, MemoryAvailable: available, DiskBytes: size, DiskUsed: used, FailedUnits: strings.Fields(facts["failed"]),
 	}
-	if version := facts.release("KAIROS_INIT_VERSION"); version != "" {
-		s.System.OS = "Kairos " + version
-	}
 	if load := strings.Fields(facts["/proc/loadavg"]); len(load) > 2 {
 		s.System.Load = strings.Join(load[:3], " ")
-	}
-	for _, mode := range strings.Fields(facts["mode"]) {
-		if slot, ok := strings.CutSuffix(mode, "_mode"); ok {
-			s.System.Slot = slot
-		}
 	}
 }
 
 func (s *Status) updates(inventory Inventory, facts facts) {
-	if s.Role == EdgeRole {
-		return
-	}
 	window := inventory.Platform.Updates.Window
-	start := window.Worker
-	if s.Role == ControlPlane {
-		start = window.ControlPlane
-	}
 	s.Updates = &Updates{
 		Enabled: facts.has("enabled", updateTimer), Timer: facts.has("active", updateTimer),
-		Restart: facts["restart"] != "", Window: start + " " + window.Timezone,
+		Restart: facts["restart"] != "", Window: window.Start(s.Role) + " " + window.Timezone,
 	}
 }
 

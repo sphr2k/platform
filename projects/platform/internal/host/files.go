@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"maps"
 	"net/url"
 	"os"
 	"path/filepath"
@@ -15,7 +16,7 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 )
 
-// file is a managed file of a node.
+// file is a managed file of a host.
 type file struct {
 	path string
 	mode fs.FileMode
@@ -37,20 +38,20 @@ var (
 
 const connections = "/etc/NetworkManager/system-connections/"
 
-// directories lists the sources of a node. A later one replaces files of an earlier one.
+// directories lists the sources of a host. A later one replaces files of an earlier one.
 func (i Inventory) directories(root, id string) []string {
-	role := "worker"
-	if i.Hosts.Nodes[id].Role == "server" {
-		role = "control-plane"
+	names := []string{"common", EdgeRole}
+	if role := i.host(id).Role; role != EdgeRole {
+		names = []string{"common", "node", role, id}
 	}
 	var result []string
-	for _, name := range []string{"common", role, id} {
+	for _, name := range names {
 		result = append(result, filepath.Join(root, "infrastructure", "hosts", name))
 	}
 	return result
 }
 
-// files renders the trees below infrastructure/hosts/*/files for a node. Each
+// files renders the trees below infrastructure/hosts/*/files for a host. Each
 // path in a tree is the path on the host.
 func (i Inventory) files(root, id string, lookup secretref.Lookup) ([]file, error) {
 	values, err := i.values(root, id)
@@ -154,6 +155,18 @@ const snapshotValue = "imageguard.snapshot"
 
 // values are the public facts that a file may name.
 func (i Inventory) values(root, id string) (map[string]string, error) {
+	window, declared := i.Platform.Updates.Window, i.host(id)
+	result := map[string]string{
+		"host.name":             id,
+		"ssh.port":              strconv.Itoa(declared.port),
+		"gateway.workerAddress": i.Gateway.Address,
+		"updates.timezone":      window.Timezone,
+		"updates.start":         window.Start(declared.Role),
+	}
+	if declared.Role == EdgeRole {
+		result["edge.address"], result["edge.peer"] = i.Edge.OCI.Address, i.Edge.OCI.Peer
+		return result, nil
+	}
 	n := i.Hosts.Nodes[id]
 	policy, err := loadPolicy(root)
 	if err != nil {
@@ -163,27 +176,18 @@ func (i Inventory) values(root, id string) (map[string]string, error) {
 	if err != nil {
 		return nil, fmt.Errorf("ImageGuard bootstrap: %w", err)
 	}
-	window := i.Platform.Updates.Window
-	start := window.Worker
-	if n.Role == "server" {
-		start = window.ControlPlane
-	}
-	return map[string]string{
-		"host.name":             id,
+	maps.Copy(result, map[string]string{
 		"host.address":          n.Address,
 		"host.prefix":           strconv.Itoa(n.Network.Prefix),
 		"host.gateway":          n.Network.Gateway,
 		"host.dns":              n.Network.DNS,
 		"host.mac":              strings.ToUpper(n.Network.MAC),
 		"host.labels":           i.registrationLabels(id),
-		"ssh.port":              strconv.Itoa(i.Hosts.Defaults.SSH.Port),
 		"cluster.apiServerHost": i.Cluster.API,
 		"gateway.publicIPv4":    i.Gateway.Public,
-		"gateway.workerAddress": i.Gateway.Address,
-		"updates.start":         start,
-		"updates.timezone":      window.Timezone,
 		snapshotValue:           string(snapshot),
-	}, nil
+	})
+	return result, nil
 }
 
 type credential struct {
@@ -191,8 +195,11 @@ type credential struct {
 	valid     func(string) bool
 }
 
-// secrets are the private values that a file may name. A node knows only its own.
+// secrets are the private values that a file may name. A host knows only its own.
 func (i Inventory) secrets(id string) map[string]credential {
+	if id == EdgeRole {
+		return map[string]credential{"edge.wireguardPrivateKey": {i.Edge.Key, wireguardKey}}
+	}
 	n := i.Hosts.Nodes[id]
 	result := map[string]credential{}
 	if n.Role == "server" {
@@ -215,7 +222,7 @@ func validIssuer(issuer string) bool {
 	return err == nil && u.Scheme == "https" && u.Hostname() != "" && u.User == nil && u.RawQuery == "" && u.Fragment == "" && safeToken.MatchString(issuer)
 }
 
-// packages lists what a node needs in addition to the image of openSUSE.
+// packages lists what a host needs in addition to the image of openSUSE.
 func (i Inventory) packages(root, id string) ([]string, error) {
 	var result []string
 	for _, directory := range i.directories(root, id) {

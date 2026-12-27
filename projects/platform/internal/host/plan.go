@@ -3,7 +3,6 @@ package host
 import (
 	"bytes"
 	"context"
-	"errors"
 	"fmt"
 	"path"
 	"slices"
@@ -16,8 +15,14 @@ import (
 // restartMarker remembers the k3s process that still runs with older flags.
 const restartMarker = "/run/platformctl-k3s-restart"
 
-// k3sPackageKey signs k3s-selinux, the only package from outside openSUSE.
-const k3sPackageKey = "https://rpm.rancher.io/public.key"
+// k3sPackage is the only package from outside openSUSE.
+const (
+	k3sPackage    = "k3s-selinux"
+	k3sPackageKey = "https://rpm.rancher.io/public.key"
+)
+
+// edgeRules are the forwarding rules of the edge.
+const edgeRules = "/etc/edge-ingress.nft"
 
 // planner compares one machine with the inventory.
 type planner struct {
@@ -36,26 +41,59 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 	if p.plan.Blocked = facts.mismatch(declared, p.inventory.Platform.OS.Version); p.plan.Blocked != "" {
 		return nil
 	}
-	if declared.Role == EdgeRole {
-		return p.edge(ctx)
+	files, err := p.inventory.files(p.root, declared.Name, p.lookup)
+	if err != nil {
+		return err
 	}
-	return p.node(ctx, declared, facts)
+	packages, err := p.inventory.packages(p.root, declared.Name)
+	if err != nil {
+		return err
+	}
+	missing := slices.DeleteFunc(packages, func(name string) bool { return facts.has("packages", name) })
+	// Without the wait, time-sync.target is reached before the clock is right. The Pi has no clock of its own.
+	services := []string{clockWait}
+	if p.inventory.Platform.Updates.Enabled {
+		services = append(services, updateTimer)
+	}
+	if declared.Role == EdgeRole {
+		if _, err := p.files(ctx, files, "", false, ""); err != nil {
+			return err
+		}
+		services = append(services, forwarding)
+	} else {
+		service, err := p.node(ctx, declared, facts, files)
+		if err != nil {
+			return err
+		}
+		services = append(services, "platform-agent.service")
+		// k3s needs the SELinux rules of its package before it creates any file.
+		if len(missing) == 0 {
+			services = append(services, service)
+		}
+	}
+	p.units(facts, services)
+	if len(missing) > 0 {
+		p.plan.Notes = append(p.plan.Notes, "restart the host after the packages are installed, then apply again")
+		// Last, because the new snapshot starts with a copy of /etc.
+		p.plan.Change(resource.Change{Target: "packages", Action: resource.Create, Details: missing}, "Install packages into a new snapshot", func(ctx context.Context) error {
+			update := "transactional-update --non-interactive "
+			if slices.Contains(missing, k3sPackage) {
+				update += "run rpm --import " + k3sPackageKey + " && transactional-update --non-interactive --continue "
+			}
+			_, err := p.run(ctx, update+"pkg install "+strings.Join(missing, " "), nil)
+			return err
+		})
+	}
+	return nil
 }
 
-func (p *planner) node(ctx context.Context, declared Declared, facts facts) error {
-	node, name := p.inventory.Hosts.Nodes[declared.Name], declared.Name
-	files, err := p.inventory.files(p.root, name, p.lookup)
-	if err != nil {
-		return err
-	}
-	packages, err := p.inventory.packages(p.root, name)
-	if err != nil {
-		return err
-	}
+// node plans what only a member of the cluster has. It returns the service of k3s.
+func (p *planner) node(ctx context.Context, declared Declared, facts facts, files []file) (string, error) {
+	node := p.inventory.Hosts.Nodes[declared.Name]
 	if group := node.LVM; group != nil {
 		present, err := group.present(ctx, p.run)
 		if err != nil {
-			return err
+			return "", err
 		}
 		if !present {
 			p.plan.Change(resource.Change{Target: "volume group " + group.Name, Action: resource.Create, Details: []string{group.device()}},
@@ -69,18 +107,20 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts) erro
 	running := facts.has("active", service)
 	invocation, pending, err := p.invocation(ctx, service)
 	if err != nil {
-		return err
+		return "", err
 	}
 	restart, err := p.files(ctx, files, service, running, invocation)
 	if err != nil {
-		return err
+		return "", err
 	}
 	if running && (restart || invocation != "" && pending == invocation) {
 		p.plan.Risks = append(p.plan.Risks, service+" keeps its old flags until it is restarted")
 	}
-	if err := p.programs(declared, facts); err != nil {
-		return err
-	}
+	return service, p.programs(declared, facts)
+}
+
+// units plans the services that have to run and those that must not.
+func (p *planner) units(facts facts, services []string) {
 	for _, unit := range unwanted {
 		if !facts.has("enabled", unit) && !facts.has("active", unit) {
 			continue
@@ -89,18 +129,6 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts) erro
 			_, err := p.run(ctx, "systemctl disable --now "+unit, nil)
 			return err
 		})
-	}
-	// Without the wait, time-sync.target is reached before the clock is right. The Pi has no clock of its own.
-	services := []string{clockWait, "platform-agent.service"}
-	if p.inventory.Platform.Updates.Enabled {
-		services = append(services, updateTimer)
-	}
-	missing := slices.DeleteFunc(packages, func(name string) bool { return facts.has("packages", name) })
-	if len(missing) == 0 {
-		services = append(services, service)
-	} else {
-		// k3s needs the SELinux rules of its package before it creates any file.
-		p.plan.Notes = append(p.plan.Notes, "restart the host after the packages are installed, then apply again")
 	}
 	for _, unit := range services {
 		if facts.has("active", unit) && facts.has("enabled", unit) {
@@ -111,15 +139,6 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts) erro
 			return err
 		})
 	}
-	if len(missing) > 0 {
-		// Last, because the new snapshot starts with a copy of /etc.
-		p.plan.Change(resource.Change{Target: "packages", Action: resource.Create, Details: missing}, "Install packages into a new snapshot", func(ctx context.Context) error {
-			_, err := p.run(ctx, "transactional-update --non-interactive run rpm --import "+k3sPackageKey+
-				" && transactional-update --non-interactive --continue pkg install "+strings.Join(missing, " "), nil)
-			return err
-		})
-	}
-	return nil
 }
 
 // files plans the files that differ. It reports whether k3s has to read one of them again.
@@ -138,7 +157,14 @@ func (p *planner) files(ctx context.Context, desired []file, service string, run
 	}
 	restart := false
 	for _, f := range desired {
+		command, note := activation(f.path)
+		announce := func() {
+			if note != "" && !slices.Contains(p.plan.Notes, note) {
+				p.plan.Notes = append(p.plan.Notes, note)
+			}
+		}
 		if f.secret || f.seed {
+			planned := len(p.plan.Changes)
 			private := secret{path: f.path, value: f.data, missing: f.missing}
 			if f.seed {
 				private.value = nil
@@ -146,6 +172,9 @@ func (p *planner) files(ctx context.Context, desired []file, service string, run
 			err := p.secret(ctx, private, func(ctx context.Context) error { return installSecret(ctx, p.run, f.path, f.data) })
 			if err != nil {
 				return false, err
+			}
+			if len(p.plan.Changes) > planned {
+				announce()
 			}
 			continue
 		}
@@ -157,10 +186,7 @@ func (p *planner) files(ctx context.Context, desired []file, service string, run
 		if exists {
 			change.Action, change.Details = resource.Update, resource.DiffText(old, f.data)
 		}
-		command, note := activation(f.path)
-		if note != "" && !slices.Contains(p.plan.Notes, note) {
-			p.plan.Notes = append(p.plan.Notes, note)
-		}
+		announce()
 		again := running && readByK3s(f.path, service)
 		restart = restart || again
 		p.plan.Change(change, "Write "+f.path, func(ctx context.Context) error {
@@ -193,6 +219,11 @@ func activation(path string) (command, note string) {
 		return "systemctl daemon-reload && systemctl try-restart platform-agent.service", ""
 	case strings.HasPrefix(path, units):
 		return "systemctl daemon-reload", ""
+	case path == edgeRules:
+		// Invalid rules must not replace the active ones.
+		return "nft --check -f \"$dst\"\nif systemctl is-active --quiet " + forwarding + "; then systemctl restart " + forwarding + "; fi", ""
+	case strings.HasPrefix(path, "/etc/sysctl.d/"):
+		return "systemctl restart systemd-sysctl.service", ""
 	case strings.HasPrefix(path, "/etc/modules-load.d/"):
 		return "systemctl restart systemd-modules-load.service", ""
 	case strings.HasPrefix(path, "/etc/selinux/") && strings.HasSuffix(path, ".cil"):
@@ -270,107 +301,4 @@ func (p *planner) invocation(ctx context.Context, service string) (current, mark
 	out, err := p.run(ctx, "systemctl show -p InvocationID --value "+service+"; if test -f "+restartMarker+"; then cat "+restartMarker+"; fi", nil)
 	current, marked, _ = strings.Cut(out, "\n")
 	return current, marked, err
-}
-
-// stages plans the OEM stages that differ and returns their names.
-func (p *planner) stages(ctx context.Context, desired []stage) (map[string]bool, error) {
-	paths := make([]string, len(desired))
-	for i, stage := range desired {
-		paths[i] = "/oem/" + stage.name
-	}
-	current, err := readFiles(ctx, p.run, paths)
-	if err != nil {
-		return nil, err
-	}
-	changed := map[string]bool{}
-	for i, stage := range desired {
-		old, exists := current[paths[i]]
-		if exists && bytes.Equal(old, stage.data) {
-			continue
-		}
-		changed[stage.name] = true
-		change := resource.Change{Target: "OEM stage " + stage.name, Action: resource.Create}
-		if exists {
-			change.Action, change.Details = resource.Update, resource.DiffYAML(old, stage.data)
-			if len(change.Details) == 0 {
-				change.Details = []string{"only comments or formatting differ"}
-			}
-		}
-		p.activate(change, stage)
-	}
-	return changed, nil
-}
-
-func (p *planner) activate(change resource.Change, stage stage) {
-	p.plan.Change(change, "Activate "+stage.name, func(ctx context.Context) error {
-		return activateStage(ctx, p.run, "/oem/"+stage.name, stage.data)
-	})
-}
-
-const (
-	edgeKeyDir  = "/usr/local/ingress-wireguard"
-	edgeKeyPath = edgeKeyDir + "/wg-ingress.key"
-	edgeRules   = "/etc/edge-ingress.nft"
-	nft         = "/usr/sbin/nft"
-)
-
-func (p *planner) edge(ctx context.Context) error {
-	edge := p.inventory.Edge
-	stages, rules, err := p.inventory.edgeFiles(p.root, nft)
-	if err != nil {
-		return err
-	}
-	if _, err := p.run(ctx, nft+" --check -f -", rules); err != nil {
-		p.plan.Blocked = "the forwarding rules are invalid: " + err.Error()
-		return nil
-	}
-	key := secret{path: edgeKeyPath}
-	value, err := p.inventory.Secrets.Providers.Resolve(edge.Key, p.lookup)
-	var missing secretref.MissingError
-	switch {
-	case errors.As(err, &missing):
-		key.missing = []string{missing.Key}
-	case err != nil:
-		return err
-	case !wireguardKey(string(value)):
-		return errors.New("invalid WireGuard key")
-	default:
-		key.value = append(value, '\n')
-	}
-	err = p.secret(ctx, key, func(ctx context.Context) error {
-		if _, err := p.run(ctx, "install -d -m 0750 -g systemd-network "+edgeKeyDir, nil); err != nil {
-			return err
-		}
-		if err := installSecret(ctx, p.run, edgeKeyPath, key.value); err != nil {
-			return err
-		}
-		_, err := p.run(ctx, "chgrp systemd-network "+edgeKeyPath+" && chmod 0640 "+edgeKeyPath, nil)
-		return err
-	})
-	if err != nil {
-		return err
-	}
-	changed, err := p.stages(ctx, stages)
-	if err != nil {
-		return err
-	}
-	live, err := readFiles(ctx, p.run, []string{edgeRules})
-	if err != nil {
-		return err
-	}
-	if !changed["90-ingress.yaml"] && !bytes.Equal(live[edgeRules], rules) {
-		for _, stage := range stages {
-			if stage.name == "90-ingress.yaml" {
-				p.activate(resource.Change{Target: "OEM stage " + stage.name, Action: resource.Update, Details: []string{"the active forwarding rules differ"}}, stage)
-			}
-		}
-	}
-	if len(p.plan.Steps) > 0 {
-		p.plan.Risks = append(p.plan.Risks, "public access can drop for a moment")
-		p.plan.Steps = append(p.plan.Steps, resource.Step{Name: "Check tunnel and forwarding", Run: func(ctx context.Context) error {
-			_, err := p.run(ctx, "systemctl is-active --quiet edge-ingress.service && "+nft+" list table ip wg_ingress >/dev/null && systemctl is-active --quiet systemd-networkd.service && grep -qFx PublicKey="+edge.OCI.Peer+" /etc/systemd/network/80-wg-ingress.netdev && ip -4 -o addr show dev wg-ingress | grep -qF \" "+edge.OCI.Address+"/30 \"", nil)
-			return err
-		}})
-	}
-	return nil
 }
