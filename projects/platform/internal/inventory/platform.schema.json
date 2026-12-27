@@ -13,7 +13,6 @@
         "oci": {
           "type": "object", "additionalProperties": false,
           "properties": {
-            "image_id": {"$ref": "#/$defs/text"},
             "region": {"type": "string", "pattern": "^[a-z][a-z0-9-]+$"},
             "compartment_id": {"$ref": "#/$defs/text"},
             "ssh_port": {"type": "integer", "minimum": 1, "maximum": 65535},

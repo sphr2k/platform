@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"path/filepath"
 	"strings"
 )
 
@@ -12,24 +13,39 @@ import (
 // configuration that combustion applies on the first boot. Combustion looks for
 // a file system with this label, and nothing else uses the label of the boot
 // partition. An additional partition would keep the root partition from growing.
+//
+// The inventory decides the format: a host at Oracle gets a QCOW2 file for the
+// import, a machine at home a raw image for an SD card or a USB device.
 func (i Inventory) exportMedia(ctx context.Context, root, name, to string) (path string, err error) {
 	files, err := i.combustion(root, name)
 	if err != nil {
 		return "", err
 	}
+	imported := i.host(name).Role == EdgeRole
 	if to == "" {
-		to = name + ".raw"
+		to = name + ".img"
+		if imported {
+			to = name + ".qcow2"
+		}
 	}
-	image, err := os.OpenFile(to, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
+	target, err := os.OpenFile(to, os.O_RDWR|os.O_CREATE|os.O_EXCL, 0o600)
 	if err != nil {
 		return "", err
 	}
 	defer func() {
-		err = errors.Join(err, image.Close())
+		err = errors.Join(err, target.Close())
 		if err != nil {
 			os.Remove(to)
 		}
 	}()
+	image := target
+	if imported {
+		if image, err = os.CreateTemp(filepath.Dir(to), name+".*.img"); err != nil {
+			return "", err
+		}
+		defer os.Remove(image.Name())
+		defer image.Close()
+	}
 	if err := downloadImage(ctx, i.Platform.OS.Version, i.host(name).Architecture, image); err != nil {
 		return "", err
 	}
@@ -37,7 +53,17 @@ func (i Inventory) exportMedia(ctx context.Context, root, name, to string) (path
 	if err != nil {
 		return "", err
 	}
-	return to, addDirectory(image, start, "COMBUSTION", "combustion", files)
+	if err := addDirectory(image, start, "COMBUSTION", "combustion", files); err != nil {
+		return "", err
+	}
+	if imported {
+		info, err := image.Stat()
+		if err != nil {
+			return "", err
+		}
+		return to, writeQCOW2(target, image, info.Size())
+	}
+	return to, nil
 }
 
 // combustion is the configuration of the first boot. It contains the way in and
