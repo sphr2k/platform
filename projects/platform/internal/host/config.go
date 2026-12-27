@@ -53,14 +53,8 @@ type Node struct {
 	LVM                         *VolumeGroup `yaml:"lvm,omitempty"`
 	Network                     StaticNetwork
 	Address, Architecture, Role string
-	// Server makes a worker a server of k3s as well. It keeps its role and runs pods.
-	Server bool
-	K3s    struct {
-		ServerToken secretref.Value `yaml:"serverToken,omitempty"`
-		AgentToken  secretref.Value `yaml:"agentToken,omitempty"`
-		Issuer      secretref.Value `yaml:"oidcIssuer,omitempty"`
-		Client      secretref.Value `yaml:"oidcClientID,omitempty"`
-	}
+	Taints                      []string
+	JoinToken                   secretref.Value `yaml:"joinToken,omitempty"`
 }
 type Inventory struct {
 	inventory.Spec `yaml:",inline"`
@@ -86,13 +80,10 @@ type Inventory struct {
 	Other       map[string]any `yaml:",inline"`
 }
 
-// server is true for every node that runs the API.
-func (n Node) server() bool { return n.Role == "server" || n.Server }
-
 var label = regexp.MustCompile("^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 
 // Directories below infrastructure/hosts that are not hosts.
-var reserved = []string{"common", "node", "server", "agent", "control-plane", "worker", EdgeRole}
+var reserved = []string{"common", "node", Server, Agent, EdgeRole}
 
 var bad = errors.New("invalid host inventory")
 
@@ -119,17 +110,6 @@ func DecodeInventory(data []byte) (Inventory, error) {
 	if len(inv.Other) != 0 {
 		return inv, bad
 	}
-	for id, n := range inv.Hosts.Nodes {
-		switch n.Role {
-		case "control-plane":
-			n.Role = "server"
-		case "worker":
-			n.Role = "agent"
-		default:
-			return inv, bad
-		}
-		inv.Hosts.Nodes[id] = n
-	}
 	return inv, inv.validate()
 }
 func (i Inventory) validate() error {
@@ -144,11 +124,17 @@ func (i Inventory) validate() error {
 			return bad
 		}
 	}
+	k := i.Platform.Kubernetes
+	if k.AgentToken == k.ServerToken {
+		return bad
+	}
+	refs := []secretref.Value{k.ServerToken, k.AgentToken, k.Issuer, k.Client}
 	if d := i.Platform.Datastore; d != nil {
-		for _, r := range []secretref.Value{d.S3.AccessKeyID, d.S3.SecretAccessKey, d.Peer.Certificate, d.Peer.PrivateKey} {
-			if err := i.Secrets.Providers.Check(r); err != nil {
-				return err
-			}
+		refs = append(refs, d.S3.AccessKeyID, d.S3.SecretAccessKey, d.Peer.Certificate, d.Peer.PrivateKey)
+	}
+	for _, r := range refs {
+		if err := i.Secrets.Providers.Check(r); err != nil {
+			return err
 		}
 	}
 	s := i.Hosts.Defaults.SSH
@@ -162,7 +148,7 @@ func (i Inventory) validate() error {
 		}
 	}
 	seen := map[string]bool{}
-	servers := 0
+	servers, reachable := 0, false
 	for id, n := range i.Hosts.Nodes {
 		a, err := netip.ParseAddr(n.Address)
 		if slices.Contains(reserved, id) || !label.MatchString(id) || err != nil || !a.Is4() || !a.IsPrivate() || seen[n.Address] {
@@ -174,36 +160,16 @@ func (i Inventory) validate() error {
 			return fmt.Errorf("%w: static network for %s", bad, id)
 		}
 		seen[mac] = true
-		refs := []secretref.Value{n.K3s.AgentToken}
-		switch {
-		case n.server():
-			if n.K3s.AgentToken == n.K3s.ServerToken {
-				return bad
-			}
-			if n.Role == "server" {
-				servers++
-				if n.Address != i.Cluster.API {
-					return bad
-				}
-			} else if i.Platform.Datastore == nil {
-				return fmt.Errorf("%w: %s needs platform.datastore, because SQLite serves one server only", bad, id)
-			}
-			refs = []secretref.Value{n.K3s.ServerToken, n.K3s.AgentToken, n.K3s.Issuer, n.K3s.Client}
-		case n.Role == "agent":
-			if n.K3s.ServerToken != (secretref.Value{}) || n.K3s.Issuer != (secretref.Value{}) || n.K3s.Client != (secretref.Value{}) {
-				return bad
-			}
-		default:
-			return bad
-		}
-		for _, r := range refs {
-			if err := i.Secrets.Providers.Check(r); err != nil {
-				return err
-			}
+		if n.Role == Server {
+			servers++
+			reachable = reachable || n.Address == i.Cluster.API
+		} else if err := i.Secrets.Providers.Check(n.JoinToken); err != nil {
+			return err
 		}
 	}
 	if g := i.Gateway; g.Worker != "" {
-		if i.Hosts.Nodes[g.Worker].Role != "agent" {
+		// The gateway runs as a pod.
+		if n, ok := i.Hosts.Nodes[g.Worker]; !ok || len(n.Taints) > 0 {
 			return bad
 		}
 		if err := i.Secrets.Providers.Check(g.Key); err != nil {
@@ -221,8 +187,11 @@ func (i Inventory) validate() error {
 			return err
 		}
 	}
-	if servers != 1 {
-		return bad
+	if !reachable {
+		return fmt.Errorf("%w: no server has the address %s", bad, i.Cluster.API)
+	}
+	if servers > 1 && i.Platform.Datastore == nil {
+		return fmt.Errorf("%w: more than one server needs platform.datastore, because SQLite serves only one", bad)
 	}
 	return nil
 }

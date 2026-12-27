@@ -14,6 +14,15 @@ type Distribution struct{ Distribution, Version string }
 // Image is a distribution whose program comes from an image.
 type Image struct{ Distribution, Version, Digest string }
 
+// Kubernetes is the release of k3s and what its servers share.
+type Kubernetes struct {
+	Image       `yaml:",inline"`
+	ServerToken secretref.Value `yaml:"serverToken"`
+	AgentToken  secretref.Value `yaml:"agentToken"`
+	Issuer      secretref.Value `yaml:"oidcIssuer"`
+	Client      secretref.Value `yaml:"oidcClientID"`
+}
+
 // Datastore keeps the state of the cluster outside k3s. Without it, k3s uses SQLite.
 type Datastore struct {
 	Image `yaml:",inline"`
@@ -29,9 +38,9 @@ type Datastore struct {
 	}
 }
 type Window struct {
-	Timezone     string
-	ControlPlane string `yaml:"controlPlane"`
-	Worker       string
+	Timezone string
+	// Nodes is one time for all of them. Kured restarts them one after the other.
+	Nodes string
 	// Edge is empty without an edge.
 	Edge string
 }
@@ -41,7 +50,7 @@ type Updates struct {
 }
 type Platform struct {
 	OS         Distribution `yaml:"os"`
-	Kubernetes Image
+	Kubernetes Kubernetes
 	Datastore  *Datastore
 	Updates    Updates
 }
@@ -76,7 +85,7 @@ func (p Platform) KubernetesMinor() string {
 
 func (s Spec) Validate() error {
 	p, c := s.Platform, s.Cluster
-	bad := errors.New("invalid platform or cluster: expected one k3s cluster on openSUSE Leap with distinct maintenance windows")
+	bad := errors.New("invalid platform or cluster: expected one k3s cluster on openSUSE Leap with a maintenance window")
 	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) || p.KubernetesMinor() == "" {
 		return bad
 	}
@@ -84,16 +93,14 @@ func (s Spec) Validate() error {
 }
 
 func (w Window) Validate() error {
-	bad := errors.New("invalid timezone or maintenance windows")
+	bad := errors.New("invalid timezone or maintenance window")
 	if w.Timezone == "" {
 		return bad
 	}
 	if _, err := time.LoadLocation(w.Timezone); err != nil {
 		return bad
 	}
-	a, e := time.Parse("15:04", w.ControlPlane)
-	b, f := time.Parse("15:04", w.Worker)
-	if e != nil || f != nil || a.Format("15:04") != w.ControlPlane || b.Format("15:04") != w.Worker || b.Sub(a) < time.Hour {
+	if start, err := time.Parse("15:04", w.Nodes); err != nil || start.Format("15:04") != w.Nodes {
 		return bad
 	}
 	if _, err := time.Parse("15:04", w.Edge); w.Edge != "" && err != nil {
@@ -104,12 +111,8 @@ func (w Window) Validate() error {
 
 // Start is the time at which a host with this role looks for updates.
 func (w Window) Start(role string) string {
-	switch role {
-	case "control-plane":
-		return w.ControlPlane
-	case "edge":
+	if role == "edge" {
 		return w.Edge
-	default:
-		return w.Worker
 	}
+	return w.Nodes
 }

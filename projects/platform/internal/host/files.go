@@ -44,11 +44,7 @@ const connections = "/etc/NetworkManager/system-connections/"
 func (i Inventory) directories(root, id string) []string {
 	names := []string{"common", EdgeRole}
 	if role := i.host(id).Role; role != EdgeRole {
-		service := "agent"
-		if i.Hosts.Nodes[id].server() {
-			service = "server"
-		}
-		names = []string{"common", "node", service, role, id}
+		names = []string{"common", "node", role, id}
 	}
 	var result []string
 	for _, name := range names {
@@ -189,6 +185,7 @@ func (i Inventory) values(root, id string) (map[string]string, error) {
 		"host.dns":              n.Network.DNS,
 		"host.mac":              strings.ToUpper(n.Network.MAC),
 		"host.labels":           i.registrationLabels(id),
+		"host.taints":           list(n.Taints),
 		"cluster.apiServerHost": i.Cluster.API,
 		"gateway.publicIPv4":    i.Gateway.Public,
 		snapshotValue:           string(snapshot),
@@ -211,14 +208,14 @@ func (i Inventory) secrets(id string) map[string]credential {
 	}
 	n := i.Hosts.Nodes[id]
 	result := map[string]credential{}
-	if n.server() {
-		result["k3s.agentToken"] = credential{n.K3s.AgentToken, safeToken.MatchString}
-		result["k3s.serverToken"] = credential{n.K3s.ServerToken, safeToken.MatchString}
-		result["k3s.oidcIssuer"] = credential{n.K3s.Issuer, validIssuer}
-		result["k3s.oidcClientID"] = credential{n.K3s.Client, safeToken.MatchString}
+	if k := i.Platform.Kubernetes; n.Role == Server {
+		result["k3s.agentToken"] = credential{k.AgentToken, safeToken.MatchString}
+		result["k3s.serverToken"] = credential{k.ServerToken, safeToken.MatchString}
+		result["k3s.oidcIssuer"] = credential{k.Issuer, validIssuer}
+		result["k3s.oidcClientID"] = credential{k.Client, safeToken.MatchString}
 	} else {
 		// The token of an agent carries the checksum of the cluster CA.
-		result["k3s.agentToken"] = credential{n.K3s.AgentToken, secure.MatchString}
+		result["k3s.agentToken"] = credential{n.JoinToken, secure.MatchString}
 	}
 	if i.usesDatastore(id) {
 		d := i.Platform.Datastore
@@ -235,7 +232,7 @@ func (i Inventory) secrets(id string) map[string]credential {
 
 // usesDatastore is true for a server whose k3s keeps its state in T4.
 func (i Inventory) usesDatastore(id string) bool {
-	return i.Platform.Datastore != nil && i.Hosts.Nodes[id].server()
+	return i.Platform.Datastore != nil && i.Hosts.Nodes[id].Role == Server
 }
 
 func validCertificate(text string) bool {

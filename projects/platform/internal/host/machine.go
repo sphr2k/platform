@@ -18,12 +18,11 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/ssh"
 )
 
-// Roles as an operator reads them. The host configuration calls the first two
-// server and agent.
+// Roles of the machines. Server and agent are the two modes of k3s.
 const (
-	ControlPlane = "control-plane"
-	Worker       = "worker"
-	EdgeRole     = "edge"
+	Server   = "server"
+	Agent    = "agent"
+	EdgeRole = "edge"
 )
 
 // remote runs a shell command as root. Commands never print their input and
@@ -37,20 +36,16 @@ type Declared struct {
 	port                              int
 }
 
-// Machines lists the declared hosts: control plane, workers, edge.
+// Machines lists the declared hosts: servers, agents, edge.
 func (i Inventory) Machines() []Declared {
 	var result []Declared
 	for name, node := range i.Hosts.Nodes {
-		role := Worker
-		if node.Role == "server" {
-			role = ControlPlane
-		}
-		result = append(result, Declared{Name: name, Role: role, Address: node.Address, Architecture: node.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Hosts.Defaults.SSH.Port})
+		result = append(result, Declared{Name: name, Role: node.Role, Address: node.Address, Architecture: node.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Hosts.Defaults.SSH.Port})
 	}
 	if i.hasEdge() {
 		result = append(result, Declared{Name: EdgeRole, Role: EdgeRole, Address: i.Gateway.Public, Architecture: i.Edge.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Edge.OCI.Port})
 	}
-	order := []string{ControlPlane, Worker, EdgeRole}
+	order := []string{Server, Agent, EdgeRole}
 	slices.SortFunc(result, func(a, b Declared) int {
 		if a.Role != b.Role {
 			return slices.Index(order, a.Role) - slices.Index(order, b.Role)

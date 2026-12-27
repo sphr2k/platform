@@ -14,8 +14,9 @@ const (
 
 func (i Inventory) placement(id string) map[string]string {
 	n := i.Hosts.Nodes[id]
+	// The label says where ordinary pods run, not what k3s runs there.
 	labels := map[string]string{roleLabel: "worker"}
-	if n.Role == "server" {
+	if len(n.Taints) > 0 {
 		labels[roleLabel] = "control-plane"
 	}
 	if i.Gateway.Worker == id {
@@ -27,12 +28,21 @@ func (i Inventory) placement(id string) map[string]string {
 	return labels
 }
 
-// registrationLabels is a YAML list in one line, for the k3s configuration.
+// registrationLabels are the labels for the k3s configuration.
 func (i Inventory) registrationLabels(id string) string {
 	labels := i.placement(id)
 	var items []string
 	for _, k := range slices.Sorted(maps.Keys(labels)) {
-		items = append(items, `"`+k+"="+labels[k]+`"`)
+		items = append(items, k+"="+labels[k])
 	}
-	return "[" + strings.Join(items, ", ") + "]"
+	return list(items)
+}
+
+// list writes plain words as a YAML list in one line.
+func list(items []string) string {
+	var quoted []string
+	for _, item := range items {
+		quoted = append(quoted, `"`+item+`"`)
+	}
+	return "[" + strings.Join(quoted, ", ") + "]"
 }
