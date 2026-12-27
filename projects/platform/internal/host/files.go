@@ -1,6 +1,8 @@
 package host
 
 import (
+	"crypto/x509"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -187,6 +189,9 @@ func (i Inventory) values(root, id string) (map[string]string, error) {
 		"gateway.publicIPv4":    i.Gateway.Public,
 		snapshotValue:           string(snapshot),
 	})
+	if i.usesDatastore(id) {
+		result["datastore.endpoint"], result["datastore.bucket"] = i.Platform.Datastore.S3.Endpoint, i.Platform.Datastore.S3.Bucket
+	}
 	return result, nil
 }
 
@@ -211,10 +216,40 @@ func (i Inventory) secrets(id string) map[string]credential {
 		// The token of a worker carries the checksum of the cluster CA.
 		result["k3s.agentToken"] = credential{n.K3s.AgentToken, secure.MatchString}
 	}
+	if i.usesDatastore(id) {
+		d := i.Platform.Datastore
+		result["datastore.accessKeyID"] = credential{d.S3.AccessKeyID, safeToken.MatchString}
+		result["datastore.secretAccessKey"] = credential{d.S3.SecretAccessKey, safeToken.MatchString}
+		result["datastore.peerCertificate"] = credential{d.Peer.Certificate, validCertificate}
+		result["datastore.peerKey"] = credential{d.Peer.PrivateKey, validKey}
+	}
 	if i.Gateway.Worker == id {
 		result["gateway.wireguardPrivateKey"] = credential{i.Gateway.Key, wireguardKey}
 	}
 	return result
+}
+
+// usesDatastore is true for a server whose k3s keeps its state in T4.
+func (i Inventory) usesDatastore(id string) bool {
+	return i.Platform.Datastore != nil && i.Hosts.Nodes[id].Role == "server"
+}
+
+func validCertificate(text string) bool {
+	block, _ := pem.Decode([]byte(text))
+	if block == nil || block.Type != "CERTIFICATE" {
+		return false
+	}
+	_, err := x509.ParseCertificate(block.Bytes)
+	return err == nil
+}
+
+func validKey(text string) bool {
+	block, _ := pem.Decode([]byte(text))
+	if block == nil || block.Type != "PRIVATE KEY" {
+		return false
+	}
+	_, err := x509.ParsePKCS8PrivateKey(block.Bytes)
+	return err == nil
 }
 
 func validIssuer(issuer string) bool {

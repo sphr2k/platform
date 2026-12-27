@@ -74,7 +74,7 @@ func (k *kind) Plan(ctx context.Context, names []string) ([]*resource.Plan, erro
 	}
 	operation := gitops.Operation{
 		RepoRoot: k.source.Root, GitOpsCheckout: k.source.GitOpsCheckout(), Renderer: k.renderer(),
-		GitOpsRevision: inventory.Cluster.GitOps.Revision, KubernetesVersion: inventory.Platform.Kubernetes.Version,
+		GitOpsRevision: inventory.Cluster.GitOps.Revision, KubernetesVersion: inventory.Platform.KubernetesMinor(),
 		AllowMassDeletions: k.allowMassDeletions, SyncLocalCheckout: !hosted(),
 	}
 	name := "apps"
@@ -205,7 +205,7 @@ func (k *kind) Export(ctx context.Context, names []string, to string) ([]string,
 	if err := os.Mkdir(to, 0o700); err != nil {
 		return nil, err
 	}
-	options := gitops.RenderOptions{Output: to, KubernetesVersion: inventory.Platform.Kubernetes.Version}
+	options := gitops.RenderOptions{Output: to, KubernetesVersion: inventory.Platform.KubernetesMinor()}
 	if all {
 		_, err := k.renderer().Render(ctx, options)
 		return []string{to}, err

@@ -10,6 +10,24 @@ import (
 )
 
 type Distribution struct{ Distribution, Version string }
+
+// Image is a distribution whose program comes from an image.
+type Image struct{ Distribution, Version, Digest string }
+
+// Datastore keeps the state of the cluster outside k3s. Without it, k3s uses SQLite.
+type Datastore struct {
+	Image `yaml:",inline"`
+	S3    struct {
+		Endpoint, Bucket string
+		AccessKeyID      secretref.Value `yaml:"accessKeyID"`
+		SecretAccessKey  secretref.Value `yaml:"secretAccessKey"`
+	} `yaml:"s3"`
+	// Peer is the identity that the servers share among themselves.
+	Peer struct {
+		Certificate secretref.Value
+		PrivateKey  secretref.Value `yaml:"privateKey"`
+	}
+}
 type Window struct {
 	Timezone     string
 	ControlPlane string `yaml:"controlPlane"`
@@ -23,7 +41,8 @@ type Updates struct {
 }
 type Platform struct {
 	OS         Distribution `yaml:"os"`
-	Kubernetes Distribution
+	Kubernetes Image
+	Datastore  *Datastore
 	Updates    Updates
 }
 type GitOps struct {
@@ -42,12 +61,23 @@ type Spec struct {
 	Cluster  *Cluster
 }
 
-var minor = regexp.MustCompile(`^[1-9][0-9]*\.[0-9]+$`)
+var (
+	minor      = regexp.MustCompile(`^[1-9][0-9]*\.[0-9]+$`)
+	k3sVersion = regexp.MustCompile(`^v([1-9][0-9]*\.[0-9]+)\.[0-9]+-k3s[0-9]+$`)
+)
+
+// KubernetesMinor is the version for which charts are rendered.
+func (p Platform) KubernetesMinor() string {
+	if match := k3sVersion.FindStringSubmatch(p.Kubernetes.Version); match != nil {
+		return match[1]
+	}
+	return ""
+}
 
 func (s Spec) Validate() error {
 	p, c := s.Platform, s.Cluster
 	bad := errors.New("invalid platform or cluster: expected one k3s cluster on openSUSE Leap with distinct maintenance windows")
-	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) || !minor.MatchString(p.Kubernetes.Version) {
+	if p == nil || c == nil || c.Name == "" || c.Context == "" || c.API == "" || c.GitOps.Repository == "" || c.GitOps.Revision == "" || p.OS.Distribution != "leap" || p.Kubernetes.Distribution != "k3s" || !minor.MatchString(p.OS.Version) || p.KubernetesMinor() == "" {
 		return bad
 	}
 	return p.Updates.Window.Validate()

@@ -20,23 +20,28 @@ import (
 
 	"github.com/sphr2k/platform/projects/platform/internal/agent/verify"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
+	"github.com/sphr2k/platform/projects/platform/internal/inventory"
 )
 
-// binary is a program that a node gets from an image of the cluster. The
-// manifests pin the image, so host and cluster use the same release.
-type binary struct {
-	path, manifest, repository, file string
-}
+// binary is a program that a node gets from an image.
+type binary struct{ path, repository, file string }
+
+// agentManifest pins the agent, so host and cluster use the same release.
+const agentManifest = "cluster/platform/15-platform-operator/40-operator.yaml"
 
 var (
 	agentProgram = binary{
-		path: "/usr/local/bin/platform-agent", manifest: "cluster/platform/15-platform-operator/40-operator.yaml",
+		path:       "/usr/local/bin/platform-agent",
 		repository: "ghcr.io/sphr2k/platform/platform-agent", file: "/ko-app/platform-agent",
 	}
-	// The system-upgrade-controller replaces k3s afterwards.
+	// The inventory pins these two. The system-upgrade-controller replaces them afterwards.
 	k3sProgram = binary{
-		path: "/usr/local/bin/k3s", manifest: "cluster/platform/50-system-upgrade/30-k3s.yaml",
+		path:       "/usr/local/bin/k3s",
 		repository: "docker.io/rancher/k3s-upgrade", file: "/opt/k3s",
+	}
+	t4Program = binary{
+		path:       "/usr/local/bin/t4",
+		repository: "ghcr.io/t4db/t4", file: "/t4",
 	}
 )
 
@@ -45,15 +50,20 @@ const maxProgram = 256 << 20
 // release is a pinned image.
 type release struct{ repository, version, digest string }
 
-func (b binary) release(root string) (release, error) {
-	data, err := os.ReadFile(filepath.Join(root, b.manifest))
+func (b binary) pinned(image inventory.Image) release {
+	return release{b.repository, image.Version, image.Digest}
+}
+
+func agentRelease(root string) (release, error) {
+	b := agentProgram
+	data, err := os.ReadFile(filepath.Join(root, agentManifest))
 	if err != nil {
 		return release{}, err
 	}
 	pattern := regexp.MustCompile(`image: ` + regexp.QuoteMeta(b.repository) + `:([\w.-]+)@(sha256:[a-f0-9]{64})\s`)
 	match := pattern.FindSubmatch(data)
 	if match == nil {
-		return release{}, fmt.Errorf("%s does not pin %s by version and digest", b.manifest, b.repository)
+		return release{}, fmt.Errorf("%s does not pin %s by version and digest", agentManifest, b.repository)
 	}
 	return release{b.repository, string(match[1]), string(match[2])}, nil
 }

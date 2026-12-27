@@ -120,6 +120,8 @@ const (
 	updateTimer = "transactional-update.timer"
 	clockWait   = "chrony-wait.service"
 	forwarding  = "edge-ingress.service"
+	// datastoreUnit runs T4, the datastore of k3s.
+	datastoreUnit = "t4.service"
 )
 
 // factsScript prints every fact below a heading. It changes nothing.
@@ -130,7 +132,7 @@ echo "@@ machine"; uname -m
 echo "@@ kernel"; uname -r
 echo "@@ root"; findmnt -no OPTIONS /
 echo "@@ disk"; df -B1 --output=size,used /var | tail -n 1
-echo "@@ programs"; for f in /usr/local/bin/k3s; do if test -x "$f"; then echo "$f"; fi; done
+echo "@@ programs"; for f in /usr/local/bin/k3s /usr/local/bin/t4; do if test -x "$f"; then echo "$f"; fi; done
 echo "@@ packages"; if command -v rpm >/dev/null; then rpm -qa --qf "%{NAME}\n"; fi
 echo "@@ active"; for u in ` + units + `; do if systemctl is-active --quiet "$u"; then echo "$u"; fi; done
 echo "@@ enabled"; for u in ` + units + `; do if systemctl is-enabled --quiet "$u" 2>/dev/null; then echo "$u"; fi; done
@@ -148,7 +150,7 @@ var unwanted = []string{
 	"cockpit.socket",
 }
 
-const units = "k3s.service k3s-agent.service platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket " + forwarding
+const units = "k3s.service k3s-agent.service " + datastoreUnit + " platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket " + forwarding
 
 type facts map[string]string
 
