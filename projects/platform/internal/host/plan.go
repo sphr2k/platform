@@ -52,7 +52,7 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 	}
 	missing := slices.DeleteFunc(packages, func(name string) bool { return facts.has("packages", name) })
 	// Without the wait, time-sync.target is reached before the clock is right. The Pi has no clock of its own.
-	services := []string{clockWait}
+	services, stopped := []string{clockWait}, slices.Clone(unwanted)
 	if p.inventory.Platform.Updates.Enabled {
 		services = append(services, updateTimer)
 	}
@@ -70,9 +70,11 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 		// k3s needs the SELinux rules of its package before it creates any file.
 		if len(missing) == 0 {
 			services = append(services, members...)
+			_, other := k3sServices(p.inventory.Hosts.Nodes[declared.Name])
+			stopped = append(stopped, other)
 		}
 	}
-	p.units(facts, services)
+	p.units(facts, services, stopped)
 	if len(missing) > 0 {
 		p.plan.Notes = append(p.plan.Notes, "restart the host after the packages are installed, then apply again")
 		// Last, because the new snapshot starts with a copy of /etc.
@@ -88,6 +90,14 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 	return nil
 }
 
+// k3sServices returns the service of this node and the one that must not run next to it.
+func k3sServices(n Node) (service, other string) {
+	if n.server() {
+		return "k3s.service", "k3s-agent.service"
+	}
+	return "k3s-agent.service", "k3s.service"
+}
+
 // node plans what only a member of the cluster has. It returns the services of k3s in starting order.
 func (p *planner) node(ctx context.Context, declared Declared, facts facts, files []file) ([]string, error) {
 	node := p.inventory.Hosts.Nodes[declared.Name]
@@ -101,10 +111,7 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts, file
 				"Create volume group "+group.Name, func(ctx context.Context) error { return group.create(ctx, p.run) })
 		}
 	}
-	service := "k3s.service"
-	if node.Role == "agent" {
-		service = "k3s-agent.service"
-	}
+	service, _ := k3sServices(node)
 	running := facts.has("active", service)
 	invocation, pending, err := p.invocation(ctx, service)
 	if err != nil {
@@ -131,8 +138,8 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts, file
 }
 
 // units plans the services that have to run and those that must not.
-func (p *planner) units(facts facts, services []string) {
-	for _, unit := range unwanted {
+func (p *planner) units(facts facts, services, stopped []string) {
+	for _, unit := range stopped {
 		if !facts.has("enabled", unit) && !facts.has("active", unit) {
 			continue
 		}

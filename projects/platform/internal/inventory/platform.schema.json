@@ -198,6 +198,7 @@
       "required": ["role", "architecture", "address", "network", "k3s"],
       "properties": {
         "role": {"enum": ["control-plane", "worker"]},
+        "server": {"const": true, "description": "The worker also runs a server of k3s. Needs platform.datastore."},
         "lvm": {
           "type": "object", "additionalProperties": false,
           "required": ["volumeGroup", "partUUID"],
@@ -230,8 +231,12 @@
         }
       },
       "if": {"properties": {"role": {"const": "control-plane"}}},
-      "then": {"properties": {"lvm": false, "k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
-      "else": {"properties": {"k3s": {"maxProperties": 1}}}
+      "then": {"properties": {"lvm": false, "server": false, "k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
+      "else": {
+        "if": {"required": ["server"]},
+        "then": {"properties": {"k3s": {"required": ["serverToken", "oidcIssuer", "oidcClientID"]}}},
+        "else": {"properties": {"k3s": {"maxProperties": 1}}}
+      }
     }
   }
 }
