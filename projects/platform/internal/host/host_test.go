@@ -76,7 +76,9 @@ hosts:
 `
 	const join = "\n    joinToken: {secretRef: {provider: lab, key: JOIN}}"
 	agent := strings.Replace(second, "xps:\n    role: server", "xps:\n    role: agent"+join, 1)
-	for _, valid := range []string{second, agent} {
+	const api = "apiServerHost: 192.168.10."
+	shared := strings.Replace(second, api+"1", api+"9", 1)
+	for _, valid := range []string{second, agent, shared} {
 		if _, err := load(valid); err != nil {
 			t.Fatal(err)
 		}
@@ -88,6 +90,9 @@ hosts:
 	for _, invalid := range []string{
 		strings.Replace(second, datastore, "", 1),
 		strings.Replace(agent, join, "", 1),
+		// One server cannot share its address, and an agent has no API.
+		strings.Replace(agent, api+"1", api+"9", 1),
+		strings.Replace(agent, api+"1", api+"2", 1),
 		strings.Replace(second, "xps:\n    role: server", "xps:\n    role: server"+join, 1),
 	} {
 		if _, err := load(invalid); err == nil {
