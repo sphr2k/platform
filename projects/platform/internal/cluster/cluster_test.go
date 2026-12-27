@@ -258,7 +258,14 @@ func TestKubeconfigContainsNoSecret(t *testing.T) {
 	if _, err := kubeconfig(laboratory(), append(slices.Clone(ca), ca...)); err == nil {
 		t.Fatal("accepted additional PEM data")
 	}
-	data, err := kubeconfig(laboratory(), ca)
+	lab := laboratory()
+	lab.Cluster.Domain = "lab.example.org"
+	lab.Hosts.Nodes = map[string]host.Node{
+		"first":  {Role: host.Server, Address: "192.168.10.1"},
+		"second": {Role: host.Server, Address: "192.168.10.2"},
+		"third":  {Role: host.Agent, Address: "192.168.10.3"},
+	}
+	data, err := kubeconfig(lab, ca)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -271,6 +278,18 @@ func TestKubeconfigContainsNoSecret(t *testing.T) {
 		!slices.Contains(user.Exec.Args, "--oidc-client-id=test-client") || !slices.Contains(user.Exec.Args, "--token-cache-storage=keyring") {
 		t.Fatalf("%+v", user)
 	}
+	// The first server has the address of the default, and an agent has no API.
+	servers := map[string]string{"test": "https://192.168.10.1:6443", "test-second": "https://192.168.10.2:6443", "test-remote": "https://api.lab.example.org"}
+	if len(config.Contexts) != len(servers) || len(config.AuthInfos) != 1 {
+		t.Fatalf("%+v", config.Contexts)
+	}
+	for name, server := range servers {
+		context := config.Contexts[name]
+		if context == nil || context.Cluster != name || context.AuthInfo != "test" || config.Clusters[name].Server != server ||
+			(len(config.Clusters[name].CertificateAuthorityData) == 0) != (name == "test-remote") {
+			t.Fatal(name)
+		}
+	}
 	path := filepath.Join(t.TempDir(), "test.yaml")
 	for range 2 {
 		if err := save(path, data); err != nil {
@@ -280,7 +299,30 @@ func TestKubeconfigContainsNoSecret(t *testing.T) {
 	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
 		t.Fatal("unsafe permissions")
 	}
-	if save(path, []byte("different")) == nil {
-		t.Fatal("overwrote another kubeconfig")
+	lab.Cluster.API = "192.168.10.9"
+	moved, err := kubeconfig(lab, ca)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := save(path, moved); err != nil {
+		t.Fatal("refused to update its own export", err)
+	}
+	if now, err := os.ReadFile(path); err != nil || !slices.Equal(now, moved) {
+		t.Fatal("kept the old export")
+	}
+	for _, other := range []string{
+		"different",
+		strings.ReplaceAll(string(moved), "name: test\n", "name: other\n"),
+		strings.Replace(string(moved), "  user:\n    exec:", "  user:\n    token: private\n    exec:", 1),
+	} {
+		if other == string(moved) {
+			t.Fatal("the case changes nothing")
+		}
+		if err := os.WriteFile(path, []byte(other), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if save(path, moved) == nil {
+			t.Fatal("overwrote another kubeconfig")
+		}
 	}
 }
