@@ -1,6 +1,7 @@
 package host
 
 import (
+	"encoding/base64"
 	"fmt"
 	"net/netip"
 	"strings"
@@ -41,7 +42,7 @@ func (n Node) tunnelAddress() string {
 
 // atOracle is true for a machine that starts from an imported image.
 func (i Inventory) atOracle(name string) bool {
-	return i.host(name).Role == EdgeRole || i.Hosts.Nodes[name].OCI != nil
+	return i.Hosts.Nodes[name].OCI != nil
 }
 
 // validateRemote checks the tunnel and the values of Oracle. claim fails for an address or a key that is in use.
@@ -75,6 +76,11 @@ func (i Inventory) validateRemote(id string, claim func(string) bool) error {
 func private(address string) bool {
 	a, err := netip.ParseAddr(address)
 	return err == nil && a.Is4() && a.IsPrivate()
+}
+
+func wireguardKey(s string) bool {
+	b, err := base64.StdEncoding.DecodeString(s)
+	return err == nil && len(b) == 32 && base64.StdEncoding.EncodeToString(b) == s && strings.Trim(string(b), "\x00") != ""
 }
 
 func hostKey(line string) bool {

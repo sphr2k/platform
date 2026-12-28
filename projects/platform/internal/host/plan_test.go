@@ -3,7 +3,6 @@ package host
 import (
 	"archive/tar"
 	"bytes"
-	"encoding/base64"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -320,40 +319,5 @@ func TestProgram(t *testing.T) {
 	}
 	if _, err := program(bytes.NewReader(image.Bytes()), "/opt/missing"); err == nil {
 		t.Fatal("found a missing program")
-	}
-}
-
-func TestEdgeConverges(t *testing.T) {
-	inventory, root := laboratory(), checkout(t)
-	inventory.Hosts.Defaults.SSH = Settings{User: "root", Port: 22}
-	inventory.Edge = &Edge{Architecture: "amd64", Key: reference("WIREGUARD")}
-	inventory.Edge.OCI.Port, inventory.Edge.OCI.Address = 2222, "10.0.0.1"
-	inventory.Gateway.Address = "10.0.0.2"
-	inventory.Platform.Updates.Window.Edge = "02:00"
-	const files, tunnel = "infrastructure/hosts/edge/files", connections + "wg-ingress.nmconnection"
-	write(t, root, files+edgeRules, "dnat to {{ gateway.workerAddress }}\n")
-	write(t, root, files+tunnel, "private-key={{ edge.wireguardPrivateKey }}\naddress1={{ edge.address }}/30\n")
-	write(t, root, "infrastructure/hosts/common/files/etc/window", "{{ updates.start }} {{ ssh.port }}\n")
-
-	key := base64.StdEncoding.EncodeToString([]byte(strings.Repeat("x", 32)))
-	facts := workerFacts()
-	facts[marker], facts["agent"], facts["programs"], facts["packages"] = "edge", "", "", ""
-	machine := &fake{t: t, secrets: []string{key}, facts: facts, files: map[string][]byte{}, answers: map[string]string{"systemctl enable --now": ""}}
-	values := map[string]string{"WIREGUARD": key}
-	plan := machine.plan(inventory, root, "edge", values)
-	want := []string{"create private file wg-ingress.nmconnection", "create " + edgeRules, "create /etc/window",
-		"start " + clockWait, "start " + updateTimer, "start " + forwarding}
-	if got := targets(plan); !slices.Equal(got, want) || len(plan.Notes) != 1 {
-		t.Fatal(got, plan.Notes)
-	}
-	machine.apply(plan)
-	if string(machine.files[tunnel]) != "private-key="+key+"\naddress1=10.0.0.1/30\n" || string(machine.files["/etc/window"]) != "02:00 2222\n" ||
-		string(machine.files[edgeRules]) != "dnat to 10.0.0.2\n" {
-		t.Fatal("wrong files")
-	}
-	units := clockWait + "\n" + updateTimer + "\n" + forwarding
-	facts["active"], facts["enabled"] = units, units
-	if plan = machine.plan(inventory, root, "edge", values); len(plan.Changes) != 0 || len(plan.Risks) != 0 {
-		t.Fatal("not converged", targets(plan), plan.Risks)
 	}
 }

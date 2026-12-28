@@ -30,7 +30,6 @@ type Status struct {
 	Updates      *Updates          `json:"updates,omitempty"`
 	Node         *NodeStatus       `json:"node,omitempty"`
 	ImageGuard   *ImageGuardStatus `json:"imageGuard,omitempty"`
-	Ingress      *Ingress          `json:"ingress,omitempty"`
 	tone         resource.Tone
 }
 
@@ -76,12 +75,6 @@ type ImageGuardStatus struct {
 	Problem          string         `json:"problem,omitempty"`
 	Images           map[string]int `json:"imagesByCoverage"`
 	Uncovered        []string       `json:"uncovered,omitempty"`
-}
-
-type Ingress struct {
-	Forwarding bool   `json:"forwarding"`
-	Tunnel     bool   `json:"tunnel"`
-	Peer       string `json:"peer"`
 }
 
 // members is what the cluster knows about its hosts.
@@ -177,36 +170,22 @@ func (s *Status) evaluate(inventory Inventory, facts facts, failure error, known
 		}
 	}
 	set := func(state string, tone resource.Tone) { s.State, s.tone = state, tone }
-	if s.Role == EdgeRole {
-		if facts != nil {
-			s.Ingress = &Ingress{Forwarding: facts.has("active", forwarding), Tunnel: facts["tunnel"] != "", Peer: inventory.Gateway.Worker}
-		}
-		switch {
-		case failure != nil:
-			set("Unknown", resource.Attention)
-		case s.Ingress.Forwarding && s.Ingress.Tunnel:
-			set("Ready", resource.Good)
-		default:
-			set("NotReady", resource.Bad)
-		}
-	} else {
-		node, joined := known.nodes[s.Name]
-		if joined {
-			s.node(node, known)
-		}
-		switch {
-		case known.err != nil:
-			set("Unknown", resource.Attention)
-			failure = errors.Join(fmt.Errorf("no Kubernetes state: %w", known.err), failure)
-		case !joined:
-			set("NotJoined", resource.Attention)
-		case !s.Node.Ready:
-			set("NotReady", resource.Bad)
-		case s.Node.Cordoned:
-			set("Cordoned", resource.Attention)
-		default:
-			set("Ready", resource.Good)
-		}
+	node, joined := known.nodes[s.Name]
+	if joined {
+		s.node(node, known)
+	}
+	switch {
+	case known.err != nil:
+		set("Unknown", resource.Attention)
+		failure = errors.Join(fmt.Errorf("no Kubernetes state: %w", known.err), failure)
+	case !joined:
+		set("NotJoined", resource.Attention)
+	case !s.Node.Ready:
+		set("NotReady", resource.Bad)
+	case s.Node.Cordoned:
+		set("Cordoned", resource.Attention)
+	default:
+		set("Ready", resource.Good)
 	}
 	if failure != nil {
 		s.Problem = strings.ReplaceAll(failure.Error(), "\n", ", ")
@@ -229,7 +208,7 @@ func (s *Status) updates(inventory Inventory, facts facts) {
 	window := inventory.Platform.Updates.Window
 	s.Updates = &Updates{
 		Enabled: facts.has("enabled", updateTimer), Timer: facts.has("active", updateTimer),
-		Restart: facts["restart"] != "", Window: window.Start(s.Role) + " " + window.Timezone,
+		Restart: facts["restart"] != "", Window: window.Nodes + " " + window.Timezone,
 	}
 }
 

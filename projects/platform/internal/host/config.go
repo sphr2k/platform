@@ -1,5 +1,4 @@
-// Package host manages the machines independently of Kubernetes availability: the
-// nodes of the cluster and the edge.
+// Package host manages the nodes of the cluster independently of Kubernetes availability.
 package host
 
 import (
@@ -67,11 +66,9 @@ type Inventory struct {
 	}
 	Gateway struct {
 		Worker  string
-		Address string          `yaml:"workerAddress"`
-		Key     secretref.Value `yaml:"wireguardPrivateKey"`
-		Public  string          `yaml:"publicIPv4"`
+		Address string `yaml:"workerAddress"`
+		Public  string `yaml:"publicIPv4"`
 	}
-	Edge   *Edge
 	Router *inventory.Router
 	Auth   struct {
 		KubernetesAPI struct {
@@ -86,7 +83,7 @@ type Inventory struct {
 var label = regexp.MustCompile("^[a-z][a-z0-9-]{0,61}[a-z0-9]$")
 
 // Directories below infrastructure/hosts that are not hosts.
-var reserved = []string{"common", "node", Server, Agent, EdgeRole}
+var reserved = []string{"common", "node", Server, Agent}
 
 var bad = errors.New("invalid host inventory")
 
@@ -186,19 +183,11 @@ func (i Inventory) validate() error {
 		if n, ok := i.Hosts.Nodes[g.Worker]; !ok || len(n.Taints) > 0 {
 			return bad
 		}
-		if err := i.Secrets.Providers.Check(g.Key); err != nil {
-			return err
-		}
 		for _, v := range []string{g.Public, g.Address} {
 			a, err := netip.ParseAddr(v)
 			if err != nil || !a.Is4() || !a.IsGlobalUnicast() {
 				return bad
 			}
-		}
-	}
-	if i.hasEdge() {
-		if err := i.validateEdge(); err != nil {
-			return err
 		}
 	}
 	if i.Router != nil {

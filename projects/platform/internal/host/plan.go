@@ -22,9 +22,6 @@ const (
 	k3sPackageKey = "https://rpm.rancher.io/public.key"
 )
 
-// edgeRules are the forwarding rules of the edge.
-const edgeRules = "/etc/edge-ingress.nft"
-
 // planner compares one machine with the inventory.
 type planner struct {
 	inventory Inventory
@@ -56,23 +53,16 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 	if p.inventory.Platform.Updates.Enabled {
 		services = append(services, updateTimer)
 	}
-	if declared.Role == EdgeRole {
-		if _, err := p.files(ctx, files, "", false, ""); err != nil {
-			return err
-		}
-		services = append(services, forwarding)
-	} else {
-		members, err := p.node(ctx, declared, facts, files)
-		if err != nil {
-			return err
-		}
-		services = append(services, "platform-agent.service")
-		// k3s needs the SELinux rules of its package before it creates any file.
-		if len(missing) == 0 {
-			services = append(services, members...)
-			_, other := k3sServices(p.inventory.Hosts.Nodes[declared.Name])
-			stopped = append(stopped, other)
-		}
+	members, err := p.node(ctx, declared, facts, files)
+	if err != nil {
+		return err
+	}
+	services = append(services, "platform-agent.service")
+	// k3s needs the SELinux rules of its package before it creates any file.
+	if len(missing) == 0 {
+		services = append(services, members...)
+		_, other := k3sServices(p.inventory.Hosts.Nodes[declared.Name])
+		stopped = append(stopped, other)
 	}
 	p.units(facts, services, stopped)
 	if len(missing) > 0 {
@@ -98,7 +88,7 @@ func k3sServices(n Node) (service, other string) {
 	return "k3s-agent.service", "k3s.service"
 }
 
-// node plans what only a member of the cluster has. It returns the services of k3s in starting order.
+// node plans the files, storage and programs of k3s. It returns the services of k3s in starting order.
 func (p *planner) node(ctx context.Context, declared Declared, facts facts, files []file) ([]string, error) {
 	node := p.inventory.Hosts.Nodes[declared.Name]
 	if group := node.LVM; group != nil {
@@ -237,9 +227,6 @@ func activation(path string) (command, note string) {
 		return "systemctl daemon-reload && systemctl try-restart platform-agent.service", ""
 	case strings.HasPrefix(path, units):
 		return "systemctl daemon-reload", ""
-	case path == edgeRules:
-		// Invalid rules must not replace the active ones.
-		return "nft --check -f \"$dst\"\nif systemctl is-active --quiet " + forwarding + "; then systemctl restart " + forwarding + "; fi", ""
 	case strings.HasPrefix(path, "/etc/sysctl.d/"):
 		return "systemctl restart systemd-sysctl.service", ""
 	case strings.HasPrefix(path, "/etc/modules-load.d/"):

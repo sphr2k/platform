@@ -30,13 +30,6 @@ func (s *Status) View() resource.View {
 	if s.ImageGuard != nil {
 		view.Sections = append(view.Sections, s.imageGuardSection())
 	}
-	if i := s.Ingress; i != nil {
-		section := resource.Section{Title: "Ingress"}
-		section.Add("forwarding", check(i.Forwarding, "active", "inactive"))
-		section.Add("tunnel", check(i.Tunnel, "configured", "missing"))
-		section.Add("peer", resource.Text(i.Peer))
-		view.Sections = append(view.Sections, section)
-	}
 	view.Summary = []resource.Value{resource.Text(s.Role), view.Status, resource.Text(system), resource.Text(kubelet), resource.Text(s.Address),
 		window, resource.Text(agent), resource.Text(s.Architecture)}
 	return view
