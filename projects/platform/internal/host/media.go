@@ -21,7 +21,7 @@ func (i Inventory) exportMedia(ctx context.Context, root, name, to string) (path
 	if err != nil {
 		return "", err
 	}
-	imported := i.host(name).Role == EdgeRole
+	imported := i.atOracle(name)
 	if to == "" {
 		to = name + ".img"
 		if imported {
@@ -46,7 +46,7 @@ func (i Inventory) exportMedia(ctx context.Context, root, name, to string) (path
 		defer os.Remove(image.Name())
 		defer image.Close()
 	}
-	if err := downloadImage(ctx, i.Platform.OS.Version, i.host(name).Architecture, image); err != nil {
+	if err := downloadImage(ctx, i.Platform.OS.Version, imageVariant(i.host(name).Architecture, imported), image); err != nil {
 		return "", err
 	}
 	start, err := bootPartition(image)
@@ -97,8 +97,8 @@ func (i Inventory) combustion(root, name string) ([]mediaFile, error) {
 		result = append(result, mediaFile{short, f.data})
 		script = append(script, fmt.Sprintf("install -D -m %o %s %s", f.mode, short, f.path))
 	}
-	// The edge gets its address from Oracle.
-	if !network && declared.Role != EdgeRole {
+	// A machine at Oracle gets its address from there.
+	if !network && !i.atOracle(name) {
 		return nil, errors.New("no network connection for " + name + " below infrastructure/hosts")
 	}
 	if declared.port != 22 {

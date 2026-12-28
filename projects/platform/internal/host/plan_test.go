@@ -98,7 +98,7 @@ func TestNewWorkerConvergesOnce(t *testing.T) {
 	if got := string(machine.files[lanPath]); got != "mac-address=02:00:00:00:00:0A\naddress1=192.0.2.18/24\n" {
 		t.Fatal(got)
 	}
-	if got := string(machine.files[k3sConfig]); got != "server: https://192.0.2.17:6443\nnode-label: [\"platform.sphr2k.io/role=worker\"]\n" {
+	if got := string(machine.files[k3sConfig]); got != "server: https://192.0.2.17:6443\nnode-label: [\"platform.sphr2k.io/location=home\", \"platform.sphr2k.io/role=worker\"]\n" {
 		t.Fatal(got)
 	}
 
@@ -118,7 +118,7 @@ func TestExistingValuesAndRunningServicesStay(t *testing.T) {
 	facts["active"], facts["enabled"] = units, units
 	machine := &fake{t: t, facts: facts, answers: map[string]string{"systemctl show": "first", "umask 077; cat >" + restartMarker: ""}, files: map[string][]byte{
 		tokenPath: []byte("other"), seedPath: []byte("{}"), lanPath: []byte("mac-address=02:00:00:00:00:0A\naddress1=192.0.2.18/24\n"),
-		k3sConfig: []byte("server: https://192.0.2.99:6443\nnode-label: [\"platform.sphr2k.io/role=worker\"]\n"),
+		k3sConfig: []byte("server: https://192.0.2.99:6443\nnode-label: [\"platform.sphr2k.io/location=home\", \"platform.sphr2k.io/role=worker\"]\n"),
 	}}
 	values := map[string]string{"JOIN": "K10" + strings.Repeat("b", 64) + "::next"}
 	plan := machine.plan(inventory, root, "east", values)

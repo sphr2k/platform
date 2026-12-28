@@ -33,7 +33,7 @@ type file struct {
 }
 
 var (
-	placeholder = regexp.MustCompile(`\{\{ ([A-Za-z0-9.]+) \}\}`)
+	placeholder = regexp.MustCompile(`\{\{ ([A-Za-z0-9.-]+) \}\}`)
 	safePath    = regexp.MustCompile(`^(/[A-Za-z0-9_@.-]+)+$`)
 	packageName = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9+._-]*$`)
 	safeToken   = regexp.MustCompile("^[!-~]+$")
@@ -182,16 +182,31 @@ func (i Inventory) values(root, id string) (map[string]string, error) {
 	}
 	maps.Copy(result, map[string]string{
 		"host.address":          n.Address,
-		"host.prefix":           strconv.Itoa(n.Network.Prefix),
-		"host.gateway":          n.Network.Gateway,
-		"host.dns":              n.Network.DNS,
-		"host.mac":              strings.ToUpper(n.Network.MAC),
 		"host.labels":           i.registrationLabels(id),
 		"host.taints":           list(n.Taints),
 		"cluster.apiServerHost": i.Cluster.API,
 		"gateway.publicIPv4":    i.Gateway.Public,
 		snapshotValue:           string(snapshot),
 	})
+	if n.OCI == nil {
+		maps.Copy(result, map[string]string{
+			"host.prefix":  strconv.Itoa(n.Network.Prefix),
+			"host.gateway": n.Network.Gateway,
+			"host.dns":     n.Network.DNS,
+			"host.mac":     strings.ToUpper(n.Network.MAC),
+		})
+	}
+	// Every host may name the ends of all tunnels. An address that is not known yet stops the plan.
+	for name, peer := range i.Hosts.Nodes {
+		if peer.WireGuard == nil {
+			continue
+		}
+		prefix := "wireguard." + name + "."
+		result[prefix+"address"], result[prefix+"nodeAddress"], result[prefix+"publicKey"] = peer.tunnelAddress(), peer.Address, peer.WireGuard.PublicKey
+		if peer.OCI != nil && peer.OCI.PublicAddress != "" {
+			result[prefix+"publicAddress"] = peer.OCI.PublicAddress
+		}
+	}
 	if i.usesDatastore(id) {
 		result["datastore.endpoint"], result["datastore.bucket"] = i.Platform.Datastore.S3.Endpoint, i.Platform.Datastore.S3.Bucket
 	}
@@ -232,6 +247,9 @@ func (i Inventory) secrets(id string) map[string]credential {
 	if d := i.Platform.DockerHub; d != nil {
 		result["dockerHub.username"] = credential{d.Username, safeToken.MatchString}
 		result["dockerHub.token"] = credential{d.Token, safeToken.MatchString}
+	}
+	if n.WireGuard != nil {
+		result["host.wireguardPrivateKey"] = credential{n.WireGuard.PrivateKey, wireguardKey}
 	}
 	if i.Gateway.Worker == id {
 		result["gateway.wireguardPrivateKey"] = credential{i.Gateway.Key, wireguardKey}
