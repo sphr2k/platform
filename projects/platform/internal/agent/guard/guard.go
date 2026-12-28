@@ -30,7 +30,7 @@ type Guard struct {
 	Dir string
 	// Failure is an optional file for the last failure since boot.
 	Failure string
-	// Registries is an optional registries.yaml of k3s. Its logins also serve to read signatures.
+	// Registries is an optional file with the logins for pulls. They also serve to read signatures.
 	Registries string
 	Resolver   Resolver
 }

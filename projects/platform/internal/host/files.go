@@ -23,8 +23,10 @@ type file struct {
 	path string
 	mode fs.FileMode
 	data []byte
-	// secret files are compared on the host and never replaced or shown.
-	secret  bool
+	// secret files are compared on the host and never shown.
+	secret bool
+	// fixed files contain a secret that is not replaceable.
+	fixed   bool
 	missing []string
 	// seed files belong to another writer once they exist.
 	seed bool
@@ -125,7 +127,7 @@ func (i Inventory) render(f *file, content string, values map[string]string, sec
 			problem = errors.Join(problem, fmt.Errorf("unknown value %s", match))
 			return ""
 		}
-		f.secret, f.mode = true, 0o600
+		f.secret, f.fixed, f.mode = true, f.fixed || !replaceable[name], 0o600
 		value, err := i.Secrets.Providers.Resolve(secret.reference, lookup)
 		var missing secretref.MissingError
 		switch {
@@ -200,6 +202,9 @@ type credential struct {
 	reference secretref.Value
 	valid     func(string) bool
 }
+
+// replaceable secrets have no counterpart in the cluster or on another host, so apply may replace them.
+var replaceable = map[string]bool{"dockerHub.username": true, "dockerHub.token": true}
 
 // secrets are the private values that a file may name. A host knows only its own.
 func (i Inventory) secrets(id string) map[string]credential {

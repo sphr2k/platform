@@ -81,9 +81,9 @@ func TestBundlesSelectPredicateAndSigner(t *testing.T) {
 	}
 }
 
-func TestLoginsOfK3s(t *testing.T) {
+func TestLogins(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "registries.yaml")
-	login := func(host string) (auth.Credential, error) { return logins(file)(t.Context(), host) }
+	login := func(host string) (auth.Credential, error) { return Logins(file)(t.Context(), host) }
 	if got, err := login("dhi.io"); err != nil || got != auth.EmptyCredential {
 		t.Fatal("without the file", err)
 	}
