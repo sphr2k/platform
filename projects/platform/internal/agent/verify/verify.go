@@ -1,26 +1,58 @@
-// Package verify checks immutable public image references against compiled policy.
+// Package verify checks immutable image references against compiled policy.
 package verify
 
 import (
 	"context"
 	"errors"
+	"io/fs"
 	"os"
 	"regexp"
 	"strings"
 
 	"github.com/sphr2k/ci/evidence"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
+	"go.yaml.in/yaml/v4"
+	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 const sign = "https://sigstore.dev/cosign/sign/v1"
 
 type Verifier struct{ evidence evidence.Client }
 
-func New(dir string) (Verifier, error) {
+// New keeps trust roots and evidence in dir. The logins come from a registries.yaml of k3s. Without one, access is anonymous.
+func New(dir, registries string) (Verifier, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return Verifier{}, err
 	}
-	return Verifier{evidence.Client{Cache: dir}}, nil
+	client := evidence.Client{Cache: dir}
+	if registries != "" {
+		client.Credentials = logins(registries)
+	}
+	return Verifier{client}, nil
+}
+
+// logins reads the file that k3s uses for pulls, so a node needs every login only once.
+func logins(file string) auth.CredentialFunc {
+	return func(_ context.Context, host string) (auth.Credential, error) {
+		data, err := os.ReadFile(file)
+		if errors.Is(err, fs.ErrNotExist) {
+			return auth.EmptyCredential, nil
+		}
+		if err != nil {
+			return auth.EmptyCredential, err
+		}
+		var registries struct {
+			Configs map[string]struct {
+				Auth struct{ Username, Password string }
+			}
+		}
+		if yaml.Unmarshal(data, &registries) != nil {
+			// The cause could quote a password.
+			return auth.EmptyCredential, errors.New(file + ": invalid YAML")
+		}
+		login := registries.Configs[host].Auth
+		return auth.Credential{Username: login.Username, Password: login.Password}, nil
+	}
 }
 
 // CheckCached prefers stored evidence, so a known image starts without its registry.

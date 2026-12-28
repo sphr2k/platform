@@ -113,6 +113,14 @@
             }
           }
         },
+        "dockerHub": {
+          "type": "object", "additionalProperties": false,
+          "required": ["username", "token"],
+          "properties": {
+            "username": {"$ref": "#/$defs/secret"},
+            "token": {"$ref": "#/$defs/secret"}
+          }
+        },
         "updates": {
           "type": "object", "additionalProperties": false,
           "required": ["enabled", "maintenanceWindow"],

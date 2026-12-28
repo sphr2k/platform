@@ -224,6 +224,10 @@ func (i Inventory) secrets(id string) map[string]credential {
 		result["datastore.peerCertificate"] = credential{d.Peer.Certificate, validCertificate}
 		result["datastore.peerKey"] = credential{d.Peer.PrivateKey, validKey}
 	}
+	if d := i.Platform.DockerHub; d != nil {
+		result["dockerHub.username"] = credential{d.Username, safeToken.MatchString}
+		result["dockerHub.token"] = credential{d.Token, safeToken.MatchString}
+	}
 	if i.Gateway.Worker == id {
 		result["gateway.wireguardPrivateKey"] = credential{i.Gateway.Key, wireguardKey}
 	}
