@@ -15,7 +15,7 @@ import (
 // The two kinds of host that ImageGuard supports.
 var (
 	containerd = identity.Containerd{Socket: "/run/k3s/containerd/containerd.sock"}
-	k3s        = guard.Guard{Dir: "/var/lib/rancher/platform-agent", Failure: protocol.LastFailure, Resolver: containerd}
+	k3s        = guard.Guard{Dir: "/var/lib/rancher/platform-agent", Failure: protocol.LastFailure, Registries: "/etc/rancher/k3s/registries.yaml", Resolver: containerd}
 
 	storage = identity.Podman{Root: "/var/lib/containers/storage"}
 	podman  = guard.Guard{Dir: "/var/lib/platform-agent", Resolver: storage}

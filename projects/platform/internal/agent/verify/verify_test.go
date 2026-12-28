@@ -2,6 +2,8 @@ package verify
 
 import (
 	"errors"
+	"os"
+	"path/filepath"
 	"regexp"
 	"strings"
 	"testing"
@@ -9,6 +11,7 @@ import (
 	"github.com/sphr2k/ci/evidence"
 	"github.com/sphr2k/ci/evidence/evidencetest"
 	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
+	"oras.land/oras-go/v2/registry/remote/auth"
 )
 
 func TestUnsignedIsExactAndNeverFallback(t *testing.T) {
@@ -74,6 +77,31 @@ func TestBundlesSelectPredicateAndSigner(t *testing.T) {
 	}
 	signer.SourceRef = "refs/heads/other"
 	if err = bundles(t.Context(), image, signer, "https://slsa.dev/provenance/v1"); !errors.Is(err, evidence.SignerMismatch) {
+		t.Fatal(err)
+	}
+}
+
+func TestLoginsOfK3s(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "registries.yaml")
+	login := func(host string) (auth.Credential, error) { return logins(file)(t.Context(), host) }
+	if got, err := login("dhi.io"); err != nil || got != auth.EmptyCredential {
+		t.Fatal("without the file", err)
+	}
+	write := func(text string) {
+		t.Helper()
+		if err := os.WriteFile(file, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	write("mirrors: {}\nconfigs:\n  dhi.io:\n    auth:\n      username: user\n      password: secret\n")
+	if got, err := login("dhi.io"); err != nil || got != (auth.Credential{Username: "user", Password: "secret"}) {
+		t.Fatal("dhi.io", err)
+	}
+	if got, err := login("ghcr.io"); err != nil || got != auth.EmptyCredential {
+		t.Fatal("sent the login to another registry", err)
+	}
+	write("configs: [secret")
+	if _, err := login("dhi.io"); err == nil || strings.Contains(err.Error(), "secret") {
 		t.Fatal(err)
 	}
 }

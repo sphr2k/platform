@@ -133,6 +133,9 @@ func (i Inventory) validate() error {
 	if d := i.Platform.Datastore; d != nil {
 		refs = append(refs, d.S3.AccessKeyID, d.S3.SecretAccessKey, d.Peer.Certificate, d.Peer.PrivateKey)
 	}
+	if d := i.Platform.DockerHub; d != nil {
+		refs = append(refs, d.Username, d.Token)
+	}
 	for _, r := range refs {
 		if err := i.Secrets.Providers.Check(r); err != nil {
 			return err

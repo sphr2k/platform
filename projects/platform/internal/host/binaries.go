@@ -83,7 +83,7 @@ func (b binary) download(ctx context.Context, root, architecture string, r relea
 		return nil, err
 	}
 	defer os.RemoveAll(directory)
-	verifier, err := verify.New(directory)
+	verifier, err := verify.New(directory, "")
 	if err != nil {
 		return nil, err
 	}

@@ -37,6 +37,9 @@ type Datastore struct {
 		PrivateKey  secretref.Value `yaml:"privateKey"`
 	}
 }
+
+// DockerHub is the login for registries that do not serve anonymous clients, such as dhi.io.
+type DockerHub struct{ Username, Token secretref.Value }
 type Window struct {
 	Timezone string
 	// Nodes is one time for all of them. Kured restarts them one after the other.
@@ -52,6 +55,7 @@ type Platform struct {
 	OS         Distribution `yaml:"os"`
 	Kubernetes Kubernetes
 	Datastore  *Datastore
+	DockerHub  *DockerHub `yaml:"dockerHub"`
 	Updates    Updates
 }
 type GitOps struct {

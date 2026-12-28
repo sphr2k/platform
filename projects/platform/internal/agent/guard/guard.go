@@ -29,8 +29,10 @@ type Guard struct {
 	// Dir holds the active policy, trust roots and cached evidence.
 	Dir string
 	// Failure is an optional file for the last failure since boot.
-	Failure  string
-	Resolver Resolver
+	Failure string
+	// Registries is an optional registries.yaml of k3s. Its logins also serve to read signatures.
+	Registries string
+	Resolver   Resolver
 }
 
 // Decision is the result for one image.
@@ -76,7 +78,7 @@ func (g Guard) Check(ctx context.Context, snapshot imageguard.Snapshot, img iden
 	}
 	ctx, cancel := context.WithTimeout(ctx, 45*time.Second)
 	defer cancel()
-	verifier, err := verify.New(filepath.Join(g.Dir, "trust"))
+	verifier, err := verify.New(filepath.Join(g.Dir, "trust"), g.Registries)
 	if err != nil {
 		return "", err
 	}

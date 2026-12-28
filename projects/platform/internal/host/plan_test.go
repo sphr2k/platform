@@ -154,6 +154,25 @@ func TestMissingPackagesHoldK3sBack(t *testing.T) {
 	}
 }
 
+func TestRegistryLogin(t *testing.T) {
+	inv, root := laboratory(), checkout(t)
+	const path = "/etc/rancher/k3s/registries.yaml"
+	write(t, root, "infrastructure/hosts/node/files"+path, "{{ dockerHub.username }}:{{ dockerHub.token }}\n")
+	lookup := func(key string) (string, bool) { return strings.ToLower(key), true }
+	if _, err := inv.files(root, "central", lookup); err == nil {
+		t.Fatal("rendered a login that the inventory does not have")
+	}
+	inv.Platform.DockerHub = &inventory.DockerHub{Username: reference("USER"), Token: reference("HUB")}
+	files, err := inv.files(root, "central", lookup)
+	if err != nil {
+		t.Fatal(err)
+	}
+	i := slices.IndexFunc(files, func(f file) bool { return f.path == path })
+	if i < 0 || string(files[i].data) != "user:hub\n" || !files[i].secret || files[i].mode != 0o600 {
+		t.Fatal("wrong login")
+	}
+}
+
 func TestServerStartsItsDatastoreFirst(t *testing.T) {
 	inv, root := laboratory(), checkout(t)
 	inv.Platform.Datastore = &inventory.Datastore{Image: inventory.Image{Distribution: "t4", Version: "1.8.2"}}
