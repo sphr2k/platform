@@ -18,7 +18,7 @@ require (
 	github.com/santhosh-tekuri/jsonschema/v6 v6.0.3
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
-	github.com/sphr2k/charmcli v0.0.0-20261206002538-ea3082de95af
+	github.com/sphr2k/charmcli v0.0.0-20261227215246-2f599c916f74
 	github.com/sphr2k/ci/evidence v0.1.1
 	github.com/u-root/u-root v0.16.0
 	github.com/ulikunitz/xz v0.5.18
