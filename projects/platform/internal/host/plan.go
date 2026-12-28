@@ -183,7 +183,7 @@ func (p *planner) files(ctx context.Context, desired []file, service string, run
 		}
 		if f.secret || f.seed {
 			planned := len(p.plan.Changes)
-			private := secret{path: f.path, value: f.data, missing: f.missing}
+			private := secret{path: f.path, value: f.data, missing: f.missing, fixed: f.fixed}
 			if f.seed {
 				private.value = nil
 			}
@@ -295,9 +295,11 @@ type secret struct {
 	path    string
 	value   []byte
 	missing []string
+	// fixed files are never replaced.
+	fixed bool
 }
 
-// secret plans a missing private file. An existing one is compared, never replaced.
+// secret plans a missing private file. An existing one is compared and replaced only if it is not fixed.
 func (p *planner) secret(ctx context.Context, secret secret, install func(context.Context) error) error {
 	state, err := secretState(ctx, p.run, secret.path, secret.value)
 	if err != nil {
@@ -309,6 +311,12 @@ func (p *planner) secret(ctx context.Context, secret secret, install func(contex
 		p.plan.Needs = append(p.plan.Needs, secret.missing...)
 		p.plan.Change(resource.Change{Target: "private file " + name, Action: resource.Create}, "Install "+name, install)
 	case "differs":
+		if !secret.fixed {
+			p.plan.Change(resource.Change{Target: "private file " + name, Action: resource.Update}, "Replace "+name, func(ctx context.Context) error {
+				return writeFile(ctx, p.run, secret.path, 0o600, secret.value, "")
+			})
+			break
+		}
 		p.plan.Risks = append(p.plan.Risks, name+" differs from the current secret and needs a separate rotation")
 	case "present", "same":
 	default:

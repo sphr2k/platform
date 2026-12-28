@@ -4,6 +4,7 @@ import (
 	"archive/tar"
 	"bytes"
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"slices"
@@ -156,7 +157,7 @@ func TestMissingPackagesHoldK3sBack(t *testing.T) {
 
 func TestRegistryLogin(t *testing.T) {
 	inv, root := laboratory(), checkout(t)
-	const path = "/etc/rancher/k3s/registries.yaml"
+	const path = "/etc/platform-agent/registries.yaml"
 	write(t, root, "infrastructure/hosts/node/files"+path, "{{ dockerHub.username }}:{{ dockerHub.token }}\n")
 	lookup := func(key string) (string, bool) { return strings.ToLower(key), true }
 	if _, err := inv.files(root, "central", lookup); err == nil {
@@ -170,6 +171,25 @@ func TestRegistryLogin(t *testing.T) {
 	i := slices.IndexFunc(files, func(f file) bool { return f.path == path })
 	if i < 0 || string(files[i].data) != "user:hub\n" || !files[i].secret || files[i].mode != 0o600 {
 		t.Fatal("wrong login")
+	}
+
+	// A new login replaces the old one, unless the file also has a secret that must stay.
+	write(t, root, "infrastructure/hosts/agent/files/etc/mixed", "{{ dockerHub.token }} {{ k3s.agentToken }}\n")
+	join := "K10" + strings.Repeat("a", 64) + "::test-value"
+	values := map[string]string{"USER": "user", "HUB": "new-login", "JOIN": join}
+	machine := &fake{t: t, facts: workerFacts(), secrets: []string{"new-login", "old-login"}, answers: map[string]string{"systemctl show": "", "systemctl enable --now": ""}, files: map[string][]byte{
+		path: []byte("user:old-login\n"), "/etc/mixed": []byte("old-login " + join + "\n"), tokenPath: []byte("other"),
+	}}
+	plan := machine.plan(inv, root, "east", values)
+	if got := targets(plan); !slices.Contains(got, "update private file registries.yaml") || slices.Contains(got, "update private file mixed") {
+		t.Fatal(got)
+	}
+	if strings.Contains(fmt.Sprint(plan.Changes, plan.Risks, plan.Notes), "-login") || len(plan.Risks) != 2 {
+		t.Fatal(plan.Changes, plan.Risks)
+	}
+	machine.apply(plan)
+	if string(machine.files[path]) != "user:new-login\n" || !strings.HasPrefix(string(machine.files["/etc/mixed"]), "old-login ") || string(machine.files[tokenPath]) != "other" {
+		t.Fatal("replaced the wrong files")
 	}
 }
 

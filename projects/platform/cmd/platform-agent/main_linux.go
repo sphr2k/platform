@@ -15,10 +15,12 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/spf13/cobra"
+	"github.com/sphr2k/platform/projects/platform/internal/agent/credentialprovider"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nodeconfig"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nri"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/peer"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/rpc"
+	"github.com/sphr2k/platform/projects/platform/internal/agent/verify"
 	"github.com/sphr2k/platform/projects/platform/internal/buildinfo"
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
@@ -35,6 +37,12 @@ func main() {
 	}
 	if len(os.Args) == 2 && os.Args[1] == "imageguard-hook" {
 		if err := k3s.Hook(os.Stdin); err != nil {
+			log.Fatal(err)
+		}
+		return
+	}
+	if len(os.Args) == 2 && os.Args[1] == credentialprovider.Command {
+		if err := credentialprovider.Run(context.Background(), os.Stdin, os.Stdout, verify.Logins(k3s.Registries)); err != nil {
 			log.Fatal(err)
 		}
 		return

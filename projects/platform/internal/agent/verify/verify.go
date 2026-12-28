@@ -19,20 +19,21 @@ const sign = "https://sigstore.dev/cosign/sign/v1"
 
 type Verifier struct{ evidence evidence.Client }
 
-// New keeps trust roots and evidence in dir. The logins come from a registries.yaml of k3s. Without one, access is anonymous.
+// New keeps trust roots and evidence in dir. The logins come from the file registries. Without one, access is anonymous.
 func New(dir, registries string) (Verifier, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return Verifier{}, err
 	}
 	client := evidence.Client{Cache: dir}
 	if registries != "" {
-		client.Credentials = logins(registries)
+		client.Credentials = Logins(registries)
 	}
 	return Verifier{client}, nil
 }
 
-// logins reads the file that k3s uses for pulls, so a node needs every login only once.
-func logins(file string) auth.CredentialFunc {
+// Logins reads a file in the format of the registries.yaml of k3s. The kubelet and ImageGuard
+// share it, so a node needs every login only once.
+func Logins(file string) auth.CredentialFunc {
 	return func(_ context.Context, host string) (auth.Credential, error) {
 		data, err := os.ReadFile(file)
 		if errors.Is(err, fs.ErrNotExist) {
