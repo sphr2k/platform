@@ -159,11 +159,11 @@ func TestRegistryLogin(t *testing.T) {
 	const path = "/etc/rancher/k3s/registries.yaml"
 	write(t, root, "infrastructure/hosts/node/files"+path, "{{ dockerHub.username }}:{{ dockerHub.token }}\n")
 	lookup := func(key string) (string, bool) { return strings.ToLower(key), true }
-	if _, err := inv.files(root, "east", lookup); err == nil {
+	if _, err := inv.files(root, "central", lookup); err == nil {
 		t.Fatal("rendered a login that the inventory does not have")
 	}
 	inv.Platform.DockerHub = &inventory.DockerHub{Username: reference("USER"), Token: reference("HUB")}
-	files, err := inv.files(root, "east", lookup)
+	files, err := inv.files(root, "central", lookup)
 	if err != nil {
 		t.Fatal(err)
 	}
