@@ -20,9 +20,8 @@ import (
 
 // Roles of the machines. Server and agent are the two modes of k3s.
 const (
-	Server   = "server"
-	Agent    = "agent"
-	EdgeRole = "edge"
+	Server = "server"
+	Agent  = "agent"
 )
 
 // remote runs a shell command as root. Commands never print their input and
@@ -38,7 +37,7 @@ type Declared struct {
 	hostKey string
 }
 
-// Machines lists the declared hosts: servers, agents, edge.
+// Machines lists the declared hosts: servers first, then agents.
 func (i Inventory) Machines() []Declared {
 	var result []Declared
 	for name, node := range i.Hosts.Nodes {
@@ -49,10 +48,7 @@ func (i Inventory) Machines() []Declared {
 		}
 		result = append(result, declared)
 	}
-	if i.hasEdge() {
-		result = append(result, Declared{Name: EdgeRole, Role: EdgeRole, Address: i.Gateway.Public, Architecture: i.Edge.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Edge.OCI.Port, hostKey: i.Edge.OCI.HostKey})
-	}
-	order := []string{Server, Agent, EdgeRole}
+	order := []string{Server, Agent}
 	slices.SortFunc(result, func(a, b Declared) int {
 		if a.Role != b.Role {
 			return slices.Index(order, a.Role) - slices.Index(order, b.Role)
@@ -61,9 +57,6 @@ func (i Inventory) Machines() []Declared {
 	})
 	return result
 }
-
-// hasEdge is false for an inventory that only names the location at Oracle.
-func (i Inventory) hasEdge() bool { return i.Edge != nil && i.Edge.Architecture != "" }
 
 func (i Inventory) host(name string) Declared {
 	for _, declared := range i.Machines() {
@@ -124,7 +117,6 @@ const (
 	marker      = "/etc/platform-host"
 	updateTimer = "transactional-update.timer"
 	clockWait   = "chrony-wait.service"
-	forwarding  = "edge-ingress.service"
 	// datastoreUnit runs T4, the datastore of k3s.
 	datastoreUnit = "t4.service"
 )
@@ -143,19 +135,18 @@ echo "@@ active"; for u in ` + units + `; do if systemctl is-active --quiet "$u"
 echo "@@ enabled"; for u in ` + units + `; do if systemctl is-enabled --quiet "$u" 2>/dev/null; then echo "$u"; fi; done
 echo "@@ failed"; systemctl --failed --no-legend --plain | cut -d " " -f 1
 echo "@@ restart"; if test -e /run/reboot-required; then echo required; fi
-echo "@@ agent"; f=/usr/local/bin/platform-agent; if test -x "$f"; then "$f" --build-info || true; fi
-echo "@@ tunnel"; ls -d /sys/class/net/wg-ingress 2>/dev/null || true`
+echo "@@ agent"; f=/usr/local/bin/platform-agent; if test -x "$f"; then "$f" --build-info || true; fi`
 
 // unwanted units of the image. The first boot turns them on.
 var unwanted = []string{
 	// Cilium filters the traffic. Both together drop packets of pods.
 	"firewalld.service",
-	// Only Kured restarts a node. The edge restarts itself after an update.
+	// Only Kured restarts a node.
 	"rebootmgr.service",
 	"cockpit.socket",
 }
 
-const units = "k3s.service k3s-agent.service " + datastoreUnit + " platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket " + forwarding
+const units = "k3s.service k3s-agent.service " + datastoreUnit + " platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket"
 
 type facts map[string]string
 

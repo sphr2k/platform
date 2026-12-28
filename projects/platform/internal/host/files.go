@@ -44,12 +44,8 @@ const connections = "/etc/NetworkManager/system-connections/"
 
 // directories lists the sources of a host. A later one replaces files of an earlier one.
 func (i Inventory) directories(root, id string) []string {
-	names := []string{"common", EdgeRole}
-	if role := i.host(id).Role; role != EdgeRole {
-		names = []string{"common", "node", role, id}
-	}
 	var result []string
-	for _, name := range names {
+	for _, name := range []string{"common", "node", i.host(id).Role, id} {
 		result = append(result, filepath.Join(root, "infrastructure", "hosts", name))
 	}
 	return result
@@ -159,19 +155,14 @@ const snapshotValue = "imageguard.snapshot"
 
 // values are the public facts that a file may name.
 func (i Inventory) values(root, id string) (map[string]string, error) {
-	window, declared := i.Platform.Updates.Window, i.host(id)
+	n, window := i.Hosts.Nodes[id], i.Platform.Updates.Window
 	result := map[string]string{
 		"host.name":             id,
-		"ssh.port":              strconv.Itoa(declared.port),
+		"ssh.port":              strconv.Itoa(i.host(id).port),
 		"gateway.workerAddress": i.Gateway.Address,
 		"updates.timezone":      window.Timezone,
-		"updates.start":         window.Start(declared.Role),
+		"updates.start":         window.Nodes,
 	}
-	if declared.Role == EdgeRole {
-		result["edge.address"], result["edge.peer"] = i.Edge.OCI.Address, i.Edge.OCI.Peer
-		return result, nil
-	}
-	n := i.Hosts.Nodes[id]
 	policy, err := loadPolicy(root)
 	if err != nil {
 		return nil, err
@@ -223,9 +214,6 @@ var replaceable = map[string]bool{"dockerHub.username": true, "dockerHub.token":
 
 // secrets are the private values that a file may name. A host knows only its own.
 func (i Inventory) secrets(id string) map[string]credential {
-	if id == EdgeRole {
-		return map[string]credential{"edge.wireguardPrivateKey": {i.Edge.Key, wireguardKey}}
-	}
 	n := i.Hosts.Nodes[id]
 	result := map[string]credential{}
 	if k := i.Platform.Kubernetes; n.Role == Server {
@@ -250,9 +238,6 @@ func (i Inventory) secrets(id string) map[string]credential {
 	}
 	if n.WireGuard != nil {
 		result["host.wireguardPrivateKey"] = credential{n.WireGuard.PrivateKey, wireguardKey}
-	}
-	if i.Gateway.Worker == id {
-		result["gateway.wireguardPrivateKey"] = credential{i.Gateway.Key, wireguardKey}
 	}
 	return result
 }

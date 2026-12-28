@@ -5,36 +5,12 @@
   "additionalProperties": false,
   "required": ["platform", "cluster", "hosts", "secrets"],
   "properties": {
-    "edge": {
-      "type": "object", "additionalProperties": false, "required": ["oci"],
-      "properties": {
-        "architecture": {"const": "amd64"},
-        "wireguardPrivateKey": {"$ref": "#/$defs/secret"},
-        "oci": {
-          "type": "object", "additionalProperties": false,
-          "properties": {
-            "region": {"type": "string", "pattern": "^[a-z][a-z0-9-]+$"},
-            "compartment_id": {"$ref": "#/$defs/text"},
-            "ssh_port": {"type": "integer", "minimum": 1, "maximum": 65535},
-            "ssh_host_key": {"$ref": "#/$defs/text"},
-            "wireguard_address": {"type": "string", "format": "ipv4"},
-            "wireguard_peer_public_key": {"$ref": "#/$defs/text"}
-          }
-        }
-      },
-      "if": {"minProperties": 2},
-      "then": {
-        "required": ["architecture", "wireguardPrivateKey"],
-        "properties": {"oci": {"required": ["region", "compartment_id", "ssh_port", "ssh_host_key", "wireguard_address", "wireguard_peer_public_key"]}}
-      }
-    },
     "gateway": {
       "type": "object", "additionalProperties": false,
-      "required": ["worker", "workerAddress", "wireguardPrivateKey", "publicIPv4", "tls", "podCIDR"],
+      "required": ["worker", "workerAddress", "publicIPv4", "tls", "podCIDR"],
       "properties": {
         "worker": {"$ref": "#/$defs/text"},
         "workerAddress": {"type": "string", "format": "ipv4"},
-        "wireguardPrivateKey": {"$ref": "#/$defs/secret"},
         "publicIPv4": {"type": "string", "format": "ipv4"},
         "podCIDR": {"$ref": "#/$defs/text"},
         "tls": {"type": "object", "required": ["dnsNames"], "properties": {"dnsNames": {"type": "array", "minItems": 1, "maxItems": 1, "items": {"$ref": "#/$defs/text"}}}}
@@ -131,8 +107,7 @@
               "required": ["timezone", "nodes"],
               "properties": {
                 "timezone": {"$ref": "#/$defs/text"},
-                "nodes": {"$ref": "#/$defs/time"},
-                "edge": {"$ref": "#/$defs/time"}
+                "nodes": {"$ref": "#/$defs/time"}
               }
             }
           }

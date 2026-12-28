@@ -44,8 +44,6 @@ type Window struct {
 	Timezone string
 	// Nodes is one time for all of them. Kured restarts them one after the other.
 	Nodes string
-	// Edge is empty without an edge.
-	Edge string
 }
 type Updates struct {
 	Enabled bool
@@ -108,16 +106,5 @@ func (w Window) Validate() error {
 	if start, err := time.Parse("15:04", w.Nodes); err != nil || start.Format("15:04") != w.Nodes {
 		return bad
 	}
-	if _, err := time.Parse("15:04", w.Edge); w.Edge != "" && err != nil {
-		return bad
-	}
 	return nil
-}
-
-// Start is the time at which a host with this role looks for updates.
-func (w Window) Start(role string) string {
-	if role == "edge" {
-		return w.Edge
-	}
-	return w.Nodes
 }
