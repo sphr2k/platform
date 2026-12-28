@@ -34,16 +34,23 @@ type Declared struct {
 	Name, Role, Address, Architecture string
 	user                              string
 	port                              int
+	// hostKey is empty for a machine whose key is in the known hosts of the user.
+	hostKey string
 }
 
 // Machines lists the declared hosts: servers, agents, edge.
 func (i Inventory) Machines() []Declared {
 	var result []Declared
 	for name, node := range i.Hosts.Nodes {
-		result = append(result, Declared{Name: name, Role: node.Role, Address: node.Address, Architecture: node.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Hosts.Defaults.SSH.Port})
+		declared := Declared{Name: name, Role: node.Role, Address: node.Address, Architecture: node.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Hosts.Defaults.SSH.Port}
+		if o := node.OCI; o != nil {
+			// The address in the cluster is only reachable through the tunnel.
+			declared.Address, declared.port, declared.hostKey = o.PublicAddress, o.SSHPort, o.SSHHostKey
+		}
+		result = append(result, declared)
 	}
 	if i.hasEdge() {
-		result = append(result, Declared{Name: EdgeRole, Role: EdgeRole, Address: i.Gateway.Public, Architecture: i.Edge.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Edge.OCI.Port})
+		result = append(result, Declared{Name: EdgeRole, Role: EdgeRole, Address: i.Gateway.Public, Architecture: i.Edge.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Edge.OCI.Port, hostKey: i.Edge.OCI.HostKey})
 	}
 	order := []string{Server, Agent, EdgeRole}
 	slices.SortFunc(result, func(a, b Declared) int {
@@ -67,15 +74,18 @@ func (i Inventory) host(name string) Declared {
 	return Declared{}
 }
 
-// Connect opens a verified connection as root. The edge brings its own host key.
+// Connect opens a verified connection as root. A machine at Oracle brings its own host key.
 func (s *Source) Connect(ctx context.Context, inventory Inventory, name string) (remote, func() error, error) {
 	declared := inventory.host(name)
+	if declared.Address == "" {
+		return nil, nil, errors.New(name + " has no public address in the inventory yet")
+	}
 	known, err := s.KnownHostsFile()
 	if err != nil {
 		return nil, nil, err
 	}
 	forget := func() {}
-	if declared.Role == EdgeRole {
+	if declared.hostKey != "" {
 		directory, err := os.MkdirTemp("", "platformctl-trust-*")
 		if err != nil {
 			return nil, nil, err
@@ -86,7 +96,7 @@ func (s *Source) Connect(ctx context.Context, inventory Inventory, name string) 
 		if declared.port != 22 {
 			address = fmt.Sprintf("[%s]:%d", address, declared.port)
 		}
-		if err := os.WriteFile(known, []byte(address+" "+inventory.Edge.OCI.HostKey+"\n"), 0o600); err != nil {
+		if err := os.WriteFile(known, []byte(address+" "+declared.hostKey+"\n"), 0o600); err != nil {
 			forget()
 			return nil, nil, err
 		}

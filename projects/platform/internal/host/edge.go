@@ -6,7 +6,6 @@ import (
 	"strings"
 
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
-	"golang.org/x/crypto/ssh"
 )
 
 // Edge is the public machine outside the cluster. Its name is its role.
@@ -36,8 +35,7 @@ func (i Inventory) validateEdge() error {
 	if err != nil || other != nil || !a.Is4() || !a.IsPrivate() || !netip.PrefixFrom(a, 30).Contains(peer) || peer == a || !wireguardKey(e.OCI.Peer) {
 		return bad
 	}
-	key, comment, opts, rest, err := ssh.ParseAuthorizedKey([]byte(e.OCI.HostKey))
-	if err != nil || key.Type() != ssh.KeyAlgoED25519 || comment != "" || len(opts) != 0 || len(rest) != 0 || strings.ContainsAny(e.OCI.HostKey, "\n\r") {
+	if !hostKey(e.OCI.HostKey) {
 		return bad
 	}
 	return i.Secrets.Providers.Check(e.Key)

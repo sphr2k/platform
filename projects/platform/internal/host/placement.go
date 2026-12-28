@@ -10,12 +10,18 @@ const (
 	roleLabel    = "platform.sphr2k.io/role"
 	ingressLabel = "platform.sphr2k.io/ingress"
 	storageLabel = "platform.sphr2k.io/storage-lvm"
+	// locationLabel keeps ordinary pods at home. streamingLabel is where video leaves the cluster.
+	locationLabel  = "platform.sphr2k.io/location"
+	streamingLabel = "platform.sphr2k.io/streaming"
 )
 
 func (i Inventory) placement(id string) map[string]string {
 	n := i.Hosts.Nodes[id]
 	// The label says where ordinary pods run, not what k3s runs there.
-	labels := map[string]string{roleLabel: "worker"}
+	labels := map[string]string{roleLabel: "worker", locationLabel: "home"}
+	if n.OCI != nil {
+		labels[locationLabel], labels[streamingLabel] = "oci", "true"
+	}
 	if len(n.Taints) > 0 {
 		labels[roleLabel] = "control-plane"
 	}

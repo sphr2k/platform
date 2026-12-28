@@ -55,6 +55,8 @@ type Node struct {
 	Address, Architecture, Role string
 	Taints                      []string
 	JoinToken                   secretref.Value `yaml:"joinToken,omitempty"`
+	OCI                         *OCI            `yaml:"oci,omitempty"`
+	WireGuard                   *WireGuard      `yaml:"wireguard,omitempty"`
 }
 type Inventory struct {
 	inventory.Spec `yaml:",inline"`
@@ -152,18 +154,26 @@ func (i Inventory) validate() error {
 		}
 	}
 	seen := map[string]bool{}
+	claim := func(value string) bool {
+		if seen[value] {
+			return false
+		}
+		seen[value] = true
+		return true
+	}
 	servers, reachable := 0, false
 	for id, n := range i.Hosts.Nodes {
 		a, err := netip.ParseAddr(n.Address)
-		if slices.Contains(reserved, id) || !label.MatchString(id) || err != nil || !a.Is4() || !a.IsPrivate() || seen[n.Address] {
+		if slices.Contains(reserved, id) || !label.MatchString(id) || err != nil || !a.Is4() || !a.IsPrivate() || !claim(n.Address) {
 			return fmt.Errorf("%w: name or address of %s", bad, id)
 		}
-		seen[n.Address] = true
-		mac := strings.ToLower(n.Network.MAC)
-		if seen[mac] || n.Network.validate(a) != nil {
+		// Oracle configures the network of its machines.
+		if n.OCI == nil && (n.Network.validate(a) != nil || !claim(strings.ToLower(n.Network.MAC))) {
 			return fmt.Errorf("%w: static network for %s", bad, id)
 		}
-		seen[mac] = true
+		if err := i.validateRemote(id, claim); err != nil {
+			return err
+		}
 		if n.Role == Server {
 			servers++
 			reachable = reachable || n.Address == i.Cluster.API

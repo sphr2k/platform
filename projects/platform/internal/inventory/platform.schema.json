@@ -232,7 +232,7 @@
     },
     "node": {
       "type": "object", "additionalProperties": false,
-      "required": ["role", "architecture", "address", "network"],
+      "required": ["role", "architecture", "address"],
       "properties": {
         "role": {"enum": ["server", "agent"], "description": "A server runs the API of k3s and the datastore. Pods run on both, unless a taint keeps them away."},
         "taints": {
@@ -249,7 +249,28 @@
           }
         },
         "architecture": {"enum": ["amd64", "arm64"]},
-        "address": {"type": "string", "format": "ipv4"},
+        "address": {"type": "string", "format": "ipv4", "description": "The address of the node in the cluster. At Oracle, that is the one in the tunnel."},
+        "oci": {
+          "type": "object", "additionalProperties": false,
+          "description": "Only for an agent at Oracle. OpenTofu creates the machine.",
+          "required": ["privateAddress", "sshPort"],
+          "properties": {
+            "privateAddress": {"type": "string", "format": "ipv4", "description": "The address on the network card, to which Oracle maps the public one."},
+            "publicAddress": {"type": "string", "format": "ipv4", "description": "For SSH and WireGuard. Add it when the machine exists."},
+            "sshPort": {"type": "integer", "minimum": 1, "maximum": 65535},
+            "sshHostKey": {"$ref": "#/$defs/text", "description": "The ed25519 key of the machine. Add it after the first boot."}
+          }
+        },
+        "wireguard": {
+          "type": "object", "additionalProperties": false,
+          "description": "One end of the static tunnels between home and Oracle.",
+          "required": ["publicKey", "privateKey"],
+          "properties": {
+            "address": {"type": "string", "format": "ipv4", "description": "The address in the tunnel, only for a node at home."},
+            "publicKey": {"$ref": "#/$defs/text"},
+            "privateKey": {"$ref": "#/$defs/secret"}
+          }
+        },
         "network": {
           "type": "object", "additionalProperties": false,
           "required": ["mac", "prefix", "gateway", "dns"],
@@ -263,7 +284,11 @@
       },
       "if": {"properties": {"role": {"const": "agent"}}},
       "then": {"required": ["joinToken"]},
-      "else": {"properties": {"joinToken": false}}
+      "else": {"properties": {"joinToken": false}},
+      "oneOf": [
+        {"required": ["network"], "properties": {"oci": false}},
+        {"required": ["oci", "wireguard"], "properties": {"network": false, "role": {"const": "agent"}}}
+      ]
     }
   }
 }

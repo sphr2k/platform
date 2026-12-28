@@ -27,12 +27,21 @@ var openSUSEKey []byte
 
 const appliances = "https://download.opensuse.org/distribution/leap/"
 
-// variants are the images of the immutable openSUSE Leap that the hosts start from.
-var variants = map[string]string{"amd64": "x86_64-Base", "arm64": "aarch64-RaspberryPi"}
+// imageVariant names the image of the immutable openSUSE Leap that a host starts from. At home, arm64 is a Raspberry Pi.
+func imageVariant(architecture string, atOracle bool) string {
+	switch {
+	case architecture == "amd64":
+		return "x86_64-Base"
+	case atOracle:
+		return "aarch64-Base"
+	default:
+		return "aarch64-RaspberryPi"
+	}
+}
 
 // downloadImage writes the unpacked official image and checks it against the signed checksum.
-func downloadImage(ctx context.Context, version, architecture string, to *os.File) error {
-	name := "Leap-" + version + "-Immutable." + variants[architecture] + ".raw.xz"
+func downloadImage(ctx context.Context, version, variant string, to *os.File) error {
+	name := "Leap-" + version + "-Immutable." + variant + ".raw.xz"
 	url := appliances + version + "/appliances/" + name
 	sums, err := fetch(ctx, url+".sha256")
 	if err != nil {
