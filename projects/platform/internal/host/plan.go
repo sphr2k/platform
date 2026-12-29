@@ -51,7 +51,7 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 	if err != nil {
 		return err
 	}
-	services = append(services, "platform-agent.service")
+	services = append(services, platformUnit)
 	// k3s needs the SELinux rules of its package before it creates any file.
 	if len(missing) == 0 {
 		services = append(services, members...)
@@ -77,9 +77,9 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 // k3sServices returns the service of this node and the one that must not run next to it.
 func k3sServices(n Node) (service, other string) {
 	if n.Role == Server {
-		return "k3s.service", "k3s-agent.service"
+		return serverUnit, agentUnit
 	}
-	return "k3s-agent.service", "k3s.service"
+	return agentUnit, serverUnit
 }
 
 // node plans the files, storage and programs of k3s. It returns the services of k3s in starting order.
@@ -140,7 +140,7 @@ func (p *planner) programs(declared Declared, facts facts) error {
 		if live != "" {
 			change.Action, change.Details = resource.Update, []string{live + " → " + agent.version}
 		}
-		p.program(change, declared, agentProgram, agent, "systemctl try-restart platform-agent.service")
+		p.program(change, declared, agentProgram, agent, "systemctl try-restart "+platformUnit)
 	}
 	first := func(b binary, image inventory.Image, activate string) {
 		if !facts.has("programs", b.path) {

@@ -119,23 +119,10 @@ const (
 	clockWait   = "chrony-wait.service"
 	// datastoreUnit runs T4, the datastore of k3s.
 	datastoreUnit = "t4.service"
+	serverUnit    = "k3s.service"
+	agentUnit     = "k3s-agent.service"
+	platformUnit  = "platform-agent.service"
 )
-
-// factsScript prints every fact below a heading. It changes nothing.
-const factsScript = `for f in ` + marker + ` /etc/os-release /proc/loadavg /proc/uptime /proc/meminfo; do
-if test -f "$f"; then echo "@@ $f"; cat "$f"; echo; fi
-done
-echo "@@ machine"; uname -m
-echo "@@ kernel"; uname -r
-echo "@@ root"; findmnt -no OPTIONS /
-echo "@@ disk"; df -B1 --output=size,used /var | tail -n 1
-echo "@@ programs"; for f in /usr/local/bin/k3s /usr/local/bin/t4; do if test -x "$f"; then echo "$f"; fi; done
-echo "@@ packages"; if command -v rpm >/dev/null; then rpm -qa --qf "%{NAME}\n"; fi
-echo "@@ active"; for u in ` + units + `; do if systemctl is-active --quiet "$u"; then echo "$u"; fi; done
-echo "@@ enabled"; for u in ` + units + `; do if systemctl is-enabled --quiet "$u" 2>/dev/null; then echo "$u"; fi; done
-echo "@@ failed"; systemctl --failed --no-legend --plain | cut -d " " -f 1
-echo "@@ restart"; if test -e /run/reboot-required; then echo required; fi
-echo "@@ agent"; f=/usr/local/bin/platform-agent; if test -x "$f"; then "$f" --build-info || true; fi`
 
 // unwanted units of the image. The first boot turns them on.
 var unwanted = []string{
@@ -146,7 +133,35 @@ var unwanted = []string{
 	"cockpit.socket",
 }
 
-const units = "k3s.service k3s-agent.service " + datastoreUnit + " platform-agent.service " + updateTimer + " " + clockWait + " firewalld.service rebootmgr.service cockpit.socket"
+// The facts cover these units and programs. A plan must not name any other.
+var (
+	units    = append([]string{serverUnit, agentUnit, datastoreUnit, platformUnit, updateTimer, clockWait}, unwanted...)
+	programs = []binary{k3sProgram, t4Program, agentProgram}
+)
+
+// factsScript prints every fact below a heading. It changes nothing.
+var factsScript = `for f in ` + marker + ` /etc/os-release /proc/loadavg /proc/uptime /proc/meminfo; do
+if test -f "$f"; then echo "@@ $f"; cat "$f"; echo; fi
+done
+echo "@@ machine"; uname -m
+echo "@@ kernel"; uname -r
+echo "@@ root"; findmnt -no OPTIONS /
+echo "@@ disk"; df -B1 --output=size,used /var | tail -n 1
+echo "@@ programs"; for f in ` + programPaths() + `; do if test -x "$f"; then echo "$f"; fi; done
+echo "@@ packages"; if command -v rpm >/dev/null; then rpm -qa --qf "%{NAME}\n"; fi
+echo "@@ active"; for u in ` + strings.Join(units, " ") + `; do if systemctl is-active --quiet "$u"; then echo "$u"; fi; done
+echo "@@ enabled"; for u in ` + strings.Join(units, " ") + `; do if systemctl is-enabled --quiet "$u" 2>/dev/null; then echo "$u"; fi; done
+echo "@@ failed"; systemctl --failed --no-legend --plain | cut -d " " -f 1
+echo "@@ restart"; if test -e /run/reboot-required; then echo required; fi
+echo "@@ agent"; f=` + agentProgram.path + `; if test -x "$f"; then "$f" --build-info || true; fi`
+
+func programPaths() string {
+	var paths []string
+	for _, b := range programs {
+		paths = append(paths, b.path)
+	}
+	return strings.Join(paths, " ")
+}
 
 type facts map[string]string
 

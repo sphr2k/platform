@@ -2,29 +2,23 @@ package resource
 
 import (
 	"slices"
+	"strings"
 	"testing"
 )
 
-func TestDiffYAMLNamesTheChangedValue(t *testing.T) {
-	stage := func(content string) []byte {
-		return []byte("#cloud-config\nstages:\n  boot:\n    - name: Update\n      files:\n        - path: /etc/update.json\n          permissions: 384\n          content: '" + content + "'\n")
+func TestDiffTextNamesTheChangedLines(t *testing.T) {
+	old := "a: 1\n\n  b: 2\nc: 3\n"
+	for next, want := range map[string][]string{
+		"a: 1\n\n  b: 4\nc: 3\n": {"− b: 2", "+ b: 4"},
+		"c: 3\na: 1\nb: 2":       {"only order or empty lines differ"},
+		"a: 1\nb: 2\nc: 3\n" + strings.Repeat("x", 50) + "\n": {"+ " + strings.Repeat("x", 39) + "…"},
+	} {
+		if got := DiffText([]byte(old), []byte(next)); !slices.Equal(got, want) {
+			t.Errorf("%q: got %q", next, got)
+		}
 	}
-	old, next := stage(`{"Window":{"Worker":"16:00"},"Name":"xps"}`), stage(`{"Name":"xps","Window":{"Worker":"04:00"}}`)
-	want := []string{"Window.Worker  16:00 → 04:00"}
-	if got := DiffYAML(old, next); !slices.Equal(got, want) {
-		t.Fatalf("got %q", got)
-	}
-	if got := DiffYAML(old, append([]byte("# comment\n"), old...)); len(got) != 0 {
-		t.Fatalf("a comment is no difference: %q", got)
-	}
-}
-
-func TestDiffYAMLShowsAnEntryOnce(t *testing.T) {
-	old := []byte("signers: {b: {ref: main, images: [x]}}\ntext: |\n  one\n  two\n")
-	next := []byte("signers: {a: {ref: main, images: [x]}, b: {ref: main, images: [w, x]}}\ntext: |\n  zero\n  one\n  two\n")
-	want := []string{"signers.a  added", "signers.b.images  + w", "text  + zero"}
-	if got := DiffYAML(old, next); !slices.Equal(got, want) {
-		t.Fatalf("got %q", got)
+	if got := DiffText(nil, []byte("1\n2\n3\n4\n5\n6\n7\n8\n9\n10\n")); len(got) != maxDetails+1 || got[maxDetails] != "… 2 more" {
+		t.Errorf("got %q", got)
 	}
 }
 

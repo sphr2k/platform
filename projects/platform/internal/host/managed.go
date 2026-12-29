@@ -183,8 +183,8 @@ func activation(path string) (command, note string) {
 		return "if systemctl is-active --quiet keepalived.service; then systemctl reload keepalived.service; fi", ""
 	case strings.HasPrefix(path, systemdUnits+updateTimer):
 		return "systemctl daemon-reload && systemctl try-restart " + updateTimer, ""
-	case strings.HasPrefix(path, systemdUnits+"platform-agent.service"):
-		return "systemctl daemon-reload && systemctl try-restart platform-agent.service", ""
+	case strings.HasPrefix(path, systemdUnits+platformUnit):
+		return "systemctl daemon-reload && systemctl try-restart " + platformUnit, ""
 	case strings.HasPrefix(path, systemdUnits):
 		return "systemctl daemon-reload", ""
 	case strings.HasPrefix(path, "/etc/sysctl.d/"):
