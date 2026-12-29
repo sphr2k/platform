@@ -287,11 +287,19 @@ func secretState(ctx context.Context, run remote, path string, value []byte) (st
 	return run(ctx, `test ! -L `+path+`; if test ! -f `+path+`; then echo absent; elif test "$(cat)" = "$(cat `+path+`)"; then echo same; else echo differs; fi`, value)
 }
 
-// installSecret writes a private file once and never replaces another value.
-func installSecret(ctx context.Context, run remote, path string, value []byte) error {
+// containsSecret looks for a value in an existing file, on the host.
+func containsSecret(ctx context.Context, run remote, path, value string) (bool, error) {
+	out, err := run(ctx, `value=$(cat); case "$(cat `+path+`)" in *"$value"*) echo yes;; *) echo no;; esac`, []byte(value))
+	return out == "yes", err
+}
+
+// installSecret writes a private file once, never replaces another value and
+// then runs the command that activates it.
+func installSecret(ctx context.Context, run remote, path string, value []byte, activate string) error {
 	_, err := run(ctx, installPrefix(path)+`if test -e "$dst"; then cmp -s "$tmp" "$dst" || { echo "another value exists" >&2; exit 1; }; exit 0; fi
 mv -fT "$tmp" "$dst"
-if command -v restorecon >/dev/null; then restorecon "$dst"; fi`, value)
+if command -v restorecon >/dev/null; then restorecon "$dst"; fi
+`+activate, value)
 	return err
 }
 

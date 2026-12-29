@@ -25,12 +25,15 @@ type file struct {
 	data []byte
 	// secret files are compared on the host and never shown.
 	secret bool
-	// fixed files contain a secret that is not replaceable.
-	fixed   bool
-	missing []string
+	// protected secrets are not replaceable. An existing file has to keep them.
+	protected []string
+	missing   []string
 	// seed files belong to another writer once they exist.
 	seed bool
 }
+
+// private files are compared on the host and never read back.
+func (f file) private() bool { return f.secret || f.seed }
 
 var (
 	placeholder = regexp.MustCompile(`\{\{ ([A-Za-z0-9.-]+) \}\}`)
@@ -123,7 +126,7 @@ func (i Inventory) render(f *file, content string, values map[string]string, sec
 			problem = errors.Join(problem, fmt.Errorf("unknown value %s", match))
 			return ""
 		}
-		f.secret, f.fixed, f.mode = true, f.fixed || !replaceable[name], 0o600
+		f.secret, f.mode = true, 0o600
 		value, err := i.Secrets.Providers.Resolve(secret.reference, lookup)
 		var missing secretref.MissingError
 		switch {
@@ -133,6 +136,8 @@ func (i Inventory) render(f *file, content string, values map[string]string, sec
 			problem = errors.Join(problem, err)
 		case !secret.valid(string(value)):
 			problem = errors.Join(problem, fmt.Errorf("invalid value for %s", match))
+		case !replaceable[name]:
+			f.protected = append(f.protected, string(value))
 		}
 		return string(value)
 	})
@@ -142,7 +147,7 @@ func (i Inventory) render(f *file, content string, values map[string]string, sec
 	if strings.Contains(content, "{{") {
 		return errors.New("malformed placeholder")
 	}
-	if f.secret || f.seed {
+	if f.private() {
 		f.mode = 0o600
 	}
 	if len(f.missing) == 0 {
