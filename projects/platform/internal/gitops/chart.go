@@ -22,13 +22,12 @@ import (
 )
 
 type chart struct {
-	Repo      string         `yaml:"repo"`
-	Chart     string         `yaml:"chart"`
-	Version   string         `yaml:"version"`
-	Path      string         `yaml:"path"`
-	SkipCRDs  bool           `yaml:"skipCRDs"`
-	HostUsers *bool          `yaml:"hostUsers"`
-	Values    map[string]any `yaml:"values"`
+	Repo     string         `yaml:"repo"`
+	Chart    string         `yaml:"chart"`
+	Version  string         `yaml:"version"`
+	Path     string         `yaml:"path"`
+	SkipCRDs bool           `yaml:"skipCRDs"`
+	Values   map[string]any `yaml:"values"`
 }
 
 // charts renders third-party Helm charts without a cluster. Pulls are
@@ -113,13 +112,6 @@ func (c *charts) render(ctx context.Context, name, namespace string, spec chart)
 		}
 		objects = append(objects, documents...)
 	}
-	if spec.HostUsers != nil {
-		for _, object := range objects {
-			if pod := podSpec(object); pod != nil && pod["hostUsers"] == nil {
-				pod["hostUsers"] = *spec.HostUsers
-			}
-		}
-	}
 	return objects, nil
 }
 
@@ -187,6 +179,8 @@ func decodeDocuments(manifest string) ([]map[string]any, error) {
 func podSpec(object map[string]any) map[string]any {
 	path := []string{"spec", "template", "spec"}
 	switch object["kind"] {
+	case "Pod":
+		path = []string{"spec"}
 	case "Deployment", "StatefulSet", "DaemonSet", "Job":
 	case "CronJob":
 		path = []string{"spec", "jobTemplate", "spec", "template", "spec"}

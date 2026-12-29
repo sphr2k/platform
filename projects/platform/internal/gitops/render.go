@@ -109,6 +109,11 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 		return RenderResult{}, err
 	}
 
+	hardening, err := loadHardening(root)
+	if err != nil {
+		return RenderResult{}, err
+	}
+
 	result := RenderResult{Output: options.Output}
 	rendered := map[string][]map[string]any{}
 	var all []origin
@@ -121,6 +126,7 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 			}
 			for _, object := range objects {
 				transform(object, item.app.Namespace, file.wave)
+				hardening.apply(object)
 				if err := compressUserData(object); err != nil {
 					return RenderResult{}, fmt.Errorf("%s: %w", file.path, err)
 				}

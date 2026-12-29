@@ -135,7 +135,6 @@ func TestRenderCombinesBlocksManifestsChartsAndPatches(t *testing.T) {
 charts:
   local:
     path: chart
-    hostUsers: false
 jsonPatches:
 - target: {kind: ConfigMap, name: plain}
   patch:
