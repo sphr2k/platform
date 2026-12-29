@@ -17,8 +17,11 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
+// AuditSync hands the policy to the agent of this node.
 type AuditSync struct {
-	Node string
+	Node    string
+	Observe func(context.Context) (protocol.Status, error)
+	Cache   func(context.Context, imageguard.Snapshot) (protocol.Status, error)
 
 	// logged outlives Run, so a controller restart does not repeat it.
 	logged protocol.Status
@@ -57,7 +60,7 @@ func (c *AuditSync) Run(ctx context.Context, rt controller.Runtime, log *zap.Log
 		rt.ResetRestartBackoff()
 	}
 }
-func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime, log *zap.Logger) (imageguard.Revision, error) {
+func (c *AuditSync) sync(ctx context.Context, rt controller.Reader, log *zap.Logger) (imageguard.Revision, error) {
 	var empty imageguard.Revision
 	boot, err := safe.ReaderGet[*resources.Boot](ctx, rt, resources.NewBoot(c.Node).Metadata())
 	if err != nil {
@@ -82,7 +85,7 @@ func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime, log *zap.Lo
 	if err != nil {
 		return empty, err
 	}
-	host, err := protocol.Observe(ctx, protocol.Socket)
+	host, err := c.Observe(ctx)
 	if err != nil {
 		return empty, err
 	}
@@ -91,7 +94,7 @@ func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime, log *zap.Lo
 	}
 	c.observed(host, log)
 	if host.Cached != s.Revision {
-		ack, err := protocol.CachePolicy(ctx, s)
+		ack, err := c.Cache(ctx, s)
 		if err != nil {
 			return empty, err
 		}
