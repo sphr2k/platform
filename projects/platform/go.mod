@@ -19,7 +19,7 @@ require (
 	github.com/spf13/cobra v1.10.2
 	github.com/spf13/pflag v1.1.0
 	github.com/sphr2k/charmcli v0.0.0-20261227215246-2f599c916f74
-	github.com/sphr2k/ci/evidence v0.1.2-0.20261228110231-332e165a6c84
+	github.com/sphr2k/ci/evidence v0.1.2-0.20261229021702-b22e76011cab
 	github.com/u-root/u-root v0.16.0
 	github.com/ulikunitz/xz v0.5.18
 	go.uber.org/zap v1.28.0
