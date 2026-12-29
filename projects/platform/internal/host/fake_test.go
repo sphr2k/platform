@@ -5,6 +5,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"regexp"
+	"slices"
 	"strings"
 	"testing"
 
@@ -99,6 +100,16 @@ func (f *fake) plan(inventory Inventory, root, name string, values map[string]st
 	}
 	if len(f.writes) != writes {
 		f.t.Fatal("the plan wrote", f.writes[writes:])
+	}
+	// A plan would repeat a change to something that the facts do not cover.
+	for _, change := range plan.Changes {
+		unit := change.Action == resource.Start || change.Action == resource.Stop
+		if unit && !slices.Contains(units, change.Target) {
+			f.t.Fatal("unobserved unit", change.Target)
+		}
+		if strings.HasPrefix(change.Target, "/usr/local/bin/") && !slices.ContainsFunc(programs, func(b binary) bool { return b.path == change.Target }) {
+			f.t.Fatal("unobserved program", change.Target)
+		}
 	}
 	return plan
 }

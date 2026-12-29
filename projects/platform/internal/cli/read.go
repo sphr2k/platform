@@ -104,9 +104,6 @@ func (c *command) export(kind resource.Kind) *cobra.Command {
 		})
 	})
 	cmd.Flags().StringVar(&to, "to", "", "Destination")
-	if info.ExportFlags != nil {
-		info.ExportFlags(cmd.Flags())
-	}
 	format.AddFlags(cmd)
 	return cmd
 }

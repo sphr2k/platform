@@ -35,7 +35,7 @@ type Info struct {
 	Columns, Wide []string
 	// Artifact is what the kind exports. Without one it has no export.
 	Artifact, ArtifactShort string
-	PlanFlags, ExportFlags  func(*pflag.FlagSet)
+	PlanFlags               func(*pflag.FlagSet)
 }
 
 // Tone tells how a value should be read. The value itself stays unstyled.
