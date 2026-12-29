@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"crypto/x509"
 	"encoding/pem"
+	"errors"
 	"math/big"
 	"os"
 	"os/exec"
@@ -40,6 +41,27 @@ func laboratory() host.Inventory {
 	i.Secrets.Providers = secretref.Providers{"test": {Type: "doppler", Project: "example", Config: "test"}}
 	i.Auth.KubernetesAPI.Issuer, i.Auth.KubernetesAPI.ClientID = "https://example.org", "test-client"
 	return i
+}
+
+func TestAnyServerGivesAdministrativeAccess(t *testing.T) {
+	inventory := laboratory()
+	inventory.Hosts.Nodes = map[string]host.Node{"a": {Role: host.Server}, "b": {Role: host.Server}, "c": {Role: host.Agent}}
+	const kubeconfig = "clusters: [{name: k, cluster: {server: \"https://127.0.0.1:6443\"}}]\ncontexts: [{name: k, context: {cluster: k, user: k}}]\ncurrent-context: k\nusers: [{name: k, user: {token: test}}]\n"
+	var asked []string
+	config, err := administrator(inventory, func(server string) (string, error) {
+		asked = append(asked, server)
+		if server == "a" {
+			return "", errors.New("a is off")
+		}
+		return kubeconfig, nil
+	})
+	if err != nil || config.Host != "https://192.168.10.1:6443" || !slices.Equal(asked, []string{"a", "b"}) {
+		t.Fatal(config, err, asked)
+	}
+	_, err = administrator(inventory, func(server string) (string, error) { return "", errors.New(server + " is off") })
+	if err == nil || err.Error() != "a is off; b is off" {
+		t.Fatal(err)
+	}
 }
 
 func TestMissingBootstrapSecretsAreCreatedOnce(t *testing.T) {

@@ -72,25 +72,43 @@ func (k *kind) Export(_ context.Context, _ []string, to string) ([]string, error
 	return []string{to}, save(to, data)
 }
 
-// administrator reads the access that k3s itself created on the control plane.
-// It stays in memory. Before the handoff no other access exists.
-func (k *kind) administrator(ctx context.Context, inventory host.Inventory) (*rest.Config, error) {
-	name := inventory.Machines()[0].Name
-	run, end, err := k.source.Connect(ctx, inventory, name)
+// administrator reads the access that k3s itself created on a server. Every
+// server has one, so the first that answers is enough. It stays in memory.
+// Before the handoff no other access exists.
+func administrator(inventory host.Inventory, read func(server string) (string, error)) (*rest.Config, error) {
+	var problems []string
+	for _, machine := range inventory.Machines() {
+		if machine.Role != host.Server {
+			continue
+		}
+		raw, err := read(machine.Name)
+		if err != nil {
+			problems = append(problems, err.Error())
+			continue
+		}
+		config, err := clientcmd.RESTConfigFromKubeConfig([]byte(raw))
+		if err != nil {
+			problems = append(problems, "the kubeconfig of k3s on "+machine.Name+" is invalid")
+			continue
+		}
+		config.Host = "https://" + inventory.Cluster.API + ":6443"
+		return config, nil
+	}
+	return nil, errors.New(strings.Join(problems, "; "))
+}
+
+// kubeconfigOn reads the file that k3s writes when it starts on a server.
+func (k *kind) kubeconfigOn(ctx context.Context, inventory host.Inventory, server string) (string, error) {
+	run, end, err := k.source.Connect(ctx, inventory, server)
 	if err != nil {
-		return nil, fmt.Errorf("no SSH connection to %s: %w", name, err)
+		return "", fmt.Errorf("no SSH connection to %s: %w", server, err)
 	}
 	defer end()
 	raw, err := run(ctx, "cat /etc/rancher/k3s/k3s.yaml", nil)
 	if err != nil {
-		return nil, fmt.Errorf("k3s has not started on %s, see `platformctl plan host %s`", name, name)
+		return "", fmt.Errorf("k3s has not started on %s, see `platformctl plan host %s`", server, server)
 	}
-	config, err := clientcmd.RESTConfigFromKubeConfig([]byte(raw))
-	if err != nil {
-		return nil, errors.New("the kubeconfig of k3s is invalid")
-	}
-	config.Host = "https://" + inventory.Cluster.API + ":6443"
-	return config, nil
+	return raw, nil
 }
 
 func (k *kind) Plan(ctx context.Context, _ []string) ([]*resource.Plan, error) {
@@ -100,7 +118,7 @@ func (k *kind) Plan(ctx context.Context, _ []string) ([]*resource.Plan, error) {
 	}
 	plan := &resource.Plan{Name: inventory.Cluster.Name}
 	plan.Context = append(plan.Context, resource.Field{Name: "api", Value: resource.Text("https://" + inventory.Cluster.API + ":6443")})
-	config, err := k.administrator(ctx, inventory)
+	config, err := administrator(inventory, func(server string) (string, error) { return k.kubeconfigOn(ctx, inventory, server) })
 	if err != nil {
 		plan.Blocked = err.Error()
 		return []*resource.Plan{plan}, nil
