@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/sphr2k/platform/projects/platform/internal/inventory"
+	"github.com/sphr2k/platform/projects/platform/internal/resource"
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
 )
 
@@ -115,7 +116,7 @@ func TestExistingValuesAndRunningServicesStay(t *testing.T) {
 	units := "k3s-agent.service\nplatform-agent.service\n" + clockWait + "\n" + updateTimer
 	facts := workerFacts()
 	facts["active"], facts["enabled"] = units, units
-	machine := &fake{t: t, facts: facts, answers: map[string]string{"systemctl show": "first", "umask 077; cat >" + restartMarker: ""}, files: map[string][]byte{
+	machine := &fake{t: t, facts: facts, answers: map[string]string{"systemctl show": "first", "umask 077; cat >" + k3sDaemon("k3s-agent.service").marker(): ""}, files: map[string][]byte{
 		tokenPath: []byte("other"), seedPath: []byte("{}"), lanPath: []byte("mac-address=02:00:00:00:00:0A\naddress1=192.0.2.18/24\n"),
 		k3sConfig: []byte("server: https://192.0.2.99:6443\nnode-label: [\"platform.sphr2k.io/location=home\", \"platform.sphr2k.io/role=worker\"]\n"),
 	}}
@@ -172,12 +173,12 @@ func TestRegistryLogin(t *testing.T) {
 		t.Fatal("wrong login")
 	}
 
-	// A new login replaces the old one, unless the file also has a secret that must stay.
+	// A new login replaces the old one, unless the file also has a secret that would change.
 	write(t, root, "infrastructure/hosts/agent/files/etc/mixed", "{{ dockerHub.token }} {{ k3s.agentToken }}\n")
 	join := "K10" + strings.Repeat("a", 64) + "::test-value"
 	values := map[string]string{"USER": "user", "HUB": "new-login", "JOIN": join}
 	machine := &fake{t: t, facts: workerFacts(), secrets: []string{"new-login", "old-login"}, answers: map[string]string{"systemctl show": "", "systemctl enable --now": ""}, files: map[string][]byte{
-		path: []byte("user:old-login\n"), "/etc/mixed": []byte("old-login " + join + "\n"), tokenPath: []byte("other"),
+		path: []byte("user:old-login\n"), "/etc/mixed": []byte("old-login other\n"), tokenPath: []byte("other"),
 	}}
 	plan := machine.plan(inv, root, "east", values)
 	if got := targets(plan); !slices.Contains(got, "update private file registries.yaml") || slices.Contains(got, "update private file mixed") {
@@ -228,6 +229,88 @@ func TestServerStartsItsDatastoreFirst(t *testing.T) {
 	write(t, root, "infrastructure/hosts/agent/files/etc/leak", "{{ datastore.secretAccessKey }}\n")
 	if _, err := inv.files(root, "east", func(key string) (string, bool) { return "x", true }); err == nil {
 		t.Fatal("an agent received the credentials of the datastore")
+	}
+}
+
+func TestPublicPartOfAPrivateFileChanges(t *testing.T) {
+	inv, root := laboratory(), checkout(t)
+	const tunnel = connections + "tunnel.nmconnection"
+	write(t, root, "infrastructure/hosts/east/files"+tunnel, "private-key={{ k3s.agentToken }}\nendpoint=192.0.2.2\n")
+	join := "K10" + strings.Repeat("a", 64) + "::test-value"
+	machine := &fake{t: t, facts: workerFacts(), secrets: []string{join}, answers: map[string]string{"systemctl": ""}, files: map[string][]byte{
+		tokenPath: []byte(join), tunnel: []byte("private-key=" + join + "\nendpoint=192.0.2.1\n"),
+	}}
+	values := map[string]string{"JOIN": join}
+	plan := machine.plan(inv, root, "east", values)
+	if !slices.Contains(targets(plan), "update private file tunnel.nmconnection") || len(plan.Risks) != 0 || !strings.Contains(strings.Join(plan.Notes, ""), "network") {
+		t.Fatal(targets(plan), plan.Risks, plan.Notes)
+	}
+	if strings.Contains(fmt.Sprint(plan.Changes), join) {
+		t.Fatal("the plan shows the secret")
+	}
+	machine.apply(plan)
+	if string(machine.files[tunnel]) != "private-key="+join+"\nendpoint=192.0.2.2\n" || !strings.Contains(machine.scripts[tunnel], "chmod 600") {
+		t.Fatal("wrong tunnel")
+	}
+
+	machine.files[tunnel] = []byte("private-key=other\nendpoint=192.0.2.1\n")
+	plan = machine.plan(inv, root, "east", values)
+	if slices.Contains(targets(plan), "update private file tunnel.nmconnection") || len(plan.Risks) != 1 || !strings.Contains(plan.Risks[0], "rotation") {
+		t.Fatal(targets(plan), plan.Risks)
+	}
+}
+
+// Every file of a daemon counts, also a private one and a drop-in, until another process runs.
+func TestRunningDaemonsAreOutdated(t *testing.T) {
+	inv := laboratory()
+	inv.Platform.Datastore = &inventory.Datastore{Image: inventory.Image{Distribution: "t4", Version: "1.8.2"}}
+	d := inv.Platform.Datastore
+	d.S3.AccessKeyID, d.S3.SecretAccessKey = reference("ID"), reference("SECRET")
+	const dropIn, environment = systemdUnits + datastoreUnit + ".d/50-backup.conf", "/etc/t4/environment"
+	const private, keepalived = "/etc/rancher/k3s/config.yaml.d/90-private.yaml", "/etc/keepalived/keepalived.conf"
+	server := "infrastructure/hosts/server/files"
+	facts := workerFacts()
+	facts[marker], facts["machine"] = "central", "aarch64"
+	facts["active"], facts["enabled"] = datastoreUnit+"\nk3s.service", datastoreUnit+"\nk3s.service"
+	values := map[string]string{"ID": "id", "SECRET": "hidden"}
+	for path, unit := range map[string]string{dropIn: datastoreUnit, environment: datastoreUnit, private: "k3s.service", keepalived: ""} {
+		root := checkout(t)
+		content := "new\n"
+		if path == environment || path == private {
+			content = "{{ datastore.secretAccessKey }}\n"
+		}
+		write(t, root, server+path, content)
+		machine := &fake{t: t, facts: facts, files: map[string][]byte{}, answers: map[string]string{"systemctl show": "first", "systemctl enable": "", "systemctl disable": "", "umask 077; cat >/run/platformctl-restart-" + unit: ""}}
+		plan := machine.plan(inv, root, "central", values)
+		outdated := func(plan *resource.Plan) []string {
+			return slices.DeleteFunc([]string{datastoreUnit, "k3s.service"}, func(unit string) bool {
+				return !slices.ContainsFunc(plan.Risks, func(risk string) bool { return strings.HasPrefix(risk, unit+" ") })
+			})
+		}
+		if got := outdated(plan); strings.Join(got, "") != unit {
+			t.Fatalf("%s: %q, %q", path, got, plan.Risks)
+		}
+		for _, step := range plan.Steps {
+			if step.Name != "Write "+path {
+				continue
+			}
+			if err := step.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+		}
+		want, _ := activation(path)
+		if script, ok := machine.scripts[path]; !ok || !strings.HasSuffix(script, want) {
+			t.Fatalf("%s is not activated: %s", path, script)
+		}
+		if unit == "" {
+			continue
+		}
+		show := "systemctl show -p InvocationID --value "
+		machine.answers = map[string]string{show + datastoreUnit: "second", show + "k3s.service": "second"}
+		machine.answers[show+unit] = "first\nfirst"
+		if got := outdated(machine.plan(inv, root, "central", values)); strings.Join(got, "") != unit {
+			t.Fatalf("%s: forgotten after the apply: %q", path, got)
+		}
 	}
 }
 

@@ -20,6 +20,8 @@ type fake struct {
 	// answers maps the start of a command to its output.
 	answers map[string]string
 	writes  []string
+	// scripts has the last command that wrote a file.
+	scripts map[string]string
 }
 
 var destination = regexp.MustCompile(`(?m)^dst=(.+)$`)
@@ -46,6 +48,10 @@ func (f *fake) run(_ context.Context, command string, input []byte) (string, err
 	if match := destination.FindStringSubmatch(command); match != nil {
 		f.files[match[1]] = input
 		f.writes = append(f.writes, match[1])
+		if f.scripts == nil {
+			f.scripts = map[string]string{}
+		}
+		f.scripts[match[1]] = command
 		return "", nil
 	}
 	if match := paths.FindStringSubmatch(command); match != nil {
@@ -70,6 +76,10 @@ func (f *fake) run(_ context.Context, command string, input []byte) (string, err
 		default:
 			return "differs", nil
 		}
+	}
+	if rest, ok := strings.CutPrefix(command, `value=$(cat); case "$(cat `); ok {
+		path, _, _ := strings.Cut(rest, ")")
+		return map[bool]string{true: "yes", false: "no"}[strings.Contains(string(f.files[path]), string(input))], nil
 	}
 	for start, answer := range f.answers {
 		if strings.HasPrefix(command, start) {
