@@ -17,7 +17,12 @@ import (
 	"github.com/sphr2k/platform/projects/platform/internal/protocol"
 )
 
-type AuditSync struct{ Node string }
+type AuditSync struct {
+	Node string
+
+	// logged outlives Run, so a controller restart does not repeat it.
+	logged protocol.Status
+}
 
 func (*AuditSync) Name() string { return "ImageGuardAuditSync" }
 func (*AuditSync) Inputs() []controller.Input {
@@ -84,7 +89,7 @@ func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime, log *zap.Lo
 	if host.BootID.String() != boot.TypedSpec().BootID {
 		return empty, errors.New("agent boot changed")
 	}
-	log.Info("imageguard observation", zap.String("node", c.Node), zap.String("mode", host.Mode), zap.Bool("connected", host.Connected), zap.Int64("generation", host.Cached.Generation), zap.String("digest", host.Cached.Digest), zap.String("failure", host.Failure))
+	c.observed(host, log)
 	if host.Cached != s.Revision {
 		ack, err := protocol.CachePolicy(ctx, s)
 		if err != nil {
@@ -95,4 +100,16 @@ func (c *AuditSync) sync(ctx context.Context, rt controller.Runtime, log *zap.Lo
 		}
 	}
 	return s.Revision, nil
+}
+
+// observed logs the agent state when it differs from the last logged one.
+func (c *AuditSync) observed(host protocol.Status, log *zap.Logger) {
+	// The agent version is not logged. The boot ID is never empty, so the first
+	// observation always differs from the zero value.
+	host.Version = ""
+	if host == c.logged {
+		return
+	}
+	c.logged = host
+	log.Info("imageguard observation", zap.String("node", c.Node), zap.String("mode", host.Mode), zap.Bool("connected", host.Connected), zap.Int64("generation", host.Cached.Generation), zap.String("digest", host.Cached.Digest), zap.String("failure", host.Failure))
 }
