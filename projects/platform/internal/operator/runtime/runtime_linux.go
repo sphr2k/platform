@@ -43,7 +43,7 @@ func Run(ctx context.Context, client core.CoreV1Interface, policies dynamic.Inte
 	if err := engine.RegisterController(&policy.Controller{Kind: policy.Images, Client: policies}); err != nil {
 		return err
 	}
-	if err := engine.RegisterController(&policy.AuditSync{Node: name}); err != nil {
+	if err := engine.RegisterController(&policy.AuditSync{Node: name, Observe: observe, Cache: protocol.CachePolicy}); err != nil {
 		return err
 	}
 	if err := engine.RegisterController(&policy.Report{Node: name, Client: policies, Observe: observe}); err != nil {
