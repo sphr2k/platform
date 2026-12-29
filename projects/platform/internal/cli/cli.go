@@ -32,7 +32,6 @@ func Main(version, revision, date string) int {
 		root := newRoot(runtime, host.NewKind(source), cluster.NewKind(source), app.NewKind(source), router.NewKind(source))
 		flags := root.PersistentFlags()
 		flags.StringVar(&source.Root, "repo-root", ".", "Homelab checkout")
-		flags.StringVar(&source.File, "platform-file", "platform.yaml", "Inventory, relative to the checkout")
 		flags.StringVar(&source.Kubeconfig, "kubeconfig", "", "Kubeconfig (default: the exported one of the inventory)")
 		flags.StringVar(&source.KnownHosts, "known-hosts", "", "Verified SSH host keys (default: ~/.ssh/known_hosts)")
 		return root

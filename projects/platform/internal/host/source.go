@@ -11,15 +11,12 @@ import (
 
 // Source is the Homelab checkout with the access to what it describes.
 type Source struct {
-	Root, File, Kubeconfig, KnownHosts string
+	Root, Kubeconfig, KnownHosts string
 }
 
-// Inventory reads platform.yaml. A relative path starts at the checkout.
+// Inventory reads platform.yaml of the checkout.
 func (s *Source) Inventory() (Inventory, error) {
-	path := s.File
-	if !filepath.IsAbs(path) {
-		path = filepath.Join(s.Root, path)
-	}
+	path := filepath.Join(s.Root, "platform.yaml")
 	inventory, err := Load(path)
 	if err != nil {
 		return inventory, fmt.Errorf("%s: %w", path, err)
