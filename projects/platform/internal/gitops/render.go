@@ -17,7 +17,7 @@ import (
 // applicationsDir holds the ApplicationSets that the root Application syncs.
 const applicationsDir = "argocd-apps"
 
-// Renderer turns platform.yaml, cluster/ and blocks/ into the GitOps tree.
+// Renderer turns platform.yaml, cluster/ and schema/ into the GitOps tree.
 type Renderer struct {
 	RepoRoot string
 }
@@ -100,7 +100,7 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 	if err != nil {
 		return RenderResult{}, err
 	}
-	blocks, err := loadBlocks(root, platform, sources)
+	schema, err := loadAppSchema(root, platform, sources)
 	if err != nil {
 		return RenderResult{}, err
 	}
@@ -120,7 +120,7 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 	for _, item := range sources {
 		directory := filepath.Join(item.scope, item.dir)
 		for _, file := range item.files {
-			objects, err := renderFile(ctx, blocks, charts, file, item.app.Namespace)
+			objects, err := renderFile(ctx, schema, charts, file, item.app.Namespace)
 			if err != nil {
 				return RenderResult{}, err
 			}
@@ -136,14 +136,14 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 		}
 		result.Components = append(result.Components, item.component())
 	}
-	applications, rootApplication, err := blocks.applications(sources)
+	applications, rootApplication, err := schema.applications(sources)
 	if err != nil {
 		return RenderResult{}, err
 	}
 	rendered[filepath.Join("platform", applicationsDir)] = applications
 
 	for _, object := range append([]map[string]any{rootApplication}, applications...) {
-		all = append(all, origin{"blocks", object})
+		all = append(all, origin{"schema", object})
 	}
 	if result.Unchecked, err = checkSchemas(all); err != nil {
 		return RenderResult{}, err
@@ -164,11 +164,11 @@ func (r Renderer) Render(ctx context.Context, options RenderOptions) (RenderResu
 	return result, nil
 }
 
-func renderFile(ctx context.Context, blocks *blocks, charts *charts, file sourceFile, namespace string) ([]map[string]any, error) {
-	if file.blocks == nil {
+func renderFile(ctx context.Context, schema *appSchema, charts *charts, file sourceFile, namespace string) ([]map[string]any, error) {
+	if file.app == nil {
 		return file.manifests, nil
 	}
-	objects, err := blocks.phase(file, namespace)
+	objects, err := schema.phase(file, namespace)
 	if err != nil {
 		return nil, err
 	}
@@ -177,7 +177,7 @@ func renderFile(ctx context.Context, blocks *blocks, charts *charts, file source
 		Charts  map[string]chart `yaml:"charts"`
 		Patches patches          `yaml:",inline"`
 	}
-	if err := file.blocks.Decode(&fields); err != nil {
+	if err := file.app.Decode(&fields); err != nil {
 		return nil, fmt.Errorf("%s: %w", file.path, err)
 	}
 	for name, spec := range fields.Charts {

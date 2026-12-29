@@ -11,9 +11,14 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-const testBlocks = `package blocks
+// app marks a document as App.
+const app = "apiVersion: homelab/v1\nkind: App\n"
+
+const testSchema = `package schema
 
 #App: {
+	apiVersion!: "homelab/v1"
+	kind!:       "App"
 	namespace?: string
 	applicationAnnotations: [string]: string
 	jsonPatches: [...{...}]
@@ -68,8 +73,8 @@ func renderTest(t *testing.T, files map[string]string) (string, error) {
 	root, output := t.TempDir(), t.TempDir()
 	all := map[string]string{
 		"platform.yaml":          "cluster: {name: home, ports: [80]}\n",
-		"blocks/blocks.cue":      testBlocks,
-		"cue.mod/module.cue":     "module: \"example.com/blocks@v0\"\nlanguage: version: \"v0.18.0\"\n",
+		"schema/schema.cue":      testSchema,
+		"cue.mod/module.cue":     "module: \"example.com/schema@v0\"\nlanguage: version: \"v0.18.0\"\n",
 		"cluster/apps/.keep":     "",
 		"cluster/platform/.keep": "",
 	}
@@ -112,10 +117,10 @@ func readObjects(t *testing.T, path string) map[string]map[string]any {
 	return result
 }
 
-func TestBlockCollectsFromOtherComponents(t *testing.T) {
+func TestAppCollectsFromOtherComponents(t *testing.T) {
 	output, err := renderTest(t, map[string]string{
-		"cluster/platform/10-hub/00-hub.yaml": "namespace: hub\ncollect: all\n",
-		"cluster/apps/10-demo/00-demo.yaml":   "namespace: demo\nmaps: {one: {size: 1}}\n",
+		"cluster/platform/10-hub/00-hub.yaml": app + "namespace: hub\ncollect: all\n",
+		"cluster/apps/10-demo/00-demo.yaml":   app + "namespace: demo\nmaps: {one: {size: 1}}\n",
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -126,11 +131,11 @@ func TestBlockCollectsFromOtherComponents(t *testing.T) {
 	}
 }
 
-func TestRenderCombinesBlocksManifestsChartsAndPatches(t *testing.T) {
+func TestRenderCombinesAppsManifestsChartsAndPatches(t *testing.T) {
 	output, err := renderTest(t, map[string]string{
-		"cluster/apps/10-demo/00-namespace.yaml": "namespace: demo\napplicationAnnotations: {a: b}\n",
-		"cluster/apps/10-demo/20-demo.yaml": `maps:
-  block:
+		"cluster/apps/10-demo/00-namespace.yaml": app + "namespace: demo\napplicationAnnotations: {a: b}\n",
+		"cluster/apps/10-demo/20-demo.yaml": app + `maps:
+  short:
     size: 3
 charts:
   local:
@@ -169,10 +174,10 @@ spec: {template: {spec: {containers: []}}}
 	if got := maps["plain"]["data"]; !reflect.DeepEqual(got, want) {
 		t.Fatalf("plain data = %#v", got)
 	}
-	if got := maps["block"]; !reflect.DeepEqual(got["data"], map[string]any{"size": "3 in home"}) {
-		t.Fatalf("block = %#v", got)
+	if got := maps["short"]; !reflect.DeepEqual(got["data"], map[string]any{"size": "3 in home"}) {
+		t.Fatalf("short = %#v", got)
 	}
-	for name, wave := range map[string]string{"plain": "7", "block": "20"} {
+	for name, wave := range map[string]string{"plain": "7", "short": "20"} {
 		metadata := maps[name]["metadata"].(map[string]any)
 		if metadata["namespace"] != "demo" || metadata["annotations"].(map[string]any)["argocd.argoproj.io/sync-wave"] != wave {
 			t.Fatalf("%s metadata = %#v", name, metadata)
@@ -194,15 +199,18 @@ spec: {template: {spec: {containers: []}}}
 
 func TestRenderNamesTheSourceLineOfAMistake(t *testing.T) {
 	for name, test := range map[string]struct{ content, want string }{
-		"unknown field": {"maps:\n  a:\n    size: 1\n    sise: 2\n", "20-demo.yaml:4: maps.a.sise: field not allowed"},
-		"wrong type":    {"maps:\n  a:\n    size: \"1\"\n", "20-demo.yaml:3: maps.a.size: conflicting values"},
-		"missing field": {"maps:\n  a: {}\n", "20-demo.yaml:2: maps.a.size: field is required"},
-		"reference":     {"maps:\n  a:\n    size: ${platform.cluster.nmae}\n", "20-demo.yaml:3: platform.cluster.nmae is not in platform.yaml"},
+		"unknown field": {app + "maps:\n  a:\n    size: 1\n    sise: 2\n", "20-demo.yaml:6: maps.a.sise: field not allowed"},
+		"wrong type":    {app + "maps:\n  a:\n    size: \"1\"\n", "20-demo.yaml:5: maps.a.size: conflicting values"},
+		"missing field": {app + "maps:\n  a: {}\n", "20-demo.yaml:4: maps.a.size: field is required"},
+		"reference":     {app + "maps:\n  a:\n    size: ${platform.cluster.nmae}\n", "20-demo.yaml:5: platform.cluster.nmae is not in platform.yaml"},
 		"key":           {"kind: A\napiVersion: v1\ndata:\n  8080: a\n", "20-demo.yaml:4: quote the key 8080"},
+		"no kind":       {"maps: {}\n", "20-demo.yaml:1: a document needs apiVersion and kind"},
+		"other kind":    {"apiVersion: homelab/v1\nkind: Route\n", "20-demo.yaml:2: homelab/v1 has only the kind App"},
+		"two apps":      {app + "---\n" + app, "20-demo.yaml:4: a file has at most one App document"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := renderTest(t, map[string]string{
-				"cluster/platform/10-demo/00-namespace.yaml": "namespace: demo\n",
+				"cluster/platform/10-demo/00-namespace.yaml": app + "namespace: demo\n",
 				"cluster/platform/10-demo/20-demo.yaml":      test.content,
 			})
 			if err == nil || !strings.Contains(err.Error(), test.want) {
@@ -255,7 +263,7 @@ spec:
 	} {
 		t.Run(name, func(t *testing.T) {
 			_, err := renderTest(t, map[string]string{
-				"cluster/platform/10-demo/00-namespace.yaml": "namespace: demo\n",
+				"cluster/platform/10-demo/00-namespace.yaml": app + "namespace: demo\n",
 				"cluster/platform/10-demo/10-crds.yaml":      crd,
 				"cluster/platform/10-demo/20-demo.yaml":      test.content,
 			})

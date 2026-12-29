@@ -122,7 +122,7 @@ func crdSchemas(context *cue.Context, crd map[string]any) (map[string]cue.Value,
 			file.Decls = append(outer, &ast.Field{Label: ast.NewIdent("#Object"), Value: &ast.StructLit{Elts: fields}})
 			value := context.BuildFile(file).LookupPath(cue.ParsePath("#Object"))
 			if err := value.Err(); err != nil {
-				return nil, blockError(err)
+				return nil, schemaError(err)
 			}
 			result[version] = value
 		}
