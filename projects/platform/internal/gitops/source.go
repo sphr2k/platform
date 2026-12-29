@@ -16,6 +16,13 @@ import (
 // sourceDir holds one directory per component below platform/ and apps/.
 const sourceDir = "cluster"
 
+// An App document holds fields of schema/. It never reaches the cluster. Every
+// other document is a manifest.
+const (
+	appVersion = "homelab/v1"
+	appKind    = "App"
+)
+
 var (
 	numbered  = regexp.MustCompile(`^(\d\d)-([a-z0-9][a-z0-9-]*)$`)
 	reference = regexp.MustCompile(`\$\{(platform\.[A-Za-z0-9_.-]+|file:[^}]+)\}`)
@@ -38,8 +45,7 @@ type sourceFile struct {
 	phase     string
 	wave      int
 	manifests []map[string]any
-	// The document without apiVersion and kind, written with the blocks.
-	blocks *yaml.Node
+	app       *yaml.Node
 }
 
 // componentFields may appear in one file of a component and apply to all of it.
@@ -108,9 +114,9 @@ func (s *source) load(root string, platform *yaml.Node) error {
 		if err := file.load(root, platform); err != nil {
 			return err
 		}
-		if file.blocks != nil {
+		if file.app != nil {
 			var fields componentFields
-			if err := file.blocks.Decode(&fields); err != nil {
+			if err := file.app.Decode(&fields); err != nil {
 				return fmt.Errorf("%s: %w", path, err)
 			}
 			if fields.Namespace != "" {
@@ -156,11 +162,18 @@ func (f *sourceFile) load(root string, platform *yaml.Node) error {
 		if err := resolver.resolve(node); err != nil {
 			return err
 		}
-		if field(node, "apiVersion") == nil || field(node, "kind") == nil {
-			if f.blocks != nil {
-				return fmt.Errorf("%s:%d: a file has at most one document without apiVersion and kind", f.path, node.Line)
+		version, kind := field(node, "apiVersion"), field(node, "kind")
+		if version == nil || kind == nil {
+			return fmt.Errorf("%s:%d: a document needs apiVersion and kind; %s %s holds the fields of schema/", f.path, node.Line, appVersion, appKind)
+		}
+		if version.Value == appVersion {
+			if kind.Value != appKind {
+				return fmt.Errorf("%s:%d: %s has only the kind %s", f.path, kind.Line, appVersion, appKind)
 			}
-			f.blocks = node
+			if f.app != nil {
+				return fmt.Errorf("%s:%d: a file has at most one %s document", f.path, node.Line, appKind)
+			}
+			f.app = node
 			continue
 		}
 		manifest, err := decodeMapping(node)

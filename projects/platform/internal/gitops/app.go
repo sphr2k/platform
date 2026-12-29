@@ -15,30 +15,30 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// blocks turns the short form in cluster/ into Kubernetes objects. The CUE
-// package in blocks/ defines #App, the allowed fields, #Phase, their
-// objects, and #Applications, the Argo CD side.
-type blocks struct {
+// appSchema turns App documents into Kubernetes objects. The CUE package in
+// schema/ defines #App, the allowed fields, #Phase, their objects, and
+// #Applications, the Argo CD side.
+type appSchema struct {
 	context  *cue.Context
 	root     cue.Value
 	platform cue.Value
-	// Every file of every component as written, so a block can collect what
+	// Every file of every component as written, so an app can collect what
 	// other components declare.
 	apps cue.Value
 }
 
-func loadBlocks(root string, platform map[string]any, sources []source) (*blocks, error) {
-	instance := load.Instances([]string{"./blocks"}, &load.Config{Dir: root})[0]
+func loadAppSchema(root string, platform map[string]any, sources []source) (*appSchema, error) {
+	instance := load.Instances([]string{"./schema"}, &load.Config{Dir: root})[0]
 	if instance.Err != nil {
-		return nil, blockError(instance.Err)
+		return nil, schemaError(instance.Err)
 	}
 	apps := []map[string]any{}
 	for _, item := range sources {
 		for _, file := range item.files {
-			if file.blocks == nil {
+			if file.app == nil {
 				continue
 			}
-			data, err := decodeMapping(file.blocks)
+			data, err := decodeMapping(file.app)
 			if err != nil {
 				return nil, fmt.Errorf("%s: %w", file.path, err)
 			}
@@ -48,30 +48,30 @@ func loadBlocks(root string, platform map[string]any, sources []source) (*blocks
 	context := cuecontext.New()
 	value := context.BuildInstance(instance)
 	if err := value.Err(); err != nil {
-		return nil, blockError(err)
+		return nil, schemaError(err)
 	}
-	return &blocks{context: context, root: value, platform: context.Encode(platform), apps: context.Encode(apps)}, nil
+	return &appSchema{context: context, root: value, platform: context.Encode(platform), apps: context.Encode(apps)}, nil
 }
 
-func (b *blocks) phase(file sourceFile, namespace string) ([]map[string]any, error) {
-	data, err := decodeMapping(file.blocks)
+func (s *appSchema) phase(file sourceFile, namespace string) ([]map[string]any, error) {
+	data, err := decodeMapping(file.app)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", file.path, err)
 	}
-	input := b.context.Encode(data)
-	app := b.root.LookupPath(cue.ParsePath("#App")).Unify(input)
+	input := s.context.Encode(data)
+	app := s.root.LookupPath(cue.ParsePath("#App")).Unify(input)
 	if err := app.Validate(cue.Concrete(true), cue.Final()); err != nil {
 		return nil, inputError(file, err)
 	}
-	phase := b.root.LookupPath(cue.ParsePath("#Phase")).
-		FillPath(cue.ParsePath("platform"), b.platform).
-		FillPath(cue.ParsePath("apps"), b.apps).
+	phase := s.root.LookupPath(cue.ParsePath("#Phase")).
+		FillPath(cue.ParsePath("platform"), s.platform).
+		FillPath(cue.ParsePath("apps"), s.apps).
 		FillPath(cue.ParsePath("wave"), file.wave).
 		FillPath(cue.ParsePath("app"), input)
 	if namespace != "" {
 		phase = phase.FillPath(cue.ParsePath("namespace"), namespace)
 	}
-	objects, err := blockObjects(phase)
+	objects, err := schemaObjects(phase)
 	if err != nil {
 		return nil, fmt.Errorf("%s: %w", file.path, err)
 	}
@@ -79,7 +79,7 @@ func (b *blocks) phase(file sourceFile, namespace string) ([]map[string]any, err
 }
 
 // applications renders the ApplicationSets and the root Application.
-func (b *blocks) applications(sources []source) (objects []map[string]any, root map[string]any, err error) {
+func (s *appSchema) applications(sources []source) (objects []map[string]any, root map[string]any, err error) {
 	components := make([]map[string]any, 0, len(sources))
 	for _, item := range sources {
 		annotations := item.app.ApplicationAnnotations
@@ -91,17 +91,17 @@ func (b *blocks) applications(sources []source) (objects []map[string]any, root 
 			"path": strings.Join([]string{"rendered", item.scope, item.dir}, "/"),
 		})
 	}
-	value := b.root.LookupPath(cue.ParsePath("#Applications")).
-		FillPath(cue.ParsePath("platform"), b.platform).
+	value := s.root.LookupPath(cue.ParsePath("#Applications")).
+		FillPath(cue.ParsePath("platform"), s.platform).
 		FillPath(cue.ParsePath("components"), components)
-	if objects, err = blockObjects(value); err != nil {
+	if objects, err = schemaObjects(value); err != nil {
 		return nil, nil, err
 	}
 	err = decodeCUE(value.LookupPath(cue.ParsePath("root")), &root)
 	return objects, root, err
 }
 
-func blockObjects(value cue.Value) ([]map[string]any, error) {
+func schemaObjects(value cue.Value) ([]map[string]any, error) {
 	var byKey map[string]map[string]any
 	if err := decodeCUE(value.LookupPath(cue.ParsePath("objects")), &byKey); err != nil {
 		return nil, err
@@ -121,14 +121,14 @@ func blockObjects(value cue.Value) ([]map[string]any, error) {
 func decodeCUE(value cue.Value, target any) error {
 	content, err := value.MarshalJSON()
 	if err != nil {
-		return blockError(err)
+		return schemaError(err)
 	}
 	// YAML decoding keeps integers as integers.
 	return yaml.NewDecoder(bytes.NewReader(content)).Decode(target)
 }
 
-// blockError reports a mistake inside blocks/.
-func blockError(err error) error {
+// schemaError reports a mistake inside schema/.
+func schemaError(err error) error {
 	return errors.New(strings.TrimSpace(cueerrors.Details(err, nil)))
 }
 
@@ -147,7 +147,7 @@ func inputError(file sourceFile, err error) error {
 		if strings.Contains(message, "errors in empty disjunction") {
 			continue
 		}
-		line := fmt.Sprintf("%s:%d: %s: %s", file.path, lineOf(file.blocks, path), strings.Join(path, "."), message)
+		line := fmt.Sprintf("%s:%d: %s: %s", file.path, lineOf(file.app, path), strings.Join(path, "."), message)
 		if !seen[line] {
 			seen[line] = true
 			lines = append(lines, line)
