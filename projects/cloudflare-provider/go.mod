@@ -1,6 +1,6 @@
 module github.com/sphr2k/platform/projects/cloudflare-provider
 
-go 1.27.3
+go 1.27.5
 
 require github.com/dave/dst v0.28.0
 

@@ -11,13 +11,12 @@ import (
 // Set by release builds.
 var (
 	version        = "dev"
-	sourceRevision = "none"
+	sourceRevision = "unknown"
 	date           = "unknown"
 )
 
 func main() {
-	if len(os.Args) == 2 && os.Args[1] == "--build-info" {
-		buildinfo.Print(os.Stdout, "platformctl", version, sourceRevision, os.Args[1:])
+	if buildinfo.Print(os.Stdout, "platformctl", version, sourceRevision, os.Args[1:]) {
 		return
 	}
 	os.Exit(cli.Main(version, sourceRevision, date))

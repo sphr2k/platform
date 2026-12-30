@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"os"
 	"os/signal"
-	"runtime"
 	"strconv"
 	"syscall"
 	"time"
@@ -26,8 +25,9 @@ var (
 func main() {
 	logger := slog.New(slog.NewJSONHandler(os.Stdout, nil))
 	slog.SetDefault(logger)
+	// Both answers match internal/buildinfo of the platform module.
 	if len(os.Args) == 2 && os.Args[1] == "--version" {
-		fmt.Println("forge", version, runtime.Version())
+		fmt.Println("forge", version)
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "--build-info" {
