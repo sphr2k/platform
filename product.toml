@@ -14,8 +14,3 @@ product = "platform"
 directory = "projects/platform"
 cli = "./cmd/platformctl"
 images = ["./cmd/platform-operator", "./cmd/platform-agent"]
-
-[[go]]
-product = "quadlet-provider"
-directory = "projects/quadlet-provider"
-provider = "quadlet"

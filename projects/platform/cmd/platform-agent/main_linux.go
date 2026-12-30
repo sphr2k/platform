@@ -14,7 +14,6 @@ import (
 	"syscall"
 
 	"github.com/google/uuid"
-	"github.com/spf13/cobra"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/credentialprovider"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nodeconfig"
 	"github.com/sphr2k/platform/projects/platform/internal/agent/nri"
@@ -59,14 +58,6 @@ func main() {
 	if len(os.Args) == 3 && os.Args[1] == nodeconfig.Command {
 		if err := nodeconfig.Main(context.Background(), os.Stdin, os.Args[2]); err != nil {
 			log.Fatal(err)
-		}
-		return
-	}
-	if len(os.Args) > 1 && os.Args[1] == "imageguard" {
-		root := &cobra.Command{Use: "platform-agent", SilenceUsage: true}
-		root.AddCommand(imageguardCommands())
-		if root.Execute() != nil {
-			os.Exit(1)
 		}
 		return
 	}
