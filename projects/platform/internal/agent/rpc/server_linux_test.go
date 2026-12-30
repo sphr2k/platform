@@ -20,7 +20,11 @@ var expected = protocol.Status{BootID: uuid.New()}
 // serve starts an agent that sees every connection as coming from c.
 func serve(t *testing.T, c peer.Container, install func(context.Context, string) (bool, error)) (string, context.CancelFunc, <-chan error) {
 	t.Helper()
-	socket := filepath.Join(t.TempDir(), "s")
+	return serveAt(t, filepath.Join(t.TempDir(), "s"), c, install)
+}
+
+func serveAt(t *testing.T, socket string, c peer.Container, install func(context.Context, string) (bool, error)) (string, context.CancelFunc, <-chan error) {
+	t.Helper()
 	l, err := net.Listen("unix", socket)
 	if err != nil {
 		t.Fatal(err)
@@ -73,7 +77,7 @@ func TestEndpointsHaveOneCaller(t *testing.T) {
 func TestInstallEndsServe(t *testing.T) {
 	socket, _, done := serve(t, peer.Installer, func(_ context.Context, id string) (bool, error) { return id == "id", nil })
 	var out bytes.Buffer
-	if err := protocol.Install(t.Context(), socket, &out); err == nil || out.String() != "installing\n" {
+	if err := protocol.Install(t.Context(), socket, &out); err != nil || out.String() != "installing\n" {
 		t.Fatalf("%q, %v", out.String(), err)
 	}
 	if err := <-done; !errors.Is(err, ErrInstalled) {
@@ -98,4 +102,48 @@ func TestCurrentInstallerStaysConnected(t *testing.T) {
 	if err := <-done; err != nil {
 		t.Fatal(err)
 	}
+}
+
+func TestInstallerFollowsUpdate(t *testing.T) {
+	ctx, stop := context.WithTimeout(t.Context(), 10*time.Second)
+	defer stop()
+	socket, _, done := serve(t, peer.Installer, func(context.Context, string) (bool, error) { return true, nil })
+	current := make(chan struct{})
+	var out bytes.Buffer
+	exited := make(chan error, 1)
+	go func() { exited <- protocol.RunInstaller(ctx, socket, notifyCurrent{&out, current}) }()
+	if err := <-done; !errors.Is(err, ErrInstalled) {
+		t.Fatal(err)
+	}
+	_, cancel, next := serveAt(t, socket, peer.Installer, func(context.Context, string) (bool, error) {
+		return false, nil
+	})
+	select {
+	case <-current:
+	case err := <-exited:
+		t.Fatalf("installer exited during update: %v", err)
+	case <-ctx.Done():
+		t.Fatal(ctx.Err())
+	}
+	// A later disconnect without another handoff must still fail.
+	cancel()
+	if err := <-exited; err == nil || out.String() != "installing\ncurrent\n" {
+		t.Fatalf("%q, %v", out.String(), err)
+	}
+	if err := <-next; err != nil {
+		t.Fatal(err)
+	}
+}
+
+type notifyCurrent struct {
+	out   *bytes.Buffer
+	ready chan struct{}
+}
+
+func (w notifyCurrent) Write(p []byte) (int, error) {
+	n, err := w.out.Write(p)
+	if string(p) == "current\n" {
+		close(w.ready)
+	}
+	return n, err
 }

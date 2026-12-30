@@ -20,7 +20,7 @@ import (
 
 type caller struct{}
 
-// ErrInstalled ends Serve so that systemd starts the installed agent.
+// ErrInstalled ends Serve so the agent can execute the staged binary.
 var ErrInstalled = errors.New("agent update installed, restarting")
 
 // only passes requests of one container on. Each endpoint has a single caller.

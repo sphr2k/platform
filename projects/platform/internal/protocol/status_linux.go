@@ -2,6 +2,7 @@
 package protocol
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -11,6 +12,8 @@ import (
 	"io"
 	"net"
 	"net/http"
+	"os"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -46,8 +49,33 @@ func CachePolicy(ctx context.Context, s imageguard.Snapshot) (Status, error) {
 	return exchange(ctx, Socket, http.MethodPut, PolicyPath, bytes.NewReader(data))
 }
 
-// Install asks for an update and copies the answer to out. It returns when the
-// agent rejects the request or closes the connection, which is always an error.
+// RunInstaller follows one announced update across the agent restart.
+// NRI must rediscover the installer before the new agent recognizes its peer.
+func RunInstaller(ctx context.Context, socket string, out io.Writer) error {
+	if err := Install(ctx, socket, out); err != nil {
+		return err
+	}
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(time.Second):
+		}
+		err := Install(ctx, socket, out)
+		if err == nil {
+			return errors.New("agent still requires installation after update")
+		}
+		if time.Now().After(deadline) || !(errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ECONNREFUSED) || errors.Is(err, errInstallerForbidden)) {
+			return err
+		}
+	}
+}
+
+var errInstallerForbidden = errors.New("agent install: forbidden")
+
+// Install returns nil only for an acknowledged handoff. A current agent
+// holds the response open. Losing that stream remains an error.
 func Install(ctx context.Context, socket string, out io.Writer) error {
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, "http://agent"+InstallPath, nil)
 	if err != nil {
@@ -58,11 +86,29 @@ func Install(ctx context.Context, socket string, out io.Writer) error {
 		return err
 	}
 	defer res.Body.Close()
+	if res.StatusCode == http.StatusForbidden {
+		return errInstallerForbidden
+	}
 	if res.StatusCode != http.StatusOK {
 		reason, _ := io.ReadAll(io.LimitReader(res.Body, 4096))
 		return fmt.Errorf("agent install: %s: %s", res.Status, bytes.TrimSpace(reason))
 	}
-	_, err = io.Copy(out, res.Body)
+	body := bufio.NewReader(res.Body)
+	line, err := body.ReadString('\n')
+	if err != nil {
+		return fmt.Errorf("agent install response: %w", err)
+	}
+	if _, err := io.WriteString(out, line); err != nil {
+		return err
+	}
+	switch line {
+	case "installing\n":
+		return nil
+	case "current\n":
+		_, err = io.Copy(out, body)
+	default:
+		return fmt.Errorf("unexpected agent install response %q", line)
+	}
 	return errors.Join(errors.New("agent closed the connection"), err)
 }
 
