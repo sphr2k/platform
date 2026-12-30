@@ -4,6 +4,7 @@ import (
 	"encoding/base64"
 	"fmt"
 	"net/netip"
+	"slices"
 	"strings"
 
 	"github.com/sphr2k/platform/projects/platform/internal/secretref"
@@ -14,7 +15,7 @@ import (
 type OCI struct {
 	// PrivateAddress is the address on the network card. Oracle maps the public one to it.
 	PrivateAddress string `yaml:"privateAddress"`
-	// PublicAddress is for management and WireGuard. It is unknown until the machine exists.
+	// PublicAddress is where the servers open their tunnels. It is unknown until the machine exists.
 	PublicAddress string `yaml:"publicAddress"`
 	SSHPort       int    `yaml:"sshPort"`
 	// SSHHostKey is unknown until the first boot. Without it, the known hosts of the user count.
@@ -38,6 +39,11 @@ func (n Node) tunnelAddress() string {
 		return n.Address
 	}
 	return n.WireGuard.Address
+}
+
+// jumpHosts lists the servers with a tunnel. SSH reaches a machine at Oracle only through one of them.
+func (i Inventory) jumpHosts() []Declared {
+	return slices.DeleteFunc(i.Machines(), func(d Declared) bool { return d.Role != Server || i.Hosts.Nodes[d.Name].WireGuard == nil })
 }
 
 // atOracle is true for a machine that starts from an imported image.

@@ -41,11 +41,42 @@ type Session struct {
 	release func()
 }
 
-// Open connects once. The connection ends with Close or with ctx.
-func Open(ctx context.Context, target Target) (*Session, error) {
-	config, release, err := target.config()
+// Open connects once. The connection ends with Close or with ctx. With jump
+// hosts, it goes through the first one that reaches the target.
+func Open(ctx context.Context, target Target, jumps ...Target) (*Session, error) {
+	if len(jumps) == 0 {
+		return open(ctx, target, nil)
+	}
+	var problems []string
+	for _, jump := range jumps {
+		session, err := open(ctx, target, &jump)
+		if err == nil {
+			return session, nil
+		}
+		problems = append(problems, "through "+jump.Address+": "+err.Error())
+	}
+	return nil, errors.New(strings.Join(problems, "; "))
+}
+
+func open(ctx context.Context, target Target, jump *Target) (*Session, error) {
+	config, err := target.config()
 	if err != nil {
 		return nil, err
+	}
+	if jump != nil {
+		bastion, err := jump.config()
+		if err != nil {
+			return nil, err
+		}
+		config.Bastion = &bastion
+	}
+	keys, release, err := agentKeys()
+	if err != nil {
+		return nil, err
+	}
+	config.AuthMethods = keys
+	if jump != nil {
+		config.Bastion.AuthMethods = keys
 	}
 	connection, err := rigssh.NewConnection(config)
 	if err != nil {
@@ -95,28 +126,31 @@ func (s *Session) Run(ctx context.Context, command string, stdin []byte) (string
 	return stdout.String(), nil
 }
 
-// config ignores ~/.ssh/config, because the inventory decides user and port.
-func (t Target) config() (rigssh.Config, func(), error) {
-	info, err := os.Stat(t.KnownHosts)
-	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
-		return rigssh.Config{}, nil, fmt.Errorf("a known_hosts file with the verified host key is required: %s", t.KnownHosts)
-	}
+func agentKeys() ([]cryptossh.AuthMethod, func(), error) {
 	socket := os.Getenv("SSH_AUTH_SOCK")
 	if socket == "" {
-		return rigssh.Config{}, nil, errors.New("an SSH agent is required")
+		return nil, nil, errors.New("an SSH agent is required")
 	}
 	connection, err := net.DialTimeout("unix", socket, 2*time.Second)
 	if err != nil {
-		return rigssh.Config{}, nil, fmt.Errorf("SSH agent: %w", err)
+		return nil, nil, fmt.Errorf("SSH agent: %w", err)
+	}
+	return []cryptossh.AuthMethod{cryptossh.PublicKeysCallback(agent.NewClient(connection).Signers)}, func() { _ = connection.Close() }, nil
+}
+
+// config ignores ~/.ssh/config, because the inventory decides user and port.
+func (t Target) config() (rigssh.Config, error) {
+	info, err := os.Stat(t.KnownHosts)
+	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return rigssh.Config{}, fmt.Errorf("a known_hosts file with the verified host key is required: %s", t.KnownHosts)
 	}
 	return rigssh.Config{
 		Address: t.Address, User: t.User, Port: t.Port, IgnoreSSHConfig: true,
-		AuthMethods: []cryptossh.AuthMethod{cryptossh.PublicKeysCallback(agent.NewClient(connection).Signers)},
 		SSHConfigOptions: sshconfig.OptionArguments{
 			"StrictHostKeyChecking": "yes", "UserKnownHostsFile": t.KnownHosts, "GlobalKnownHostsFile": "/dev/null",
 			"ConnectTimeout": int(dialTimeout / time.Second),
 		},
-	}, func() { _ = connection.Close() }, nil
+	}, nil
 }
 
 // buffer is synchronized because Rig can return on cancellation before its

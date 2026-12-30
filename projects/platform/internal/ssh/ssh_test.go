@@ -10,7 +10,9 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -62,17 +64,17 @@ func serveAgent(t *testing.T, key ed25519.PrivateKey) {
 	}()
 }
 
-func TestOpenAcceptsOnlyTheKnownHostKey(t *testing.T) {
-	clientKey, client := signer(t)
-	_, server := signer(t)
-	_, other := signer(t)
-	serveAgent(t, clientKey)
+// serve starts a server that lets the client in and forwards connections to other addresses.
+func serve(t *testing.T, client, server cryptossh.Signer) (port int, forwarded *atomic.Int32) {
+	t.Helper()
 	listener, err := net.Listen("tcp", "127.0.0.1:0")
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer listener.Close()
-	config := &cryptossh.ServerConfig{PublicKeyCallback: func(_ cryptossh.ConnMetadata, key cryptossh.PublicKey) (*cryptossh.Permissions, error) {
+	t.Cleanup(func() { listener.Close() })
+	forwarded = &atomic.Int32{}
+	// Rig runs a command on a server that does not name its system.
+	config := &cryptossh.ServerConfig{ServerVersion: "SSH-2.0-Linux", PublicKeyCallback: func(_ cryptossh.ConnMetadata, key cryptossh.PublicKey) (*cryptossh.Permissions, error) {
 		if string(key.Marshal()) != string(client.PublicKey().Marshal()) {
 			return nil, errors.New("unknown key")
 		}
@@ -94,21 +96,107 @@ func TestOpenAcceptsOnlyTheKnownHostKey(t *testing.T) {
 				defer connection.Close()
 				go cryptossh.DiscardRequests(requests)
 				for channel := range channels {
-					_ = channel.Reject(cryptossh.Prohibited, "test")
+					if channel.ChannelType() != "direct-tcpip" {
+						_ = channel.Reject(cryptossh.Prohibited, "test")
+						continue
+					}
+					forwarded.Add(1)
+					go forward(channel)
 				}
 			}()
 		}
 	}()
-	port := listener.Addr().(*net.TCPAddr).Port
+	return listener.Addr().(*net.TCPAddr).Port, forwarded
+}
+
+func forward(request cryptossh.NewChannel) {
+	var to struct {
+		Host       string
+		Port       uint32
+		Origin     string
+		OriginPort uint32
+	}
+	if err := cryptossh.Unmarshal(request.ExtraData(), &to); err != nil {
+		_ = request.Reject(cryptossh.ConnectionFailed, err.Error())
+		return
+	}
+	target, err := net.Dial("tcp", net.JoinHostPort(to.Host, strconv.FormatUint(uint64(to.Port), 10)))
+	if err != nil {
+		_ = request.Reject(cryptossh.ConnectionFailed, err.Error())
+		return
+	}
+	defer target.Close()
+	channel, requests, err := request.Accept()
+	if err != nil {
+		return
+	}
+	defer channel.Close()
+	go cryptossh.DiscardRequests(requests)
+	go func() { _, _ = io.Copy(target, channel); _ = target.Close() }()
+	_, _ = io.Copy(channel, target)
+}
+
+// trust writes a known_hosts file for a server of the test.
+func trust(t *testing.T, port int, key cryptossh.PublicKey) string {
+	t.Helper()
+	known := filepath.Join(t.TempDir(), "known_hosts")
+	if err := os.WriteFile(known, []byte(knownhosts.Line([]string{fmt.Sprintf("[127.0.0.1]:%d", port)}, key)+"\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	return known
+}
+
+func TestOpenGoesThroughAJumpHost(t *testing.T) {
+	clientKey, client := signer(t)
+	_, server := signer(t)
+	_, jump := signer(t)
+	_, other := signer(t)
+	serveAgent(t, clientKey)
+	port, _ := serve(t, client, server)
+	jumpPort, forwarded := serve(t, client, jump)
+	target := func(port int, key cryptossh.PublicKey) Target {
+		return Target{Address: "127.0.0.1", User: "test", Port: port, KnownHosts: trust(t, port, key)}
+	}
+	reachable := target(jumpPort, jump.PublicKey())
+	for name, tc := range map[string]struct {
+		target    Target
+		jumps     []Target
+		want      bool
+		forwarded int32
+	}{
+		"known":           {target(port, server.PublicKey()), []Target{reachable}, true, 1},
+		"next jump":       {target(port, server.PublicKey()), []Target{target(1, jump.PublicKey()), reachable}, true, 1},
+		"changed jump":    {target(port, server.PublicKey()), []Target{target(jumpPort, other.PublicKey())}, false, 0},
+		"changed target":  {target(port, other.PublicKey()), []Target{reachable}, false, 1},
+		"no other way in": {target(port, server.PublicKey()), []Target{target(1, jump.PublicKey())}, false, 0},
+	} {
+		t.Run(name, func(t *testing.T) {
+			forwarded.Store(0)
+			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
+			defer cancel()
+			session, err := Open(ctx, tc.target, tc.jumps...)
+			if err == nil {
+				session.Close()
+			}
+			if (err == nil) != tc.want || forwarded.Load() != tc.forwarded {
+				t.Fatalf("connect error = %v, want success %v, forwarded %d", err, tc.want, forwarded.Load())
+			}
+		})
+	}
+}
+
+func TestOpenAcceptsOnlyTheKnownHostKey(t *testing.T) {
+	clientKey, client := signer(t)
+	_, server := signer(t)
+	_, other := signer(t)
+	serveAgent(t, clientKey)
+	port, _ := serve(t, client, server)
 	for name, tc := range map[string]struct {
 		key  cryptossh.PublicKey
 		want bool
 	}{"known": {server.PublicKey(), true}, "changed": {other.PublicKey(), false}} {
 		t.Run(name, func(t *testing.T) {
-			known := filepath.Join(t.TempDir(), "known_hosts")
-			if err := os.WriteFile(known, []byte(knownhosts.Line([]string{fmt.Sprintf("[127.0.0.1]:%d", port)}, tc.key)+"\n"), 0600); err != nil {
-				t.Fatal(err)
-			}
+			known := trust(t, port, tc.key)
 			t.Setenv("SSH_KNOWN_HOSTS", "/dev/null")
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()

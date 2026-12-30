@@ -47,9 +47,15 @@ func TestAgentAtOracle(t *testing.T) {
 	if got := content("central"); got != testKey("f")+" 198.51.100.7 10.9.0.1\n" {
 		t.Fatal(got)
 	}
-	if got := inv.host("far-away"); got.Address != "198.51.100.7" || got.port != 2222 {
+	if got := inv.host("far-away"); got.Address != "10.9.0.1" || got.port != 2222 {
 		t.Fatal(got)
 	}
+	// Only a server with a tunnel leads there.
+	inv.Hosts.Nodes["alone"] = Node{Role: Server, Address: "192.0.2.18"}
+	if got := inv.jumpHosts(); len(got) != 1 || got[0].Name != "central" || got[0].Address != "192.0.2.17" || got[0].port != 22 {
+		t.Fatal(got)
+	}
+	delete(inv.Hosts.Nodes, "alone")
 	if got := inv.registrationLabels("far-away"); got != `["platform.sphr2k.io/location=oci", "platform.sphr2k.io/role=worker", "platform.sphr2k.io/streaming=true"]` {
 		t.Fatal(got)
 	}
