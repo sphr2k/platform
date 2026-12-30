@@ -2,6 +2,8 @@
 product = "cloudflare-provider"
 directory = "projects/cloudflare-provider"
 provider = "cloudflare"
+# The module only builds the provider, with the Go of sphr2k/ci. Changed build flags in main.go take effect with the next release.
+not-shipped = ["main.go", "go.mod", "go.sum"]
 
 [[go]]
 product = "forge"
