@@ -26,6 +26,13 @@ const (
 
 // remote runs a shell command as root. Commands never print their input and
 // contain no single quotes.
+//
+// Every operation on a host is such a command. All hosts log in as root today, but ssh.user may name
+// another user, and SFTP and the D-Bus API of systemd would act as that user, without sudo. D-Bus would
+// also be a second channel beside this shell, which the activation of a file needs anyway: it runs in
+// the same command as the replacement. The helpers of Rig v2.4 for files, services and packages are shell
+// commands themselves, so a plain read or write gains nothing from them. The functions below name what
+// they lack for the other operations.
 type remote func(ctx context.Context, command string, stdin []byte) (string, error)
 
 // Declared is one machine of the inventory.
@@ -150,7 +157,9 @@ var (
 	programs = []binary{k3sProgram, t4Program, agentProgram}
 )
 
-// factsScript prints every fact below a heading. It changes nothing.
+// factsScript prints every fact below a heading. It changes nothing. Rig cannot list packages, and it
+// tells only whether the status of a service says "(running)". That is wrong for timers and for
+// services that have finished, and it leaves out enabled and failed units.
 var factsScript = `for f in ` + marker + ` /etc/os-release /proc/loadavg /proc/uptime /proc/meminfo; do
 if test -f "$f"; then echo "@@ $f"; cat "$f"; echo; fi
 done
@@ -276,7 +285,8 @@ func (f facts) disk() (size, used uint64) {
 	return size, used
 }
 
-// readFiles returns the content of the existing files.
+// readFiles returns the content of the existing files. One command covers all of them. The file system
+// of Rig runs one or more commands for each.
 func readFiles(ctx context.Context, run remote, paths []string) (map[string][]byte, error) {
 	out, err := run(ctx, `for f in `+strings.Join(paths, " ")+`; do
 if test -L "$f"; then echo "$f link"; elif test -f "$f"; then echo "$f file $(base64 -w 0 "$f")"; fi
@@ -305,7 +315,7 @@ done`, nil)
 }
 
 // secretState compares a private file without reading it back. A line break at
-// the end does not count.
+// the end does not count. Rig and SFTP cannot compare a file on the host with input.
 func secretState(ctx context.Context, run remote, path string, value []byte) (string, error) {
 	if value == nil {
 		return run(ctx, `test ! -L `+path+`; if test -f `+path+`; then echo present; else echo absent; fi`, nil)
@@ -313,7 +323,8 @@ func secretState(ctx context.Context, run remote, path string, value []byte) (st
 	return run(ctx, `test ! -L `+path+`; if test ! -f `+path+`; then echo absent; elif test "$(cat)" = "$(cat `+path+`)"; then echo same; else echo differs; fi`, value)
 }
 
-// containsSecret looks for a value in an existing file, on the host.
+// containsSecret looks for a value in an existing file, on the host. FileContains of Rig would put the
+// value on the command line.
 func containsSecret(ctx context.Context, run remote, path, value string) (bool, error) {
 	out, err := run(ctx, `value=$(cat); case "$(cat `+path+`)" in *"$value"*) echo yes;; *) echo no;; esac`, []byte(value))
 	return out == "yes", err
@@ -335,6 +346,10 @@ func writeFile(ctx context.Context, run remote, path string, mode fs.FileMode, c
 	return err
 }
 
+// installPrefix writes the input next to the destination. The caller appends the rename and the
+// activation, so that all of it is one command that cleans up after itself. WriteFileAtomic of Rig runs
+// a command for every step, leaves its temporary file behind if the connection ends and accepts a
+// symbolic link as destination. Neither it nor SFTP restores the SELinux label.
 func installPrefix(path string) string {
 	return `dst=` + path + `
 umask 022

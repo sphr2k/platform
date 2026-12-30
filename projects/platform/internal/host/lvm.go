@@ -7,6 +7,9 @@ import (
 	"regexp"
 )
 
+// VolumeGroup is managed with lsblk, pvs, wipefs and vgcreate on the host. Rig has no API for block
+// devices or LVM. The block package of u-root, a dependency of this module, opens only devices of
+// the machine it runs on and does not know LVM. lsblk and pvs report JSON.
 type VolumeGroup struct {
 	Name     string `yaml:"volumeGroup"`
 	PartUUID string `yaml:"partUUID"`

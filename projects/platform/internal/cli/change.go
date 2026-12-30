@@ -304,7 +304,8 @@ func (c *command) review(ctx context.Context, plans []*resource.Plan) error {
 	return nil
 }
 
-// edit shows a patch in $EDITOR, or the staged checkout in VS Code.
+// edit shows a patch in $EDITOR, or the staged checkout in VS Code. Both are programs of the operator
+// without a Go API. Git writes the patch, because go-git v5.19 only says that binary files differ.
 func edit(ctx context.Context, stderr io.Writer, workspace string) error {
 	arguments := []string{"code", "--wait", "--new-window", workspace}
 	if editor := strings.Fields(os.Getenv("EDITOR")); len(editor) > 0 {

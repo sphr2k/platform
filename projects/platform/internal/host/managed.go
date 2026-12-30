@@ -39,6 +39,9 @@ type process struct {
 	outdated   bool
 }
 
+// processes asks systemd for the invocation of every running daemon. Rig does not report it. The D-Bus
+// API of systemd does, through go-systemd, but it would be a second channel beside the shell, which reads
+// the marker in the same command, and it would act as ssh.user, without sudo.
 func (p *planner) processes(ctx context.Context, facts facts, daemons []daemon) ([]process, error) {
 	var result []process
 	for _, d := range daemons {
@@ -173,7 +176,10 @@ func (p *planner) comparePrivate(ctx context.Context, f file) (*resource.Change,
 const systemdUnits = "/etc/systemd/system/"
 
 // activation returns the command that makes a new file effective, or a note
-// when only a restart of the host does.
+// when only a restart of the host does. It is part of the command that replaces
+// the file, so no lost connection comes between the two. Rig can reload systemd
+// and restart a unit. It cannot reload or try-restart a unit, check the
+// configuration of sshd or load an SELinux module.
 func activation(path string) (command, note string) {
 	switch {
 	case strings.HasPrefix(path, "/etc/ssh/"):

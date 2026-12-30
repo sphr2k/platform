@@ -15,13 +15,7 @@ import (
 // by Go's ReverseProxy and are never collected in the auth process.
 func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL string, log *slog.Logger) http.Handler {
 	registry := upstream.registry.RegistryStr()
-	scheme := "https"
-	if strings.HasPrefix(registry, "127.0.0.1:5008") || strings.HasPrefix(registry, "localhost:5008") {
-		if strings.EqualFold(strings.TrimSpace(publicURL), "http://127.0.0.1:8080") || strings.EqualFold(strings.TrimSpace(publicURL), "http://localhost:8080") {
-			scheme = "http" // only for the isolated local Forge smoke
-		}
-	}
-	base := &url.URL{Scheme: scheme, Host: registry}
+	base := &url.URL{Scheme: httpsScheme, Host: registry}
 	origin, _ := url.Parse(publicURL)
 	reverse := &httputil.ReverseProxy{
 		Transport: upstream.client,

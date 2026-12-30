@@ -10,7 +10,7 @@ import (
 )
 
 // Revision identifies a policy by the digest of its compiled form and its
-// Kubernetes generation.
+// Kubernetes generation, or 1 for the first policy from platformctl.
 type Revision struct {
 	Generation int64
 	Digest     string

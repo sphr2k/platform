@@ -63,6 +63,7 @@ func (p *planner) host(ctx context.Context, declared Declared) error {
 		p.plan.Notes = append(p.plan.Notes, "restart the host after the packages are installed, then apply again")
 		// Last, because the new snapshot starts with a copy of /etc.
 		p.plan.Change(resource.Change{Target: "packages", Action: resource.Create, Details: missing}, "Install packages into a new snapshot", func(ctx context.Context) error {
+			// Rig installs with plain zypper, which cannot write to the read-only system or create a snapshot.
 			update := "transactional-update --non-interactive "
 			if slices.Contains(missing, k3sPackage) {
 				update += "run rpm --import " + k3sPackageKey + " && transactional-update --non-interactive --continue "
@@ -107,7 +108,10 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts, file
 	return services, p.programs(declared, facts)
 }
 
-// units plans the services that have to run and those that must not.
+// units plans the services that have to run and those that must not. Rig needs a command each to enable
+// and to start a unit, and it cannot confirm that a timer is active. The D-Bus API of systemd can do all
+// of it, through go-systemd, but it would be a second channel beside the shell, which the activation of
+// files needs anyway, and it would act as ssh.user, without sudo.
 func (p *planner) units(facts facts, services, stopped []string) {
 	for _, unit := range stopped {
 		if !facts.has("enabled", unit) && !facts.has("active", unit) {

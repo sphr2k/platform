@@ -51,6 +51,9 @@ func prepare(source, output, version string, check bool) error {
 	}
 	defer func() { _ = os.RemoveAll(root) }()
 
+	// Git stays a command, because -source accepts a local mirror. go-git v5.19 runs git-upload-pack
+	// for a local path anyway, and it fetches a commit by its ID only from a server that advertises
+	// this for protocol v0, which a mirror does not do by default.
 	for _, args := range [][]string{
 		{"init", "--quiet"},
 		{"fetch", "--quiet", "--no-tags", "--depth=1", "--", repository, commit},
@@ -84,6 +87,8 @@ func prepare(source, output, version string, check bool) error {
 	return run(root, "go", "build", "-mod=readonly", "-trimpath", "-buildvcs=false", "-gcflags=all=-dwarf=false", "-ldflags", "-s -w -X main.version="+version, "-o", output, ".")
 }
 
+// run starts git or go. The Go toolchain has no build API: go/build only describes packages, and
+// golang.org/x/tools/go/packages runs the go command itself.
 func run(dir, tool string, args ...string) error {
 	cmd := exec.Command(tool, args...)
 	cmd.Dir = dir
