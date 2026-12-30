@@ -3,14 +3,20 @@ package host
 import (
 	"context"
 	"errors"
+	"net/netip"
 	"os"
 	"sync"
 
+	"github.com/spf13/pflag"
 	"github.com/sphr2k/platform/projects/platform/internal/resource"
 )
 
 // kind makes the machines of the inventory available to the verbs.
-type kind struct{ source *Source }
+type kind struct {
+	source *Source
+	// address replaces the way to a host, for example with the local end of a port forwarding.
+	address netip.AddrPort
+}
 
 func NewKind(source *Source) resource.Kind { return &kind{source: source} }
 
@@ -20,6 +26,9 @@ func (k *kind) Info() resource.Info {
 		Columns:  []string{"ROLE", "STATE", "OS", "KUBERNETES", "ADDRESS"},
 		Wide:     []string{"UPDATE WINDOW", "AGENT", "ARCHITECTURE"},
 		Artifact: "media", ArtifactShort: "Write a disk image of openSUSE Leap with the first-boot configuration",
+		PlanFlags: func(flags *pflag.FlagSet) {
+			flags.TextVar(&k.address, "address", netip.AddrPort{}, "Connect to one host at this IP:PORT, for example a forwarded port before its tunnel exists")
+		},
 	}
 }
 
@@ -50,13 +59,24 @@ func (k *kind) Plan(ctx context.Context, names []string) ([]*resource.Plan, erro
 	if err != nil {
 		return nil, err
 	}
+	connect := func(name string) (remote, func() error, error) { return k.source.Connect(ctx, inventory, name) }
+	if k.address.IsValid() {
+		if len(names) != 1 {
+			return nil, errors.New("name one host with --address")
+		}
+		connect = func(name string) (remote, func() error, error) {
+			declared := inventory.host(name)
+			declared.Address, declared.port = k.address.Addr().String(), int(k.address.Port())
+			return k.source.connect(ctx, declared, nil)
+		}
+	}
 	plans := make([]*resource.Plan, len(names))
 	var group sync.WaitGroup
 	for i, name := range names {
 		plans[i] = &resource.Plan{Name: name}
 		group.Go(func() {
 			plan := plans[i]
-			run, end, err := k.source.Connect(ctx, inventory, name)
+			run, end, err := connect(name)
 			if err != nil {
 				plan.Blocked = "no SSH connection: " + err.Error()
 				return

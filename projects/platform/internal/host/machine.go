@@ -43,8 +43,7 @@ func (i Inventory) Machines() []Declared {
 	for name, node := range i.Hosts.Nodes {
 		declared := Declared{Name: name, Role: node.Role, Address: node.Address, Architecture: node.Architecture, user: i.Hosts.Defaults.SSH.User, port: i.Hosts.Defaults.SSH.Port}
 		if o := node.OCI; o != nil {
-			// The address in the cluster is only reachable through the tunnel.
-			declared.Address, declared.port, declared.hostKey = o.PublicAddress, o.SSHPort, o.SSHHostKey
+			declared.port, declared.hostKey = o.SSHPort, o.SSHHostKey
 		}
 		result = append(result, declared)
 	}
@@ -67,16 +66,28 @@ func (i Inventory) host(name string) Declared {
 	return Declared{}
 }
 
-// Connect opens a verified connection as root. A machine at Oracle brings its own host key.
+// Connect opens a verified connection as root. The address of a machine at Oracle is in the tunnel, so the way there
+// leads through a server.
 func (s *Source) Connect(ctx context.Context, inventory Inventory, name string) (remote, func() error, error) {
-	declared := inventory.host(name)
-	if declared.Address == "" {
-		return nil, nil, errors.New(name + " has no public address in the inventory yet")
+	var jumps []Declared
+	if inventory.atOracle(name) {
+		if jumps = inventory.jumpHosts(); len(jumps) == 0 {
+			return nil, nil, errors.New("no server has a tunnel to " + name)
+		}
 	}
+	return s.connect(ctx, inventory.host(name), jumps)
+}
+
+func (s *Source) connect(ctx context.Context, declared Declared, jumps []Declared) (remote, func() error, error) {
 	known, err := s.KnownHostsFile()
 	if err != nil {
 		return nil, nil, err
 	}
+	var through []ssh.Target
+	for _, jump := range jumps {
+		through = append(through, ssh.Target{Address: jump.Address, Port: jump.port, User: jump.user, KnownHosts: known})
+	}
+	// A machine at Oracle brings its own host key.
 	forget := func() {}
 	if declared.hostKey != "" {
 		directory, err := os.MkdirTemp("", "platformctl-trust-*")
@@ -94,7 +105,7 @@ func (s *Source) Connect(ctx context.Context, inventory Inventory, name string) 
 			return nil, nil, err
 		}
 	}
-	session, err := ssh.Open(ctx, ssh.Target{Address: declared.Address, Port: declared.port, User: declared.user, KnownHosts: known})
+	session, err := ssh.Open(ctx, ssh.Target{Address: declared.Address, Port: declared.port, User: declared.user, KnownHosts: known}, through...)
 	if err != nil {
 		forget()
 		return nil, nil, err
