@@ -9,26 +9,22 @@ import (
 	"testing"
 
 	"github.com/sphr2k/platform/projects/platform/internal/agent/identity"
+	"github.com/sphr2k/platform/projects/platform/internal/imageguard"
 )
 
 const (
 	container = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"
 	digest    = "sha256:bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb"
-	policy    = `{"mode":"MODE","templates":{},"signers":{},"unsigned":["ghcr.io/org/allowed"]}`
 )
 
-// images stands in for the runtime and for Podman. Every name but missing exists.
+// images stands in for the runtime. Every name but missing exists.
 type images string
 
-func (i images) Resolve(ctx context.Context, _ string) (identity.Image, error) {
-	return i.Pull(ctx, string(i))
-}
-
-func (images) Pull(_ context.Context, name string) (identity.Image, error) {
-	if name == "missing" {
+func (i images) Resolve(context.Context, string) (identity.Image, error) {
+	if i == "missing" {
 		return identity.Image{}, errors.New("no such image")
 	}
-	return identity.Image{Repository: name, Digest: digest}, nil
+	return identity.Image{Repository: string(i), Digest: digest}, nil
 }
 
 func TestHookState(t *testing.T) {
@@ -58,7 +54,11 @@ func TestHookDecision(t *testing.T) {
 	} {
 		g := Guard{Dir: t.TempDir(), Failure: filepath.Join(t.TempDir(), "failure"), Resolver: images(c.image)}
 		if c.mode != "" {
-			if _, err := g.Apply(strings.NewReader(strings.Replace(policy, "MODE", c.mode, 1))); err != nil {
+			snapshot, err := imageguard.New(imageguard.Spec{Mode: c.mode, Unsigned: []string{"ghcr.io/org/allowed"}}, 1)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if err = snapshot.Store(g.PolicyPath()); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -70,84 +70,6 @@ func TestHookDecision(t *testing.T) {
 		if (err != nil) != (c.image == "ghcr.io/org/allowed" && c.mode != "") {
 			t.Errorf("%+v: failure file: %v", c, err)
 		}
-	}
-}
-
-func TestApplyKeepsPolicyOnError(t *testing.T) {
-	g := Guard{Dir: filepath.Join(t.TempDir(), "new")}
-	valid := strings.Replace(policy, "MODE", "enforce", 1)
-	active, err := g.Apply(strings.NewReader(valid))
-	if err != nil {
-		t.Fatal(err)
-	}
-	for _, bad := range []string{"", "{}", valid + valid, policy, strings.Replace(valid, "unsigned", "unknown", 1)} {
-		if _, err := g.Apply(strings.NewReader(bad)); err == nil {
-			t.Errorf("accepted %q", bad)
-		}
-		if got, err := g.Policy(); err != nil || got.Revision != active.Revision {
-			t.Fatal(got, err)
-		}
-	}
-}
-
-func TestCheckQuadlets(t *testing.T) {
-	dir := t.TempDir()
-	write := func(name, text string) {
-		t.Helper()
-		path := filepath.Join(dir, name)
-		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-			t.Fatal(err)
-		}
-		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
-			t.Fatal(err)
-		}
-	}
-	g := Guard{Dir: t.TempDir()}
-	check := func() (string, error) {
-		var out strings.Builder
-		err := g.CheckQuadlets(t.Context(), images(""), dir, &out)
-		return out.String(), err
-	}
-	write("containers/systemd/app.container", "[Container]\nImage=shared.image\nEnvironment=TOKEN=secret\n")
-	write("containers/systemd/shared.image", "[Image]\nImage=ghcr.io/org/allowed\n")
-	write("systemd/system/other.service", "[Container]\nImage=ghcr.io/org/other\n")
-	if _, err := check(); err == nil {
-		t.Fatal("checked without a policy")
-	}
-	apply := func(mode string) {
-		t.Helper()
-		if _, err := g.Apply(strings.NewReader(strings.Replace(policy, "MODE", mode, 1))); err != nil {
-			t.Fatal(err)
-		}
-	}
-	apply("enforce")
-	if out, err := check(); err != nil || out != "" {
-		t.Fatal(out, err)
-	}
-	write("containers/systemd/shared.image", "[Image]\nImage=ghcr.io/org/other\n")
-	const rejected = "containers/systemd/shared.image: ghcr.io/org/other: no matching rule\n"
-	if out, err := check(); err == nil || out != rejected {
-		t.Fatal(out, err)
-	}
-	apply("audit")
-	if out, err := check(); err != nil || out != rejected {
-		t.Fatal(out, err)
-	}
-	for image, want := range map[string]string{"": "no Image=", "missing": "no such image", "gone.image": "missing", "app.build": "built on the host"} {
-		write("app.container", "[Container]\nImage="+image+"\n")
-		if out, err := check(); err == nil || !strings.Contains(out, want) {
-			t.Fatal(image, out, err)
-		}
-	}
-}
-
-func TestImageKey(t *testing.T) {
-	const text = "[Unit]\nImage=unit\n[Container]\n# Image=comment \\\nImage=first\nExec=run \\\n# note\nImage=argument\n Image = last \n[Service]\nImage=service\n"
-	if got := imageKey(text, "Container"); got != "last" {
-		t.Fatal(got)
-	}
-	if got := imageKey(strings.Replace(text, " Image = last \n", "", 1), "Container"); got != "first" {
-		t.Fatal(got)
 	}
 }
 
