@@ -4,6 +4,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"log"
 	"net"
@@ -53,7 +54,7 @@ func main() {
 		return
 	}
 	if len(os.Args) == 2 && os.Args[1] == "install" {
-		log.Fatal(protocol.Install(context.Background(), protocol.Socket, os.Stdout))
+		log.Fatal(protocol.RunInstaller(context.Background(), protocol.Socket, os.Stdout))
 	}
 	if len(os.Args) == 3 && os.Args[1] == nodeconfig.Command {
 		if err := nodeconfig.Main(context.Background(), os.Stdin, os.Args[2]); err != nil {
@@ -105,7 +106,17 @@ func main() {
 	configure := func(ctx context.Context, files []protocol.NodeConfigFile) ([]protocol.NodeConfigFailure, error) {
 		return nodeconfig.Run(ctx, nodeconfig.Request{Allowed: strings.Split(*allowed, ","), Files: files})
 	}
-	if err = rpc.Serve(ctx, l, peers.Identify, install, configure, protocol.Status{BootID: id, Version: version}, k3s.PolicyPath(), connected.Load); err != nil {
+	err = rpc.Serve(ctx, l, peers.Identify, install, configure, protocol.Status{BootID: id, Version: version}, k3s.PolicyPath(), connected.Load)
+	if errors.Is(err, rpc.ErrInstalled) {
+		// Serve has closed the listener. Exec keeps the systemd service running
+		// and leaves its boot binary available for recovery after a crash.
+		cancel()
+		if err := startNext(); err != nil {
+			log.Fatal(err)
+		}
+		log.Fatal("staged agent missing after installation")
+	}
+	if err != nil {
 		log.Fatal(err)
 	}
 }
