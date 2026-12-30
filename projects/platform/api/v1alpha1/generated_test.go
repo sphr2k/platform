@@ -9,8 +9,8 @@ import (
 	"testing"
 )
 
-// controller-gen is the program that writes these files, so the test runs the same one as `mise run generate`. Its Go
-// packages would add their dependencies to this module.
+// The test runs the same program as `mise run generate`. The Go packages of controller-tools have the generators too, but
+// they write the version of the main module into the CRDs. Here that is this module, so the files would always differ.
 func TestGeneratedFilesAreCurrent(t *testing.T) {
 	directory := t.TempDir()
 	if output, err := exec.CommandContext(t.Context(), "controller-gen", "object", "crd", "paths=.", "output:dir="+directory).CombinedOutput(); err != nil {
