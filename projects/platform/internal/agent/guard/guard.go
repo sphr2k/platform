@@ -24,11 +24,11 @@ type Resolver interface {
 	Resolve(ctx context.Context, id string) (identity.Image, error)
 }
 
-// Guard is ImageGuard on one kind of host.
+// Guard is ImageGuard on one node.
 type Guard struct {
 	// Dir holds the active policy, trust roots and cached evidence.
 	Dir string
-	// Failure is an optional file for the last failure since boot.
+	// Failure is the file for the last failure since boot.
 	Failure string
 	// Registries is an optional file with the logins for pulls. They also serve to read signatures.
 	Registries string
@@ -52,22 +52,6 @@ func (g Guard) Policy() (imageguard.Snapshot, error) {
 		return snapshot, fmt.Errorf("no valid ImageGuard policy: %w", err)
 	}
 	return snapshot, nil
-}
-
-// Apply reads a complete policy as JSON and makes it the active one.
-func (g Guard) Apply(in io.Reader) (imageguard.Snapshot, error) {
-	var spec imageguard.Spec
-	if err := imageguard.Decode(in, &spec); err != nil {
-		return imageguard.Snapshot{}, err
-	}
-	snapshot, err := imageguard.New(spec, 0)
-	if err != nil {
-		return snapshot, err
-	}
-	if err = os.MkdirAll(g.Dir, 0700); err != nil {
-		return snapshot, err
-	}
-	return snapshot, snapshot.Store(g.PolicyPath())
 }
 
 // Check verifies an image against the policy and prefers the cached evidence.
@@ -132,10 +116,8 @@ func (g Guard) Hook(state io.Reader) error {
 	if err != nil {
 		err = errors.New(reason(err))
 		result = "verification-failed reason=" + err.Error()
-		if g.Failure != "" {
-			// Keep only bounded, non-secret context from this boot.
-			_ = os.WriteFile(g.Failure, fmt.Appendf(nil, "%s container=%s generation=%d verification-failed", time.Now().UTC().Format(time.RFC3339), id, snapshot.Generation), 0600)
-		}
+		// Keep only bounded, non-secret context from this boot.
+		_ = os.WriteFile(g.Failure, fmt.Appendf(nil, "%s container=%s generation=%d verification-failed", time.Now().UTC().Format(time.RFC3339), id, snapshot.Generation), 0600)
 	}
 	if writer, e := syslog.New(syslog.LOG_NOTICE|syslog.LOG_DAEMON, "imageguard"); e == nil {
 		_ = writer.Notice(fmt.Sprintf("container=%s image=%s mode=%s policy=%s result=%s", id, image, snapshot.Spec.Mode, snapshot.Digest, result))

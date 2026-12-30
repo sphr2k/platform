@@ -9,8 +9,8 @@ import (
 	"path/filepath"
 )
 
-// Revision identifies a policy by the digest of its compiled form. Generation
-// is the Kubernetes generation, or zero on a host without Kubernetes.
+// Revision identifies a policy by the digest of its compiled form and its
+// Kubernetes generation.
 type Revision struct {
 	Generation int64
 	Digest     string
