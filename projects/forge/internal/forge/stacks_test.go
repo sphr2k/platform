@@ -2,6 +2,7 @@ package forge
 
 import (
 	"bytes"
+	"cmp"
 	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
@@ -11,10 +12,12 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"reflect"
 	"strings"
 	"testing"
 
 	"github.com/coreos/go-oidc/v3/oidc"
+	"go.yaml.in/yaml/v4"
 )
 
 func stacksExample(t *testing.T) string {
@@ -37,6 +40,11 @@ func TestStackPolicy(t *testing.T) {
 		{"stateBucket: example-state", "stateBucket: ''"},
 		{"prefix: index/", "prefix: index"},
 		{"dopplerProject: infra", "dopplerProject: ''"},
+		// Half an identity would mix two repositories.
+		{"    repositoryId: \"789\"\n", ""},
+		{"    repository: example/hosts\n", ""},
+		{"    repositoryId: \"789\"\n    repository: example/hosts\n", "    ownerId: \"789\"\n"},
+		{"repository: example/hosts", "repository: hosts"},
 		{"workflow: stacks.yml", "workflow: ''"},
 		{"@refs/heads/main", "@main"},
 		{"usages: [github-actions]", "usages: [sts]"},
@@ -47,6 +55,45 @@ func TestStackPolicy(t *testing.T) {
 	}
 	if _, _, err := ParsePolicy([]byte(example[:strings.Index(example, "stackDefaults:")] + example[strings.Index(example, "stacks:\n"):])); err == nil {
 		t.Error("accepted stacks without defaults")
+	}
+}
+
+func TestStackOverrides(t *testing.T) {
+	expand := func(override string) *PolicyConfig {
+		t.Helper()
+		var cfg PolicyConfig
+		example := stacksExample(t)
+		if err := yaml.Unmarshal([]byte(example[:strings.Index(example, "stacks:\n")]+"stacks:\n  one: {oracle: true"+override+"}\n"), &cfg); err != nil {
+			t.Fatal(err)
+		}
+		if err := cfg.expandStacks(); err != nil {
+			t.Fatal(err)
+		}
+		return &cfg
+	}
+	const shared = "example/ci/.github/workflows/shared.yml@refs/heads/main"
+	for override, want := range map[string]struct {
+		binding         ActionsBinding
+		bucket, project string
+	}{
+		"": {ActionsBinding{OwnerID: "123", RepositoryID: "456", Repository: "example/infra", Workflow: "stacks.yml", Reusable: shared}, "example-state", "infra"},
+		`, repositoryId: "789", repository: example/hosts`: {
+			ActionsBinding{OwnerID: "123", RepositoryID: "789", Repository: "example/hosts", Workflow: "stacks.yml", Reusable: shared}, "example-state", "infra"},
+		`, ownerId: "12", repositoryId: "789", repository: other/hosts, workflow: ci.yml, reusable: other/ci/.github/workflows/tofu.yml@refs/heads/main, stateBucket: other-state, dopplerProject: hosts`: {
+			ActionsBinding{OwnerID: "12", RepositoryID: "789", Repository: "other/hosts", Workflow: "ci.yml", Reusable: "other/ci/.github/workflows/tofu.yml@refs/heads/main"}, "other-state", "hosts"},
+	} {
+		cfg := expand(override)
+		for _, p := range cfg.Principals {
+			want.binding.Event, want.binding.Ref = p.Actions.Event, mainRef
+			if !reflect.DeepEqual(*p.Actions, want.binding) {
+				t.Errorf("%q: %s is bound to %+v", override, p.ID, *p.Actions)
+			}
+		}
+		for _, g := range cfg.Grants {
+			if g.Doppler != nil && *g.Doppler != (DopplerGrant{Project: want.project, Config: "prd_one"}) || g.Cloudflare != nil && g.Cloudflare.R2.Buckets[0] != want.bucket {
+				t.Errorf("%q: %s gets %+v %+v", override, g.Principal, g.Doppler, g.Cloudflare)
+			}
+		}
 	}
 }
 
@@ -117,6 +164,20 @@ func TestStackGrantsList(t *testing.T) {
 		"ref_protected":    "false",
 	} {
 		send(http.MethodGet, "web-app", pushAction, map[string]any{claim: value}, http.StatusForbidden)
+	}
+	// Each repository gets only its own stacks, whichever name its job sends.
+	hosts := func(event string) map[string]any {
+		ref := map[string]string{pullRequestEvent: "refs/pull/12/merge"}[event]
+		return map[string]any{"repository_id": "789", "repository": "example/hosts", "workflow_ref": "example/hosts/.github/workflows/stacks.yml@" + cmp.Or(ref, mainRef)}
+	}
+	for _, event := range []string{pullRequestEvent, pushAction} {
+		if got := send(http.MethodGet, "vm-worker", event, hosts(event), http.StatusOK); !strings.Contains(got, `"prefix":"vm-worker/"`) ||
+			!strings.Contains(got, `{"project":"hosts","config":"prd_vm_worker"}},{"type":"oracle"}]`) {
+			t.Errorf("unexpected grants %s", got)
+		}
+		send(http.MethodGet, "vm-worker", event, nil, http.StatusForbidden)
+		send(http.MethodGet, "vm-host", event, hosts(event), http.StatusForbidden)
+		send(http.MethodGet, "web-app", event, hosts(event), http.StatusForbidden)
 	}
 	send(http.MethodGet, "web-app", pushAction, map[string]any{audClaim: "forge-doppler"}, http.StatusUnauthorized)
 	send(http.MethodPost, "web-app", pushAction, nil, http.StatusNotFound)

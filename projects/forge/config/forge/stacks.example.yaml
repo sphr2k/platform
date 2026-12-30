@@ -40,3 +40,9 @@ stacks:
   vm-host:
     oracle: true
     doppler: {project: hosts, config: prd}
+  # Lives in another repository. What it leaves out comes from stackDefaults. repository and repositoryId go together.
+  vm-worker:
+    repositoryId: "789"
+    repository: example/hosts
+    dopplerProject: hosts
+    oracle: true
