@@ -109,7 +109,9 @@ func (p *planner) node(ctx context.Context, declared Declared, facts facts, file
 }
 
 // units plans the services that have to run and those that must not. Rig needs a command each to enable
-// and to start a unit, and it cannot confirm that a timer is active.
+// and to start a unit, and it cannot confirm that a timer is active. The D-Bus API of systemd can do all
+// of it, through go-systemd, but it would be a second channel beside the shell, which the activation of
+// files needs anyway, and it would act as ssh.user, without sudo.
 func (p *planner) units(facts facts, services, stopped []string) {
 	for _, unit := range stopped {
 		if !facts.has("enabled", unit) && !facts.has("active", unit) {

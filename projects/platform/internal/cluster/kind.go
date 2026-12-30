@@ -104,8 +104,9 @@ func (k *kind) kubeconfigOn(ctx context.Context, inventory host.Inventory, serve
 		return "", fmt.Errorf("no SSH connection to %s: %w", server, err)
 	}
 	defer end()
-	// Kubernetes has no API for this file, which holds the first access to it. SFTP reads only what the
-	// login user may read, without sudo, and the file system of Rig runs cat as well.
+	// Kubernetes has no API for this file, which holds the first access to it. SFTP could read it while
+	// all hosts log in as root, but ssh.user may name another user, who would need sudo. The file system
+	// of Rig runs cat as well.
 	raw, err := run(ctx, "cat /etc/rancher/k3s/k3s.yaml", nil)
 	if err != nil {
 		return "", fmt.Errorf("k3s has not started on %s, see `platformctl plan host %s`", server, server)

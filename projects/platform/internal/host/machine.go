@@ -27,10 +27,12 @@ const (
 // remote runs a shell command as root. Commands never print their input and
 // contain no single quotes.
 //
-// Every operation on a host is such a command, because no API works there as root for every login user.
-// The SFTP subsystem of sshd and the forwarded D-Bus socket of systemd act as the login user, without sudo.
-// The helpers of Rig v2.4 for files, services and packages are shell commands themselves, so a plain
-// read or write gains nothing from them. The functions below name what they lack for the other operations.
+// Every operation on a host is such a command. All hosts log in as root today, but ssh.user may name
+// another user, and SFTP and the D-Bus API of systemd would act as that user, without sudo. D-Bus would
+// also be a second channel beside this shell, which the activation of a file needs anyway: it runs in
+// the same command as the replacement. The helpers of Rig v2.4 for files, services and packages are shell
+// commands themselves, so a plain read or write gains nothing from them. The functions below name what
+// they lack for the other operations.
 type remote func(ctx context.Context, command string, stdin []byte) (string, error)
 
 // Declared is one machine of the inventory.

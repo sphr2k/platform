@@ -23,9 +23,10 @@ type kind struct{ source *host.Source }
 
 func NewKind(source *host.Source) resource.Kind { return &kind{source} }
 
-// run executes one command on the router. The web APIs in the reference manual of LCOS 10.94 do
-// not cover the VPN settings, and we found no Go module for LCOS. The other interfaces are SNMP, which addresses entries by numeric IDs
-// instead of names, CWMP, which needs a configuration server, WEBconfig for browsers and the LANCOM cloud.
+// run executes one command on the router. The web APIs in the reference manual of LCOS 10.94 do not
+// cover the VPN settings, and we found no Go module for LCOS. The other interfaces are SNMP, which
+// addresses entries by numeric IDs instead of names, CWMP, which needs a configuration server, WEBconfig
+// for browsers and the LANCOM cloud.
 type run func(ctx context.Context, command string) (string, error)
 
 func (k *kind) Info() resource.Info {

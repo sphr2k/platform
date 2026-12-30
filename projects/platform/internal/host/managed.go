@@ -39,7 +39,9 @@ type process struct {
 	outdated   bool
 }
 
-// processes asks systemd for the invocation of every running daemon. Rig does not report it.
+// processes asks systemd for the invocation of every running daemon. Rig does not report it. The D-Bus
+// API of systemd does, through go-systemd, but it would be a second channel beside the shell, which reads
+// the marker in the same command, and it would act as ssh.user, without sudo.
 func (p *planner) processes(ctx context.Context, facts facts, daemons []daemon) ([]process, error) {
 	var result []process
 	for _, d := range daemons {
