@@ -15,6 +15,13 @@
         "sigs.k8s.io/kustomize/**"
       ],
       "allowedVersions": "<0.21.3"
+    },
+    {
+      "description": "An update needs `mise run generate`, so it must not hold up the others.",
+      "matchDepNames": [
+        "github:kubernetes-sigs/controller-tools"
+      ],
+      "groupName": "controller-gen"
     }
   ]
 }

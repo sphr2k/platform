@@ -7,6 +7,7 @@ task.run_auto_install = false
 go = "1.27.5"
 gotestsum = "1.13.0"
 golangci-lint = "2.16.0"
+"github:kubernetes-sigs/controller-tools" = "0.23.0"
 [tasks.test]
 dir = "{{cwd}}"
 run = "gotestsum -- -race -count=1 ./..."
@@ -15,3 +16,7 @@ dir = "{{cwd}}"
 run = "golangci-lint run"
 [tasks.check]
 depends = ["test", "lint"]
+[tasks.generate]
+description = "Update the deepcopy code and the CRDs of projects/platform"
+dir = "{{config_root}}/projects/platform"
+run = "controller-gen object crd paths=./api/... output:crd:dir=config/crd"
