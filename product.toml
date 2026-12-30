@@ -7,7 +7,7 @@ provider = "cloudflare"
 product = "forge"
 directory = "projects/forge"
 images = ["./cmd/forge"]
-not-shipped = ["test", "config"]
+not-shipped = ["config"]
 
 [[go]]
 product = "platform"

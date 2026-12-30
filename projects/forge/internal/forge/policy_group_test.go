@@ -2,16 +2,34 @@ package forge
 
 import (
 	"context"
-	"os"
 	"testing"
 )
 
+const groupPolicy = `apiVersion: forge/v1
+issuers:
+  - {id: buildkite-oci, issuer: https://agent.buildkite.com, audiences: [oci-gateway], usages: [oci]}
+  - {id: cloudflare-oci, issuer: https://issuer.example.invalid, audiences: [example-oci], usages: [oci]}
+principals:
+  - id: buildkite-poc-pull-push
+    issuer: buildkite-oci
+    condition: "claims.iss == 'https://agent.buildkite.com' && claims.organization_slug == 'sphr2k' && claims.build_branch == 'main' && claims.pipeline_id != ''"
+  - id: buildkite-igb-readonly
+    issuer: buildkite-oci
+    condition: "claims.iss == 'https://agent.buildkite.com' && claims.organization_slug == 'sphr2k' && claims.build_branch == 'main' && claims.pipeline_id != ''"
+  - id: cloudflare-example-admins
+    issuer: cloudflare-oci
+    condition: "claims.iss == 'https://issuer.example.invalid' && has(claims.groups) && 'example-admins' in claims.groups"
+grants:
+  - principal: buildkite-poc-pull-push
+    oci: {repositories: [sphr2k/oci-gateway-poc], actions: [pull, push]}
+  - principal: buildkite-igb-readonly
+    oci: {repositories: [sphr2k/sample], actions: [pull]}
+  - principal: cloudflare-example-admins
+    oci: {repositories: ['sphr2k/*'], actions: [pull, push]}
+`
+
 func TestCloudflareGroupPolicy(t *testing.T) {
-	raw, err := os.ReadFile("../../test/forge/fixtures/policy.poc.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	a, _, err := ParsePolicy(raw)
+	a, _, err := ParsePolicy([]byte(groupPolicy))
 	if err != nil {
 		t.Fatal(err)
 	}

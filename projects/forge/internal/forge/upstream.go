@@ -40,14 +40,7 @@ func NewUpstream() (*Upstream, error) {
 	if host == "" {
 		host = "ghcr.io"
 	}
-	opts := []name.Option{}
-	if os.Getenv("UPSTREAM_INSECURE") == "true" {
-		if host != "127.0.0.1:5008" && host != "localhost:5008" {
-			return nil, errors.New("insecure upstream is only supported for local smoke tests")
-		}
-		opts = append(opts, name.Insecure)
-	}
-	registry, err := name.NewRegistry(host, opts...)
+	registry, err := name.NewRegistry(host)
 	if err != nil {
 		return nil, err
 	}

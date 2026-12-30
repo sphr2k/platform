@@ -85,6 +85,8 @@ var components = []component{
 // published reads the bootstrap manifests of the branch that Argo CD follows.
 // Local drafts in the checkout never count.
 func published(ctx context.Context, checkout string, target inventory.GitOps) (commit string, files map[string][]byte, err error) {
+	// go-git v5.19 can read a commit, but not fetch it like the operator: it uses no credential helpers
+	// and reads only the host name and port from the SSH configuration.
 	git := func(args ...string) ([]byte, error) {
 		command := exec.CommandContext(ctx, "git", append([]string{"--no-replace-objects", "-C", checkout}, args...)...)
 		var stderr bytes.Buffer

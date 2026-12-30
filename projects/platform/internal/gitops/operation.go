@@ -383,6 +383,12 @@ func git(ctx context.Context, directory string, arguments ...string) error {
 	return err
 }
 
+// gitOutput runs git. go-git v5.19 cannot replace it here:
+//   - It cannot add or remove linked worktrees, and it does not write the index as a tree without a
+//     commit. The review and the check before the publication need both.
+//   - It ignores ForceWithLease when the source of a push is a commit ID, so Publish would lose its lease.
+//   - It uses no credential helpers, runs no hooks and reads only the host name and port from the SSH
+//     configuration, so the checkout would behave differently from the Git of the operator.
 func gitOutput(ctx context.Context, directory string, arguments ...string) (string, error) {
 	command := exec.CommandContext(ctx, "git", arguments...)
 	command.Dir = directory
