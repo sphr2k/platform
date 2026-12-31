@@ -157,7 +157,7 @@ grants:
 		checkAudit(t, logs.Bytes(), tc.outcome)
 		requested := `"requested":null`
 		if tc.action != "" {
-			requested = `"requested":{"repository":"sphr2k/app","action":"` + tc.action + `"}`
+			requested = `"requested":{"action":"` + tc.action + `","repository":"sphr2k/app"}`
 		}
 		if !strings.Contains(logs.String(), requested) {
 			t.Errorf("%s: no %s in %s", tc.outcome, requested, &logs)

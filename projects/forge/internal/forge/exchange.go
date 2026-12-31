@@ -10,6 +10,10 @@ import (
 	"net/http"
 	"strconv"
 	"time"
+
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/metric"
 )
 
 const (
@@ -56,8 +60,29 @@ type caller struct {
 
 func (c *caller) audit(log *slog.Logger, e endpoint, started time.Time) {
 	log.Info("audit", "event", e.event, "request_id", requestID(), "domain", e.usage, "principals", c.principals,
-		"requested", c.requested, "token_id", c.tokenID, "outcome", c.outcome, "upstream_error", c.cause,
+		"requested", fields(c.requested), "token_id", c.tokenID, "outcome", c.outcome, "upstream_error", c.cause,
 		"duration_ms", time.Since(started).Milliseconds())
+	measure(e.event, c.outcome, started)
+}
+
+// fields turns a request into plain maps, because OpenTelemetry knows no structs.
+func fields(request any) any {
+	data, err := json.Marshal(slog.AnyValue(request).Resolve().Any())
+	var plain any
+	if err != nil || json.Unmarshal(data, &plain) != nil {
+		return nil
+	}
+	return plain
+}
+
+var operations, _ = otel.Meter("github.com/sphr2k/forge").Float64Histogram("forge.operation.duration",
+	metric.WithUnit("s"), metric.WithDescription("Duration of the operations that write an audit event"),
+	metric.WithExplicitBucketBoundaries(0.01, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10, 20))
+
+// measure counts an operation. Its labels have few values, everything else is in the audit event.
+func measure(event, outcome string, started time.Time) {
+	operations.Record(context.Background(), time.Since(started).Seconds(),
+		metric.WithAttributes(attribute.String("event", event), attribute.String("outcome", outcome)))
 }
 
 // endpoint is what the audit event and the identity check need to know about an address.

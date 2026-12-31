@@ -371,6 +371,7 @@ func (h *STSHandler) revokeCloudflare(w http.ResponseWriter, r *http.Request) {
 	outcome, tokenID := "invalid_identity", ""
 	defer func() {
 		h.log.Info("audit", "event", "forge.cloudflare.revoke", "request_id", requestID(), "token_id", tokenID, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
+		measure("forge.cloudflare.revoke", outcome, started)
 	}()
 	token, ok := tokenFromHeader(r.Header)
 	if !ok {
