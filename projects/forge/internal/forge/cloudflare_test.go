@@ -152,7 +152,7 @@ func TestCloudflareR2LifetimeExchange(t *testing.T) {
 	held.MaxTTL = 0
 	send(t, strings.Replace(longBody, "7200", "86400", 1), http.StatusOK, 86400)
 	if strings.Contains(logs.String(), raw) || strings.Contains(logs.String(), "parent-secret") ||
-		strings.Contains(logs.String(), "other-state") || !strings.Contains(logs.String(), `"ttl_seconds":7200`) {
+		!strings.Contains(logs.String(), "other-state") || !strings.Contains(logs.String(), `"ttl_seconds":7200`) {
 		t.Fatal("audit scope, lifetime or redaction mismatch")
 	}
 }

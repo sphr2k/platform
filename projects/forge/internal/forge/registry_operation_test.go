@@ -132,14 +132,14 @@ grants:
 	for _, tc := range []struct {
 		method, target, identity string
 		status                   int
-		outcome                  string
+		outcome, action          string
 	}{
-		{"GET", blob, identity, http.StatusTemporaryRedirect, "allowed"},
-		{"PUT", "/v2/sphr2k/app/manifests/latest", identity, http.StatusForbidden, "permission_denied"},
-		{"GET", "/v2/sphr2k/app/manifests/latest?from=private-canary", identity, http.StatusForbidden, "invalid_request"},
-		{"GET", blob, "", http.StatusUnauthorized, "invalid_identity"},
-		{"GET", blob, "a.b.c", http.StatusUnauthorized, "invalid_identity"},
-		{"GET", blob, identity, http.StatusBadGateway, "oci_upstream_error"},
+		{"GET", blob, identity, http.StatusTemporaryRedirect, "allowed", pullAction},
+		{"PUT", "/v2/sphr2k/app/manifests/latest", identity, http.StatusForbidden, "permission_denied", pushAction},
+		{"GET", "/v2/sphr2k/app/manifests/latest?from=private-canary", identity, http.StatusForbidden, "invalid_request", ""},
+		{"GET", blob, "", http.StatusUnauthorized, "invalid_identity", ""},
+		{"GET", blob, "a.b.c", http.StatusUnauthorized, "invalid_identity", ""},
+		{"GET", blob, identity, http.StatusBadGateway, "oci_upstream_error", pullAction},
 	} {
 		logs.Reset()
 		if tc.outcome == "oci_upstream_error" {
@@ -155,8 +155,12 @@ grants:
 			t.Errorf("%s %s returned %d, want %d", tc.method, tc.target, w.Code, tc.status)
 		}
 		checkAudit(t, logs.Bytes(), tc.outcome)
-		if authorized := strings.Contains(logs.String(), `"authorized":{"repository":"sphr2k/app","action":"pull"}`); authorized != (tc.status == http.StatusTemporaryRedirect || tc.status == http.StatusBadGateway) {
-			t.Errorf("%s: unexpected scope in %s", tc.outcome, &logs)
+		requested := `"requested":null`
+		if tc.action != "" {
+			requested = `"requested":{"repository":"sphr2k/app","action":"` + tc.action + `"}`
+		}
+		if !strings.Contains(logs.String(), requested) {
+			t.Errorf("%s: no %s in %s", tc.outcome, requested, &logs)
 		}
 		for _, secret := range []string{identity, "secret", "private-canary"} {
 			if strings.Contains(logs.String(), secret) {

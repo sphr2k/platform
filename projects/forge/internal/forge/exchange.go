@@ -47,15 +47,16 @@ func (f *refusal) write(w http.ResponseWriter) {
 type caller struct {
 	identity   *VerifiedIdentity
 	principals []string
-	authorized any
-	tokenID    string
-	outcome    string
-	cause      error
+	// requested is what a valid request asks for. The outcome says whether it was granted.
+	requested any
+	tokenID   string
+	outcome   string
+	cause     error
 }
 
 func (c *caller) audit(log *slog.Logger, e endpoint, started time.Time) {
 	log.Info("audit", "event", e.event, "request_id", requestID(), "domain", e.usage, "principals", c.principals,
-		"authorized", c.authorized, "token_id", c.tokenID, "outcome", c.outcome, "upstream_error", c.cause,
+		"requested", c.requested, "token_id", c.tokenID, "outcome", c.outcome, "upstream_error", c.cause,
 		"duration_ms", time.Since(started).Milliseconds())
 }
 
@@ -123,7 +124,7 @@ type exchange struct {
 	grants   grantType
 	capacity chan struct{}
 	// read checks the request and says how to issue its credential. decode reads the body into its argument
-	// and reports whether it fits. The request goes to grants.covers and, once authorized, into the audit event.
+	// and reports whether it fits. The request goes to grants.covers and into the audit event.
 	read func(decode func(any) bool, c *caller) (request any, issue issueFunc, refused *refusal)
 }
 
@@ -139,10 +140,10 @@ func (h *STSHandler) exchange(w http.ResponseWriter, r *http.Request, x *exchang
 		if refused != nil {
 			return nil, refused
 		}
+		c.requested = request
 		if !h.auth.covers(x.grants, c.principals, request) {
 			return nil, permissionDenied
 		}
-		c.authorized = request
 		select {
 		case x.capacity <- struct{}{}:
 			defer func() { <-x.capacity }()

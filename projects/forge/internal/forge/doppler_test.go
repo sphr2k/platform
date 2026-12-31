@@ -91,7 +91,7 @@ func TestDopplerExchange(t *testing.T) {
 		if w.Code != want || w.Header().Get("Cache-Control") != "no-store" || (want == 429 && w.Header().Get("Retry-After") == "") {
 			t.Fatalf("expected %d, got %d", want, w.Code)
 		}
-		if strings.Contains(logs.String(), raw) || strings.Contains(logs.String(), "private-canary") || strings.Contains(logs.String(), "denied-project") || (want != 200 && strings.Contains(w.Body.String(), "private-canary")) {
+		if strings.Contains(logs.String(), raw) || strings.Contains(logs.String(), "private-canary") || (want != 200 && strings.Contains(w.Body.String(), "private-canary")) {
 			t.Fatal("sensitive data in audit or error")
 		}
 		return w.Body.String()
@@ -120,6 +120,9 @@ func TestDopplerExchange(t *testing.T) {
 	send(body, 401)
 	claims[expiryClaim] = time.Now().Add(time.Minute).Unix()
 	send(strings.Replace(body, "sample", "denied-project", 1), 403)
+	if !strings.Contains(logs.String(), `"requested":{"project":"denied-project","config":"dev"}`) {
+		t.Fatal("the audit event does not say what was denied")
+	}
 	send(strings.Replace(body, "dev", "prd", 1), 403)
 	send(body+"{}", 400)
 	send(`{"project":"sample","config":"dev","access":"write"}`, 400)
