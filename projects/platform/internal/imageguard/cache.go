@@ -18,9 +18,6 @@ type Revision struct {
 
 // Snapshot is the policy file on the host.
 type Snapshot struct {
-	// UID has no meaning anymore. Agents up to v0.7 refuse a file without it,
-	// and existing Kairos images start such an agent on every boot.
-	UID string
 	Revision
 	Spec Spec
 }
@@ -31,7 +28,7 @@ func New(spec Spec, generation int64) (Snapshot, error) {
 	if err != nil {
 		return Snapshot{}, err
 	}
-	return Snapshot{UID: "policy", Revision: Revision{Generation: generation, Digest: digest}, Spec: spec}, nil
+	return Snapshot{Revision: Revision{Generation: generation, Digest: digest}, Spec: spec}, nil
 }
 
 func compiledDigest(spec Spec) (string, error) {
