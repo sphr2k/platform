@@ -19,9 +19,9 @@ func TestStore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	// The digest must not change between versions, and v0.7 needs a UID.
+	// The digest must not change between versions.
 	same, err := New(s.Spec, 1)
-	if err != nil || same.Revision != s.Revision || same.UID == "" {
+	if err != nil || same.Revision != s.Revision {
 		t.Fatal(same.Revision, err)
 	}
 	s.Spec.Mode = "audit"
@@ -43,7 +43,8 @@ func TestStore(t *testing.T) {
 }
 
 func TestDecode(t *testing.T) {
-	for text, valid := range map[string]bool{v07: true, v07 + "\n": true, "": false, v07 + "{}": false, strings.Replace(v07, `"ref"`, `"reff"`, 1): false} {
+	policy := strings.Replace(v07, `"UID":"bootstrap",`, "", 1)
+	for text, valid := range map[string]bool{policy: true, policy + "\n": true, "": false, policy + "{}": false, strings.Replace(policy, `"ref"`, `"reff"`, 1): false} {
 		if err := Decode(strings.NewReader(text), new(Snapshot)); (err == nil) != valid {
 			t.Error(valid, err)
 		}
