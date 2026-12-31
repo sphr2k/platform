@@ -234,11 +234,15 @@ func checkAudit(t *testing.T, log []byte, outcome string) {
 	if err := json.Unmarshal(log, &event); err != nil {
 		t.Fatalf("no single audit event: %v: %s", err, log)
 	}
-	want := []string{"authorized", "domain", "duration_ms", "event", "level", "msg", "outcome", "principals", "request_id", "time", "token_id", "upstream_error"}
+	want := []string{"domain", "duration_ms", "event", "level", "msg", "outcome", "principals", "request_id", "requested", "time", "token_id", "upstream_error"}
 	if fields := slices.Sorted(maps.Keys(event)); !slices.Equal(fields, want) {
 		t.Errorf("audit fields %v, want %v", fields, want)
 	}
 	if event["outcome"] != outcome {
 		t.Errorf("audit outcome %v, want %s", event["outcome"], outcome)
+	}
+	// An Oracle request names no rights.
+	if outcome == permissionDenied.code && event["requested"] == nil && event["domain"] != oracleUsage {
+		t.Error("the audit event does not say what was denied")
 	}
 }

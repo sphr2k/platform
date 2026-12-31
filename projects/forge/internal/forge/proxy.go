@@ -47,12 +47,12 @@ func registryProxy(auth *Auth, upstream *Upstream, publicURL string, log *slog.L
 		}
 		c.principals = auth.PrincipalIDs(ctx, identity)
 		if !op.Root {
+			c.requested = registryAccess{op.Repo, op.Action, op.MountFrom}
 			if !auth.Allowed(ctx, identity, op.Repo, op.Action) ||
 				op.MountFrom != "" && !auth.Allowed(ctx, identity, op.MountFrom, pullAction) {
 				fail(http.StatusForbidden, "permission_denied", "operation denied by policy")
 				return
 			}
-			c.authorized = registryAccess{op.Repo, op.Action, op.MountFrom}
 		}
 		bearer, err := upstream.Token(ctx, op)
 		if err != nil {
@@ -91,7 +91,7 @@ func registryProxy(auth *Auth, upstream *Upstream, publicURL string, log *slog.L
 	})
 }
 
-// registryAccess is what the audit event says about an authorized operation.
+// registryAccess is what the audit event says about an operation.
 type registryAccess struct {
 	Repository string `json:"repository"`
 	Action     string `json:"action"`
