@@ -151,6 +151,7 @@ func (h *STSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, 401, outcome)
 		return
 	}
+	ident.Stack = r.Header.Get(stackHeader)
 	principals := h.auth.PrincipalIDs(ctx, ident)
 	if len(principals) > 0 {
 		principal = strings.Join(principals, ",")
