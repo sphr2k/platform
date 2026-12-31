@@ -97,7 +97,7 @@ func TestInfrastructureAPIPermissionMatrix(t *testing.T) {
 				expected = apiPolicy{"allow", map[string]string{row.scope + "." + id: "*"}, []apiObjectID{{groupID}}}
 				earliestExpiry = time.Now().Truncate(time.Second).Add(time.Minute)
 				issued, err := a.Issue(t.Context(), []APIGrant{grant}, time.Minute)
-				if err != nil || issued.(apiCredential).Token != "issued" {
+				if err != nil || issued.(APICredential).Token != "issued" {
 					t.Fatal("could not exchange native group", err)
 				}
 			}
