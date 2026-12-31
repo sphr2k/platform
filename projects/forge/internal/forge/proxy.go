@@ -8,6 +8,7 @@ import (
 	"net/http/httputil"
 	"net/url"
 	"strings"
+	"time"
 )
 
 // registryProxy authenticates and authorizes registry operations before any
@@ -17,75 +18,84 @@ func registryProxy(auth *Auth, upstream *Upstream, publicURL string, log *slog.L
 	registry := upstream.registry.RegistryStr()
 	base := &url.URL{Scheme: httpsScheme, Host: registry}
 	origin, _ := url.Parse(publicURL)
-	reverse := &httputil.ReverseProxy{
-		Transport: upstream.client,
-		Rewrite: func(p *httputil.ProxyRequest) {
-			// External Location and Host are never trusted for upstream routing.
-			p.SetURL(base)
-			p.Out.Host = registry
-			p.Out.Header.Del("Proxy-Authorization")
-			// Authentication is injected only after VerifiedIdentity and grant checks.
-			// The JWT itself is *never* allowed to cross the upstream boundary.
-		},
-		ModifyResponse: func(resp *http.Response) error {
-			for _, name := range []string{"Location", "Link"} {
-				if v := resp.Header.Get(name); v != "" {
-					resp.Header.Set(name, normalizeRegistryURL(v, registry, origin))
-				}
-			}
-			return nil
-		},
-		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			log.Error("OCI upstream failure", "method", r.Method, "status", 502)
-			http.Error(w, "OCI upstream unavailable", http.StatusBadGateway)
-		},
-	}
-	// The request bearer must not be cloned into the reverse proxy before
-	// authentication; the handler below explicitly replaces it after the
-	// upstream token exchange.
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		op, err := ParseOperation(r.Method, r.URL.EscapedPath()+rawQuerySuffix(r.URL.RawQuery))
+		started := time.Now()
+		c := &caller{outcome: "delivery_failed"}
+		defer func() { c.audit(log, endpoint{event: "forge.registry.operation", usage: "oci"}, started) }()
+		fail := func(status int, code, message string) {
+			c.outcome = code
+			if status == http.StatusUnauthorized {
+				w.Header().Set("WWW-Authenticate", `Basic realm="forge"`)
+			}
+			http.Error(w, message, status)
+		}
+		op, err := ParseOperation(r.Method, r.URL.EscapedPath(), r.URL.RawQuery)
 		if err != nil {
-			http.Error(w, "unsupported OCI request", http.StatusForbidden)
+			fail(http.StatusForbidden, "invalid_request", "unsupported OCI request")
 			return
 		}
 		credential, err := decodeOCIIdentity(r.Header)
 		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Basic realm="forge"`)
-			http.Error(w, "OIDC credential required", http.StatusUnauthorized)
+			fail(http.StatusUnauthorized, "invalid_identity", "OIDC credential required")
 			return
 		}
 		ctx := r.Context()
 		identity, err := auth.VerifyFor(ctx, credential, "oci")
 		if err != nil {
-			w.Header().Set("WWW-Authenticate", `Basic realm="forge"`)
-			http.Error(w, "invalid OIDC identity", http.StatusUnauthorized)
+			fail(http.StatusUnauthorized, "invalid_identity", "invalid OIDC identity")
 			return
 		}
+		c.principals = auth.PrincipalIDs(ctx, identity)
 		if !op.Root {
 			if !auth.Allowed(ctx, identity, op.Repo, op.Action) ||
-				op.MountFrom != "" && !auth.Allowed(ctx, identity, op.MountFrom, "pull") {
-				http.Error(w, "operation denied by policy", http.StatusForbidden)
+				op.MountFrom != "" && !auth.Allowed(ctx, identity, op.MountFrom, pullAction) {
+				fail(http.StatusForbidden, "permission_denied", "operation denied by policy")
 				return
 			}
+			c.authorized = registryAccess{op.Repo, op.Action, op.MountFrom}
 		}
 		bearer, err := upstream.Token(ctx, op)
 		if err != nil {
-			log.Warn("OCI upstream auth unavailable", "repo", op.Repo, "action", op.Action)
-			http.Error(w, "upstream auth unavailable", http.StatusServiceUnavailable)
+			fail(http.StatusServiceUnavailable, "oci_unavailable", "upstream auth unavailable")
 			return
 		}
-		clean := r.Clone(ctx)
-		clean.Header = r.Header.Clone()
-		clean.Header.Set("Authorization", "Bearer "+bearer)
-		clean.Header.Del("Proxy-Authorization")
-		// Do not accept client-supplied forwarding headers.
-		clean.Header.Del("Forwarded")
-		clean.Header.Del("X-Forwarded-For")
-		clean.Header.Del("X-Forwarded-Host")
-		clean.Header.Del("X-Forwarded-Proto")
-		reverse.ServeHTTP(w, clean)
+		failed := false
+		proxy := &httputil.ReverseProxy{
+			Transport: upstream.client,
+			Rewrite: func(p *httputil.ProxyRequest) {
+				// Nothing of the client's address reaches the registry, only the parsed operation.
+				p.Out.URL = op.target()
+				p.SetURL(base)
+				p.Out.Host = registry
+				// The identity must never reach the registry. This replaces it.
+				p.Out.Header.Set("Authorization", "Bearer "+bearer)
+				p.Out.Header.Del("Proxy-Authorization")
+			},
+			ModifyResponse: func(resp *http.Response) error {
+				for _, name := range []string{"Location", "Link"} {
+					if v := resp.Header.Get(name); v != "" {
+						resp.Header.Set(name, normalizeRegistryURL(v, registry, origin))
+					}
+				}
+				return nil
+			},
+			ErrorHandler: func(http.ResponseWriter, *http.Request, error) {
+				failed = true
+				fail(http.StatusBadGateway, "oci_upstream_error", "OCI upstream unavailable")
+			},
+		}
+		proxy.ServeHTTP(w, r)
+		if !failed {
+			c.outcome = "allowed"
+		}
 	})
+}
+
+// registryAccess is what the audit event says about an authorized operation.
+type registryAccess struct {
+	Repository string `json:"repository"`
+	Action     string `json:"action"`
+	MountFrom  string `json:"mount_from,omitempty"`
 }
 
 // NewHTTPHandler is the sole public Forge HTTP listener. Without an upstream
@@ -112,13 +122,6 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 			http.NotFound(w, r)
 		}
 	})
-}
-
-func rawQuerySuffix(query string) string {
-	if query != "" {
-		return "?" + query
-	}
-	return ""
 }
 
 // normalizeRegistryURL keeps upload sessions and OCI Link references relative

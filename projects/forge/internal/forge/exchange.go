@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"io"
+	"log/slog"
 	"mime"
 	"net/http"
 	"strconv"
@@ -48,6 +49,14 @@ type caller struct {
 	principals []string
 	authorized any
 	tokenID    string
+	outcome    string
+	cause      error
+}
+
+func (c *caller) audit(log *slog.Logger, e endpoint, started time.Time) {
+	log.Info("audit", "event", e.event, "request_id", requestID(), "domain", e.usage, "principals", c.principals,
+		"authorized", c.authorized, "token_id", c.tokenID, "outcome", c.outcome, "upstream_error", c.cause,
+		"duration_ms", time.Since(started).Milliseconds())
 }
 
 // endpoint is what the audit event and the identity check need to know about an address.
@@ -65,14 +74,8 @@ func (h *STSHandler) serve(w http.ResponseWriter, r *http.Request, e endpoint, a
 	// The server also reads the body of a refused request, so the deadline comes before the identity. The server
 	// lifts it for the next request.
 	_ = http.NewResponseController(w).SetReadDeadline(started.Add(h.timeout))
-	c := &caller{}
-	outcome := "delivery_failed"
-	var cause error
-	defer func() {
-		h.log.Info("audit", "event", e.event, "request_id", requestID(), "domain", e.usage, "principals", c.principals,
-			"authorized", c.authorized, "token_id", c.tokenID, "outcome", outcome, "upstream_error", cause,
-			"duration_ms", time.Since(started).Milliseconds())
-	}()
+	c := &caller{outcome: "delivery_failed"}
+	defer func() { c.audit(h.log, e, started) }()
 	var response any
 	refused := h.identify(ctx, r, e, c)
 	if refused == nil {
@@ -81,13 +84,13 @@ func (h *STSHandler) serve(w http.ResponseWriter, r *http.Request, e endpoint, a
 		response, refused = answer(ctx, c)
 	}
 	if refused != nil {
-		outcome, cause = refused.code, refused.cause
+		c.outcome, c.cause = refused.code, refused.cause
 		refused.write(w)
 		return
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if json.NewEncoder(w).Encode(response) == nil {
-		outcome = "allowed"
+		c.outcome = "allowed"
 	}
 }
 

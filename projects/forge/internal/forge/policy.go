@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"regexp"
 	"strings"
 	"time"
 
@@ -346,65 +345,6 @@ func contains(ss []string, s string) bool {
 		}
 	}
 	return false
-}
-
-var repoRx = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]*$`)
-
-type Operation struct {
-	Repo, Action, MountFrom string
-	Root                    bool
-}
-
-func ParseOperation(method, rawPath string) (Operation, error) {
-	if method != "GET" && method != "HEAD" && method != "POST" && method != "PATCH" && method != "PUT" {
-		return Operation{}, errors.New("method denied")
-	}
-	parts := strings.SplitN(rawPath, "?", 2)
-	p := parts[0]
-	if p == "/v2/" && (method == "GET" || method == "HEAD") {
-		return Operation{Root: true}, nil
-	}
-	if !strings.HasPrefix(p, "/v2/") || strings.Contains(p, "%") {
-		return Operation{}, errors.New("invalid path")
-	}
-	p = strings.TrimPrefix(p, "/v2/")
-	var repo string
-	switch {
-	case strings.HasSuffix(p, "/tags/list") && (method == "GET" || method == "HEAD"):
-		repo = strings.TrimSuffix(p, "/tags/list")
-	case strings.Contains(p, "/manifests/"):
-		repo = p[:strings.LastIndex(p, "/manifests/")]
-	case strings.Contains(p, "/referrers/") && (method == "GET" || method == "HEAD"):
-		repo = p[:strings.LastIndex(p, "/referrers/")]
-	case strings.Contains(p, "/blobs/uploads/"):
-		repo = p[:strings.LastIndex(p, "/blobs/uploads/")]
-	case strings.Contains(p, "/blobs/"):
-		repo = p[:strings.LastIndex(p, "/blobs/")]
-	default:
-		return Operation{}, errors.New("unsupported OCI endpoint")
-	}
-	if !repoRx.MatchString(repo) || strings.Contains(repo, "..") || strings.Contains(repo, "//") || strings.HasSuffix(repo, "/") {
-		return Operation{}, errors.New("invalid repository name")
-	}
-	action := pullAction
-	if method == "POST" || method == "PUT" || method == "PATCH" || strings.Contains(p, "/blobs/uploads/") {
-		action = pushAction
-	}
-	op := Operation{Repo: repo, Action: action}
-	if method == "POST" && strings.HasSuffix(p, "/blobs/uploads/") && len(parts) == 2 {
-		q, err := url.ParseQuery(parts[1])
-		if err != nil {
-			return Operation{}, err
-		}
-		from := q.Get("from")
-		if from != "" {
-			if !repoRx.MatchString(from) || strings.Contains(from, "..") || strings.Contains(from, "//") {
-				return Operation{}, errors.New("invalid mount source")
-			}
-			op.MountFrom = from
-		}
-	}
-	return op, nil
 }
 
 // HasSTS reports whether the validated policy enables the GitHub STS audience.
