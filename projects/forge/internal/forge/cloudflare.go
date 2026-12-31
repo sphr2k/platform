@@ -3,10 +3,7 @@ package forge
 import (
 	"cmp"
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"os"
 	"regexp"
@@ -37,8 +34,8 @@ type containerCredentials struct {
 }
 
 // containerRequest reads the only two parameters an SDK can send. Policy decides the actions and the lifetime.
-func containerRequest(r *http.Request, cfg *CloudflareConfig) exchangeRequest {
-	bucket, prefix, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, r2ContainerPrefix), "/")
+func containerRequest(target string, cfg *CloudflareConfig) exchangeRequest {
+	bucket, prefix, _ := strings.Cut(target, "/")
 	return exchangeRequest{Account: cfg.Account, R2: &cloudflare.R2Grant{Bucket: bucket, Prefix: prefix}}
 }
 
@@ -273,14 +270,9 @@ type exchangeRequest struct {
 	R2      *cloudflare.R2Grant   `json:"r2,omitempty"`
 }
 
-func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *CloudflareConfig, usage string) (time.Duration, bool) {
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-		return 0, false
-	}
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 65536))
-	d.DisallowUnknownFields()
-	if d.Decode(q) != nil || d.Decode(new(any)) != io.EOF || q.Account != cfg.Account {
+// lifetime checks the request and returns the lifetime it asks for, or the default.
+func (q *exchangeRequest) lifetime(cfg *CloudflareConfig, usage string) (time.Duration, bool) {
+	if q.Account != cfg.Account {
 		return 0, false
 	}
 	ttl, maxTTL := cfg.DefaultTTL, cfg.MaxTTL
@@ -307,123 +299,65 @@ func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *Cl
 	return ttl, true
 }
 
-func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) {
-	b := h.cf
-	usage, grants := apiUsage, grantType(apiGrants{})
-	container := strings.HasPrefix(r.URL.Path, r2ContainerPrefix)
-	method := http.MethodPost
+func (h *STSHandler) cloudflareExchange(path string) *exchange {
+	b, cfg := h.cf, h.auth.cloudflare
+	if b == nil || path == apiPath && b.api == nil || path != apiPath && b.r2 == nil {
+		return nil
+	}
+	x := &exchange{endpoint: endpoint{event: "forge.cloudflare.exchange", usage: r2Usage}, grants: r2Grants{}, capacity: b.capacity}
+	if path == apiPath {
+		x.usage, x.grants = apiUsage, apiGrants{}
+	}
+	target, container := strings.CutPrefix(path, r2ContainerPrefix)
 	if container {
-		method = http.MethodGet
+		x.method, x.bare = http.MethodGet, true
 	}
-	if r.URL.Path == r2Path || container {
-		usage, grants = r2Usage, r2Grants{}
-	}
-	if r.Method != method || b == nil || usage == apiUsage && b.api == nil || usage == r2Usage && b.r2 == nil {
-		errorJSON(w, 404, "invalid_request")
-		return
-	}
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	var ids []string
-	var authorized *exchangeRequest
-	outcome, tokenID := "delivery_failed", ""
-	defer func() {
-		h.log.Info("audit", "event", "forge.cloudflare.exchange", "request_id", requestID(), "domain", usage, "principals", ids, "authorized", authorized, "token_id", tokenID, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
-	}()
-	fail := func(status int, code string) {
-		outcome = code
-		if status == 429 {
-			w.Header().Set("Retry-After", "60")
-		}
-		errorJSON(w, status, code)
-	}
-	header := r.Header
-	if vals := header.Values("Authorization"); container && len(vals) == 1 {
-		header = http.Header{"Authorization": {"Bearer " + vals[0]}}
-	}
-	raw, access, ok := credentialsFromHeader(header)
-	if !ok {
-		fail(401, "invalid_identity")
-		return
-	}
-	deadline := started.Add(20 * time.Second)
-	controller := http.NewResponseController(w)
-	if err := controller.SetReadDeadline(deadline); err == nil {
-		defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
-	}
-	var q exchangeRequest
-	var ttl time.Duration
-	valid := true
-	if container {
-		q = containerRequest(r, h.auth.cloudflare)
-	} else {
-		ttl, valid = q.decode(w, r, h.auth.cloudflare, usage)
-	}
-	if !valid {
-		fail(400, "invalid_request")
-		return
-	}
-	ident, err := h.auth.VerifyPair(ctx, raw, access, usage)
-	if err != nil {
-		fail(401, "invalid_identity")
-		return
-	}
-	ident.Stack = r.Header.Get(stackHeader)
-	ids = h.auth.PrincipalIDs(ctx, ident)
-	ctx, expire := context.WithDeadline(ctx, ident.Expires)
-	defer expire()
-	if container {
-		q.R2.Actions, ttl = h.auth.containerScope(ids, *q.R2)
-	}
-	effectiveSeconds := int64(ttl / time.Second)
-	q.TTL = &effectiveSeconds
-	if !h.auth.covers(grants, ids, q) {
-		fail(403, "permission_denied")
-		return
-	}
-	authorized = &q
-	select {
-	case b.capacity <- struct{}{}:
-		defer func() { <-b.capacity }()
-	default:
-		fail(429, "rate_limited")
-		return
-	}
-	if !b.allow(ids, h.auth.cloudflare.PerMinute) {
-		fail(429, "rate_limited")
-		return
-	}
-	if ctx.Err() != nil {
-		fail(401, "invalid_identity")
-		return
-	}
-	var issued any
-	if usage == apiUsage {
-		issued, err = b.api.Issue(ctx, q.API, ttl)
-	} else {
-		issued, err = b.r2.Issue(*q.R2, ttl)
-	}
-	if errors.Is(err, cloudflare.ErrLimited) {
-		fail(429, "rate_limited")
-		return
-	}
-	if err != nil || issued == nil {
-		fail(502, "cloudflare_upstream_error")
-		return
-	}
-	switch c := issued.(type) {
-	case cloudflare.APICredential:
-		tokenID = c.ID
-	case cloudflare.R2Credentials:
+	x.read = func(decode func(any) bool, c *caller) (any, issueFunc, *refusal) {
+		var q exchangeRequest
+		var ttl time.Duration
 		if container {
-			issued = containerCredentials{c.AccessKeyID, c.SecretAccessKey, c.SessionToken, c.ExpiresAt}
+			q = containerRequest(target, cfg)
+			q.R2.Actions, ttl = h.auth.containerScope(c.principals, *q.R2)
+		} else {
+			valid := decode(&q)
+			if valid {
+				ttl, valid = q.lifetime(cfg, x.usage)
+			}
+			if !valid {
+				return nil, nil, invalidRequest
+			}
 		}
+		effective := int64(ttl / time.Second)
+		q.TTL = &effective
+		return q, func(ctx context.Context) (any, string, *refusal) {
+			if !b.allow(c.principals, cfg.PerMinute) {
+				return nil, "", rateLimited
+			}
+			var issued any
+			var err error
+			if x.usage == apiUsage {
+				issued, err = b.api.Issue(ctx, q.API, ttl)
+			} else {
+				issued, err = b.r2.Issue(*q.R2, ttl)
+			}
+			if errors.Is(err, cloudflare.ErrLimited) {
+				return nil, "", rateLimited
+			}
+			if err != nil || issued == nil {
+				return nil, "", &refusal{status: http.StatusBadGateway, code: "cloudflare_upstream_error"}
+			}
+			switch credential := issued.(type) {
+			case cloudflare.APICredential:
+				return credential, credential.ID, nil
+			case cloudflare.R2Credentials:
+				if container {
+					return containerCredentials{credential.AccessKeyID, credential.SecretAccessKey, credential.SessionToken, credential.ExpiresAt}, "", nil
+				}
+			}
+			return issued, "", nil
+		}, nil
 	}
-	w.Header().Set("Content-Type", "application/json")
-	if json.NewEncoder(w).Encode(issued) == nil {
-		outcome = "allowed"
-	}
+	return x
 }
 
 // revokeCloudflare ends an issued API token before it expires. The token itself is the proof, as in GitHub's

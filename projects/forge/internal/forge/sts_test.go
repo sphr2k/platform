@@ -25,11 +25,14 @@ import (
 	"github.com/sphr2k/forge/internal/forge/githubapp"
 )
 
-type fakeIssuer struct{ calls atomic.Int32 }
+type fakeIssuer struct {
+	calls atomic.Int32
+	err   error
+}
 
 func (f *fakeIssuer) Issue(_ context.Context, r domain.TokenRequest) (githubapp.IssuedToken, error) {
 	n := f.calls.Add(1)
-	return githubapp.IssuedToken{Value: fmt.Sprintf("test-token-%d", n), TokenType: "Bearer", ExpiresAt: time.Now().Add(time.Hour), Scope: r.Scope, Permissions: r.Permissions}, nil
+	return githubapp.IssuedToken{Value: fmt.Sprintf("test-token-%d", n), TokenType: "Bearer", ExpiresAt: time.Now().Add(time.Hour), Scope: r.Scope, Permissions: r.Permissions}, f.err
 }
 func encodePart(v any) string {
 	b, _ := json.Marshal(v)
