@@ -10,6 +10,7 @@ import (
 	"os"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -442,6 +443,11 @@ func (a *Auth) HasSTS() bool {
 		}
 	}
 	return false
+}
+
+// HasOCI reports whether the policy grants registry access, which turns on the registry proxy.
+func (a *Auth) HasOCI() bool {
+	return slices.ContainsFunc(a.grants, func(g GrantConfig) bool { return g.OCI != nil })
 }
 
 func validateIssuers(issuers []IssuerConfig) (map[string]IssuerConfig, error) {

@@ -57,8 +57,11 @@ func main() {
 	}
 	auth, err := forge.NewAuth(ctx, policy)
 	fatal(logger, "policy/oidc initialization", err)
-	upstream, err := forge.NewUpstream()
-	fatal(logger, "upstream initialization", err)
+	var upstream *forge.Upstream
+	if auth.HasOCI() {
+		upstream, err = forge.NewUpstream()
+		fatal(logger, "upstream initialization", err)
+	}
 	publicURL := os.Getenv("PUBLIC_URL")
 	if publicURL == "" {
 		logger.Error("PUBLIC_URL is required")
@@ -83,7 +86,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpServer.ListenAndServe() }()
-	logger.Info("forge started", "http_addr", httpServer.Addr)
+	logger.Info("forge started", "http_addr", httpServer.Addr, "registry_proxy", upstream != nil)
 	select {
 	case <-ctx.Done():
 	case err := <-errCh:
