@@ -96,6 +96,10 @@ func (h *STSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		h.exchangeDoppler(w, r)
 		return
 	}
+	if r.URL.Path == apiPath && r.Method == http.MethodDelete {
+		h.revokeCloudflare(w, r)
+		return
+	}
 	if r.URL.Path == apiPath || r.URL.Path == r2Path || strings.HasPrefix(r.URL.Path, r2ContainerPrefix) {
 		h.exchangeCloudflare(w, r)
 		return

@@ -151,6 +151,7 @@ func (g GrantConfig) validateDomain(issuer IssuerConfig, cfg *CloudflareConfig) 
 
 type apiIssuer interface {
 	Issue(context.Context, []cloudflare.APIGrant, time.Duration) (any, error)
+	Revoke(ctx context.Context, token string) (id string, err error)
 }
 type cloudflareBroker struct {
 	api      apiIssuer
@@ -287,9 +288,9 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 	defer cancel()
 	var ids []string
 	var authorized *exchangeRequest
-	outcome := "delivery_failed"
+	outcome, tokenID := "delivery_failed", ""
 	defer func() {
-		h.log.Info("audit", "event", "forge.cloudflare.exchange", "request_id", requestID(), "domain", usage, "principals", ids, "authorized", authorized, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
+		h.log.Info("audit", "event", "forge.cloudflare.exchange", "request_id", requestID(), "domain", usage, "principals", ids, "authorized", authorized, "token_id", tokenID, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
 	}()
 	fail := func(status int, code string) {
 		outcome = code
@@ -372,11 +373,55 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 		fail(502, "cloudflare_upstream_error")
 		return
 	}
-	if c, ok := issued.(cloudflare.R2Credentials); ok && container {
-		issued = containerCredentials{c.AccessKeyID, c.SecretAccessKey, c.SessionToken, c.ExpiresAt}
+	switch c := issued.(type) {
+	case cloudflare.APICredential:
+		tokenID = c.ID
+	case cloudflare.R2Credentials:
+		if container {
+			issued = containerCredentials{c.AccessKeyID, c.SecretAccessKey, c.SessionToken, c.ExpiresAt}
+		}
 	}
 	w.Header().Set("Content-Type", "application/json")
 	if json.NewEncoder(w).Encode(issued) == nil {
 		outcome = "allowed"
+	}
+}
+
+// revokeCloudflare ends an issued API token before it expires. The token itself is the proof, as in GitHub's
+// DELETE /installation/token: the job's identity may have expired by then.
+func (h *STSHandler) revokeCloudflare(w http.ResponseWriter, r *http.Request) {
+	if h.cf == nil || h.cf.api == nil {
+		errorJSON(w, http.StatusNotFound, "invalid_request")
+		return
+	}
+	started := time.Now()
+	outcome, tokenID := "invalid_identity", ""
+	defer func() {
+		h.log.Info("audit", "event", "forge.cloudflare.revoke", "request_id", requestID(), "token_id", tokenID, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
+	}()
+	token, ok := tokenFromHeader(r.Header)
+	if !ok {
+		errorJSON(w, http.StatusUnauthorized, outcome)
+		return
+	}
+	// A cancelled job may not wait for the answer.
+	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), 20*time.Second)
+	defer cancel()
+	var err error
+	tokenID, err = h.cf.api.Revoke(ctx, token)
+	switch {
+	case errors.Is(err, cloudflare.ErrUnknownToken):
+		outcome = "unknown_token"
+		errorJSON(w, http.StatusNotFound, outcome)
+	case errors.Is(err, cloudflare.ErrLimited):
+		outcome = "rate_limited"
+		w.Header().Set("Retry-After", "60")
+		errorJSON(w, http.StatusTooManyRequests, outcome)
+	case err != nil:
+		outcome = "cloudflare_upstream_error"
+		errorJSON(w, http.StatusBadGateway, outcome)
+	default:
+		outcome = "revoked"
+		w.WriteHeader(http.StatusNoContent)
 	}
 }

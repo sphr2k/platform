@@ -107,11 +107,65 @@ func TestAPIIssue(t *testing.T) {
 	}
 	req := []APIGrant{{"", []string{accountRead}}, {apiZone, []string{dnsWrite}}}
 	got, err := a.Issue(t.Context(), req, 5*time.Minute)
-	if err != nil || got != (apiCredential{"issued", token.Expires}) {
+	if err != nil || got != (APICredential{"issued", token.Expires, token.ID}) {
 		t.Fatal("incorrect credential", err)
 	}
 	if _, err = a.Issue(t.Context(), req, time.Minute); !errors.Is(err, ErrLimited) || posts != 1 {
 		t.Fatal("cap bypassed")
+	}
+}
+
+func TestAPIRevoke(t *testing.T) {
+	var live, deleted []string
+	refuse := false
+	a, err := newAPI(t.Context(), testBoundary, apiAccount, apiRoot, 1, time.Hour, nil, apiMock(t, func(r *http.Request) (*http.Response, error) {
+		switch r.Method {
+		case http.MethodGet:
+			// The inventory lags behind and never shows the new token.
+			return apiList()
+		case http.MethodDelete:
+			if refuse {
+				return apiReply(500, apiRoot)
+			}
+			id := strings.TrimPrefix(r.URL.Path, apiPath+"/")
+			deleted = append(deleted, id)
+			return apiReply(200, fmt.Sprintf(`{"success":true,"result":{"id":%q}}`, id))
+		}
+		var in apiCreate
+		if err := json.NewDecoder(r.Body).Decode(&in); err != nil {
+			t.Fatal(err)
+		}
+		live = append(live, in.Name)
+		return apiCreated(apiOther, in)
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req := []APIGrant{{apiZone, []string{dnsWrite}}}
+	if _, err := a.Issue(t.Context(), req, time.Minute); err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range []string{"", "foreign", apiRoot, apiOther} {
+		if _, err := a.Revoke(t.Context(), value); !errors.Is(err, ErrUnknownToken) {
+			t.Errorf("%q: %v", value, err)
+		}
+	}
+	refuse = true
+	if _, err := a.Revoke(t.Context(), "issued"); err == nil || errors.Is(err, ErrUnknownToken) || strings.Contains(err.Error(), apiRoot) {
+		t.Fatal("failed deletion was not reported", err)
+	}
+	if _, err := a.Issue(t.Context(), req, time.Minute); !errors.Is(err, ErrLimited) {
+		t.Fatal("a token that still exists does not count", err)
+	}
+	refuse = false
+	if id, err := a.Revoke(t.Context(), "issued"); err != nil || id != apiOther || !reflect.DeepEqual(deleted, []string{apiOther}) {
+		t.Fatal("not revoked", id, err, deleted)
+	}
+	if _, err := a.Revoke(t.Context(), "issued"); !errors.Is(err, ErrUnknownToken) || len(deleted) != 1 {
+		t.Fatal("revoked twice", err)
+	}
+	if _, err := a.Issue(t.Context(), req, time.Minute); err != nil || len(live) != 2 {
+		t.Fatal("a revoked token still counts against the budget", err)
 	}
 }
 
@@ -311,7 +365,7 @@ func TestConfiguredBoundaryDoesNotGrantAccess(t *testing.T) {
 	if CoversAPI([]APIGrant{{Permissions: []string{accountRead}}}, []APIGrant{g}) {
 		t.Fatal("boundary substituted for grant")
 	}
-	for _, bad := range [][]string{{"*"}, {write, write}, {" "}, {"DNS *"}} {
+	for _, bad := range [][]string{{"*"}, {write, write}, {" "}, {"DNS *"}, {"Account API Tokens Read"}, {"Account API Tokens Write"}, {"api tokens write"}} {
 		if (APIBoundary{Account: bad}).Validate() == nil {
 			t.Fatal("invalid boundary accepted")
 		}

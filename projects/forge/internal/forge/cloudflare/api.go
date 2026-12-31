@@ -2,6 +2,7 @@ package cloudflare
 
 import (
 	"context"
+	"crypto/sha256"
 	"encoding/json"
 	"errors"
 	"log/slog"
@@ -10,11 +11,15 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"sync"
 	"time"
 )
 
 var (
-	ErrLimited  = errors.New("cloudflare rate or inventory limit reached")
+	ErrLimited = errors.New("cloudflare rate or inventory limit reached")
+	// ErrUnknownToken means that this process did not issue the token, or that it has already ended.
+	ErrUnknownToken = errors.New("unknown Cloudflare API token")
+
 	errAPI      = errors.New("cloudflare account token operation failed")
 	errAPIGrant = errors.New("invalid Cloudflare API grant")
 	apiID       = regexp.MustCompile("^[a-f0-9]{32}$")
@@ -38,6 +43,10 @@ func (b APIBoundary) Validate() error {
 		for i, name := range names {
 			if name == "" || strings.TrimSpace(name) != name || strings.ContainsAny(name, "*\r\n\t") || slices.Contains(names[:i], name) {
 				return errAPIGrant
+			}
+			// Such a token could issue others with any permission and lifetime.
+			if strings.Contains(strings.ToLower(name), "api tokens") {
+				return errors.New("apiBoundary must not contain permissions for API tokens")
 			}
 		}
 	}
@@ -116,6 +125,14 @@ type API struct {
 	// deadlines for creations that may not yet be visible in the list API.
 	gate    chan struct{}
 	pending map[string]time.Time
+	// issued maps the SHA-256 of a token to its issuedToken until it ends. A restart forgets it, then the token
+	// lasts until it expires.
+	issued sync.Map
+}
+
+type issuedToken struct {
+	id, name string
+	expires  time.Time
 }
 
 func NewAPI(ctx context.Context, boundary APIBoundary, account, token string, budget int, interval time.Duration, logger *slog.Logger) (*API, error) {
@@ -202,9 +219,12 @@ type apiCreate struct {
 	Expires  time.Time   `json:"expires_on"`
 	Policies []apiPolicy `json:"policies"`
 }
-type apiCredential struct {
+
+// APICredential is one issued token. Its ID is not secret and identifies it in Cloudflare's audit log.
+type APICredential struct {
 	Token   string    `json:"token"`
 	Expires time.Time `json:"expires_at"`
+	ID      string    `json:"-"`
 }
 
 // Compare effective pairs across policy ordering, splits and merges. A
@@ -293,7 +313,35 @@ func (a *API) Issue(ctx context.Context, requested []APIGrant, ttl time.Duration
 		delete(a.pending, name)
 		return nil, errAPI
 	}
-	return apiCredential{t.Value, t.Expires}, nil
+	a.issued.Store(sha256.Sum256([]byte(t.Value)), issuedToken{identity.ID, name, expires})
+	return APICredential{t.Value, t.Expires, identity.ID}, nil
+}
+
+// Revoke deletes a token that this process issued and returns its ID. Only the holder knows the value. Tokens from
+// elsewhere are unknown here, so a stranger's value causes no request to Cloudflare.
+func (a *API) Revoke(ctx context.Context, value string) (string, error) {
+	key := sha256.Sum256([]byte(value))
+	if _, ok := a.issued.Load(key); !ok {
+		return "", ErrUnknownToken
+	}
+	// A deletion during the inventory would make its pages inconsistent.
+	select {
+	case <-ctx.Done():
+		return "", ctx.Err()
+	case a.gate <- struct{}{}:
+	}
+	defer func() { <-a.gate }()
+	found, ok := a.issued.Load(key)
+	if !ok {
+		return "", ErrUnknownToken
+	}
+	token := found.(issuedToken)
+	if err := a.deleteToken(ctx, token.id); err != nil {
+		return token.id, err
+	}
+	a.issued.Delete(key)
+	delete(a.pending, token.name)
+	return token.id, nil
 }
 
 func accountClient(transport http.RoundTripper) *http.Client {

@@ -220,12 +220,19 @@ func (a *API) reconcile(ctx context.Context) (int, error) {
 		if err := a.deleteToken(ctx, t.ID); err != nil {
 			return 0, err
 		}
+		a.logger.Info("Expired Cloudflare token deleted", "token_id", t.ID)
 	}
 	for name, expiry := range a.pending {
 		if !expiry.After(now) {
 			delete(a.pending, name)
 		}
 	}
+	a.issued.Range(func(key, value any) bool {
+		if !value.(issuedToken).expires.After(now) {
+			a.issued.Delete(key)
+		}
+		return true
+	})
 	return count + len(a.pending), nil
 }
 

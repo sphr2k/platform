@@ -104,7 +104,48 @@ type apiFixture struct {
 func (f *apiFixture) Issue(_ context.Context, _ []cloudflare.APIGrant, ttl time.Duration) (any, error) {
 	f.calls++
 	f.ttl = ttl
-	return map[string]string{"token": "test-secret"}, f.err
+	return cloudflare.APICredential{Token: "test-secret", ID: "test-token-id"}, f.err
+}
+
+func (f *apiFixture) Revoke(_ context.Context, token string) (string, error) {
+	if token != "test-secret" {
+		return "", cloudflare.ErrUnknownToken
+	}
+	return "test-token-id", f.err
+}
+
+func TestCloudflareRevocation(t *testing.T) {
+	var logs bytes.Buffer
+	api := &apiFixture{}
+	h := NewSTSHandler(&Auth{}, nil, 1, slog.New(slog.NewJSONHandler(&logs, nil)))
+	send := func(authorization string, want int, outcome string) {
+		t.Helper()
+		logs.Reset()
+		req := httptest.NewRequest(http.MethodDelete, apiPath, nil)
+		if authorization != "" {
+			req.Header.Set("Authorization", authorization)
+		}
+		w := httptest.NewRecorder()
+		NewHTTPHandler(&Auth{}, nil, h, "", nil).ServeHTTP(w, req)
+		if w.Code != want || outcome != "" && !strings.Contains(logs.String(), `"outcome":"`+outcome+`"`) {
+			t.Errorf("got %d, want %d, log %s", w.Code, want, &logs)
+		}
+		if strings.Contains(logs.String()+w.Body.String(), "secret") {
+			t.Error("credential disclosed")
+		}
+	}
+	send("Bearer test-secret", 404, "")
+	h.cf = &cloudflareBroker{api: api, capacity: make(chan struct{}, 1)}
+	send("Bearer test-secret", 204, "revoked")
+	if !strings.Contains(logs.String(), `"token_id":"test-token-id"`) {
+		t.Error("the audit event lacks the token ID")
+	}
+	send("", 401, "invalid_identity")
+	send("Bearer other-secret", 404, "unknown_token")
+	api.err = cloudflare.ErrLimited
+	send("Bearer test-secret", 429, "rate_limited")
+	api.err = errors.New("parent-secret")
+	send("Bearer test-secret", 502, "cloudflare_upstream_error")
 }
 
 func TestActionsExchange(t *testing.T) {
@@ -176,8 +217,11 @@ func TestActionsExchange(t *testing.T) {
 	if api.calls != 0 {
 		t.Fatal("issued before authorization")
 	}
-	if !strings.Contains(send(apiPath, c, body, 200), "test-secret") || api.ttl != 15*time.Minute {
+	if got := send(apiPath, c, body, 200); !strings.Contains(got, "test-secret") || strings.Contains(got, "test-token-id") || api.ttl != 15*time.Minute {
 		t.Fatal("wrong API response")
+	}
+	if !strings.Contains(logs.String(), `"token_id":"test-token-id"`) {
+		t.Fatal("the audit event lacks the token ID")
 	}
 	send(apiPath, c, strings.Replace(body, prefix, prefix+`"ttl_seconds":60,`, 1), 200)
 	if api.ttl != time.Minute || api.calls != 2 {
