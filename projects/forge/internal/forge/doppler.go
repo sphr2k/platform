@@ -8,6 +8,7 @@ import (
 	"mime"
 	"net/http"
 	"os"
+	"slices"
 	"strconv"
 	"time"
 
@@ -37,13 +38,31 @@ type DopplerGrant struct {
 	Config  string `yaml:"config" json:"config"`
 }
 
-func (g GrantConfig) validateDoppler(issuer IssuerConfig, cfg *DopplerConfig) error {
-	if cfg == nil || issuer.ID == "" || !issuer.allows(dopplerUsage) ||
-		g.Cloudflare != nil || g.OCI != nil || g.GitHub != nil ||
-		!doppler.ValidScope(g.Doppler.Project, g.Doppler.Config) {
+// dopplerGrants allow read-only service tokens, each for one exact config.
+type dopplerGrants struct{}
+
+func (dopplerGrants) in(g GrantConfig) bool { return g.Doppler != nil }
+
+func (dopplerGrants) validate(g GrantConfig, issuer IssuerConfig, a *Auth) error {
+	if a.doppler == nil || !issuer.allows(dopplerUsage) || !doppler.ValidScope(g.Doppler.Project, g.Doppler.Config) {
 		return errors.New("expected configured Doppler issuer and one exact project and config")
 	}
 	return nil
+}
+
+func (dopplerGrants) readOnly(GrantConfig) bool { return true }
+
+func (dopplerGrants) covers(_ *Auth, held []GrantConfig, request any) bool {
+	scope, ok := request.(DopplerGrant)
+	return ok && slices.ContainsFunc(held, func(g GrantConfig) bool { return *g.Doppler == scope })
+}
+
+func (dopplerGrants) list(_ *Auth, held []GrantConfig) []heldGrant {
+	var listed []heldGrant
+	for _, g := range held {
+		listed = append(listed, heldGrant{dopplerUsage, *g.Doppler})
+	}
+	return listed
 }
 
 type dopplerIssuer interface {
@@ -61,15 +80,6 @@ func (h *STSHandler) ConfigureDoppler() error {
 	}
 	h.doppler = provider
 	return nil
-}
-
-func (a *Auth) coversDoppler(ids []string, scope DopplerGrant) bool {
-	for _, g := range a.grants {
-		if g.Doppler != nil && *g.Doppler == scope && contains(ids, g.Principal) {
-			return true
-		}
-	}
-	return false
 }
 
 func (h *STSHandler) exchangeDoppler(w http.ResponseWriter, r *http.Request) {
@@ -118,7 +128,7 @@ func (h *STSHandler) exchangeDoppler(w http.ResponseWriter, r *http.Request) {
 	}
 	ident.Stack = r.Header.Get(stackHeader)
 	ids = h.auth.PrincipalIDs(ctx, ident)
-	if !h.auth.coversDoppler(ids, scope) {
+	if !h.auth.covers(dopplerGrants{}, ids, scope) {
 		fail(403, "permission_denied")
 		return
 	}

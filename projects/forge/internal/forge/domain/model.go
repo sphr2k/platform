@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path"
 	"regexp"
+	"slices"
 	"strings"
 )
 
@@ -29,6 +30,13 @@ type Grant struct {
 	Permissions PermissionSet `json:"permissions" yaml:"permissions"`
 }
 
+// Exact returns the names in the selection that are no patterns. Only these can be requested.
+func (s RepositorySelection) Exact() []string {
+	return slices.DeleteFunc(slices.Clone(s.Names), isPattern)
+}
+
+func isPattern(name string) bool { return strings.ContainsAny(name, "*?") }
+
 var resourceName = regexp.MustCompile(`^[A-Za-z0-9_.-]+$`)
 
 func ValidateScope(scope Scope, allowPatterns bool) error {
@@ -47,7 +55,7 @@ func ValidateScope(scope Scope, allowPatterns bool) error {
 		seen := map[string]bool{}
 		for _, name := range scope.Repositories.Names {
 			valid := resourceName.MatchString(name)
-			if allowPatterns && strings.ContainsAny(name, "*?") {
+			if allowPatterns && isPattern(name) {
 				_, err := path.Match(name, "sample")
 				valid = err == nil && !strings.Contains(name, "/")
 			}
@@ -74,62 +82,54 @@ func ValidateRequest(r TokenRequest) error {
 	}
 	return ValidatePermissions(r.Permissions)
 }
+
+// Covers reports whether the grants together allow the request. Every repository needs its own cover: a grant
+// for one repository adds nothing to another.
 func Covers(grants []Grant, request TokenRequest) bool {
 	if err := ValidateRequest(request); err != nil {
 		return false
 	}
-	// Every repository/permission pair must be covered independently.
-	for perm, level := range request.Permissions.Repository {
-		if request.Scope.Repositories.Selection == "all" {
-			if !hasGrant(grants, request.Scope.Owner, "", true, "repository", perm, level) {
+	owner, repositories := request.Scope.Owner, request.Scope.Repositories.Names
+	if request.Scope.Repositories.Selection == "all" {
+		repositories = []string{""}
+	}
+	for _, repo := range repositories {
+		// Even with organization permissions only, the token can read the metadata of the repositories it names.
+		if !slices.ContainsFunc(grants, func(g Grant) bool { return g.Scope.contains(owner, repo) }) {
+			return false
+		}
+		for permission, level := range request.Permissions.Repository {
+			if !slices.ContainsFunc(grants, func(g Grant) bool {
+				return g.Scope.contains(owner, repo) && LevelCovers(g.Permissions.Repository[permission], level)
+			}) {
 				return false
-			}
-		} else {
-			for _, repo := range request.Scope.Repositories.Names {
-				if !hasGrant(grants, request.Scope.Owner, repo, false, "repository", perm, level) {
-					return false
-				}
 			}
 		}
 	}
-	for perm, level := range request.Permissions.Organization {
-		if !hasGrant(grants, request.Scope.Owner, "", false, "organization", perm, level) {
+	for permission, level := range request.Permissions.Organization {
+		if !slices.ContainsFunc(grants, func(g Grant) bool {
+			return strings.EqualFold(g.Scope.Owner, owner) && LevelCovers(g.Permissions.Organization[permission], level)
+		}) {
 			return false
 		}
 	}
 	return true
 }
-func hasGrant(grants []Grant, owner, repo string, all bool, category, permission, level string) bool {
-	for _, g := range grants {
-		if !strings.EqualFold(g.Scope.Owner, owner) {
-			continue
-		}
-		levels := g.Permissions.Repository
-		if category == "organization" {
-			levels = g.Permissions.Organization
-		}
-		maxLevel, ok := levels[permission]
-		if !ok || !LevelCovers(maxLevel, level) {
-			continue
-		}
-		if category == "organization" {
-			return true
-		}
-		if g.Scope.Repositories.Selection == "all" {
-			return true
-		}
-		if all {
-			continue
-		}
-		for _, pattern := range g.Scope.Repositories.Names {
-			match, _ := path.Match(strings.ToLower(pattern), strings.ToLower(repo))
-			if match {
-				return true
-			}
-		}
+
+// contains reports whether the scope includes the repository or, without a name, every repository of the owner.
+func (s Scope) contains(owner, repo string) bool {
+	if !strings.EqualFold(s.Owner, owner) {
+		return false
 	}
-	return false
+	if s.Repositories.Selection == "all" {
+		return true
+	}
+	return repo != "" && slices.ContainsFunc(s.Repositories.Names, func(pattern string) bool {
+		match, _ := path.Match(strings.ToLower(pattern), strings.ToLower(repo))
+		return match
+	})
 }
+
 func LevelCovers(max, requested string) bool {
 	if max == requested {
 		return true

@@ -8,7 +8,6 @@ import (
 	"io"
 	"net/url"
 	"os"
-	"path"
 	"regexp"
 	"slices"
 	"strings"
@@ -48,10 +47,8 @@ type PrincipalConfig struct {
 	// stack is set by expandStacks. Only a job that names this stack is the principal.
 	stack string
 }
-type OCIGrant struct {
-	Repositories []string `yaml:"repositories"`
-	Actions      []string `yaml:"actions"`
-}
+
+// GrantConfig holds exactly one grant. Each field belongs to one of the grantTypes.
 type GrantConfig struct {
 	// Oracle allows the exchange. What the token may do is decided by IAM policies in Oracle.
 	Oracle     bool             `yaml:"oracle,omitempty"`
@@ -178,23 +175,18 @@ func ParsePolicy(data []byte) (*Auth, []IssuerConfig, error) {
 		principals[p.ID] = p
 	}
 	for _, g := range cfg.Grants {
-		principal := principals[g.Principal]
-		issuer := idmap[principal.Issuer]
-		if b := principal.Actions; b != nil && b.Event == pullRequestEvent && !g.readOnly() {
-			return nil, nil, errors.New("pull_request grants must be read-only")
+		principal, ok := principals[g.Principal]
+		if !ok {
+			return nil, nil, fmt.Errorf("grant for unknown principal %q", g.Principal)
 		}
-		switch {
-		case g.Oracle:
-			err = g.validateOracle(issuer, cfg.Oracle)
-		case g.Doppler != nil:
-			err = g.validateDoppler(issuer, cfg.Doppler)
-		default:
-			err = g.validateDomain(issuer, cfg.Cloudflare)
-		}
+		t, err := g.grantType()
 		if err != nil {
 			return nil, nil, err
 		}
-		if err := g.validateLegacyGrant(); err != nil {
+		if b := principal.Actions; b != nil && b.Event == pullRequestEvent && !t.readOnly(g) {
+			return nil, nil, errors.New("pull_request grants must be read-only")
+		}
+		if err := t.validate(g, idmap[principal.Issuer], a); err != nil {
 			return nil, nil, err
 		}
 		a.grants = append(a.grants, g)
@@ -340,34 +332,6 @@ func (a *Auth) matched(ctx context.Context, ident *VerifiedIdentity) map[string]
 	}
 	return result
 }
-func (a *Auth) Allowed(ctx context.Context, ident *VerifiedIdentity, repo, action string) bool {
-	matched := a.matched(ctx, ident)
-	for _, g := range a.grants {
-		if !matched[g.Principal] || g.OCI == nil {
-			continue
-		}
-		if !contains(g.OCI.Actions, action) {
-			continue
-		}
-		for _, p := range g.OCI.Repositories {
-			ok, _ := path.Match(p, repo)
-			if ok {
-				return true
-			}
-		}
-	}
-	return false
-}
-func (a *Auth) AllowedGitHub(ctx context.Context, ident *VerifiedIdentity, req domain.TokenRequest) bool {
-	matched := a.matched(ctx, ident)
-	grants := []domain.Grant{}
-	for _, g := range a.grants {
-		if matched[g.Principal] && g.GitHub != nil {
-			grants = append(grants, *g.GitHub)
-		}
-	}
-	return domain.Covers(grants, req)
-}
 func (a *Auth) PrincipalIDs(ctx context.Context, ident *VerifiedIdentity) []string {
 	matched := a.matched(ctx, ident)
 	result := []string{}
@@ -454,11 +418,6 @@ func (a *Auth) HasSTS() bool {
 	return false
 }
 
-// HasOCI reports whether the policy grants registry access, which turns on the registry proxy.
-func (a *Auth) HasOCI() bool {
-	return slices.ContainsFunc(a.grants, func(g GrantConfig) bool { return g.OCI != nil })
-}
-
 func validateIssuers(issuers []IssuerConfig) (map[string]IssuerConfig, error) {
 	idmap := map[string]IssuerConfig{}
 	audienceUsage := map[string]string{}
@@ -497,37 +456,4 @@ func validateIssuers(issuers []IssuerConfig) (map[string]IssuerConfig, error) {
 		idmap[c.ID] = c
 	}
 	return idmap, nil
-}
-
-func (g GrantConfig) validateLegacyGrant() error {
-	if g.OCI != nil {
-		if len(g.OCI.Repositories) == 0 || len(g.OCI.Actions) == 0 {
-			return errors.New("empty OCI grant")
-		}
-		for _, p := range g.OCI.Repositories {
-			if p == "" {
-				return errors.New("empty OCI pattern")
-			}
-			if _, err := path.Match(p, "sphr2k/test"); err != nil {
-				return err
-			}
-		}
-		for _, action := range g.OCI.Actions {
-			if action != pullAction && action != pushAction {
-				return errors.New("unknown OCI action")
-			}
-		}
-	}
-	if g.GitHub != nil {
-		if err := domain.ValidateScope(g.GitHub.Scope, true); err != nil {
-			return fmt.Errorf("grant: %w", err)
-		}
-		if len(g.GitHub.Permissions.Repository)+len(g.GitHub.Permissions.Organization) == 0 {
-			return errors.New("empty GitHub grant permissions")
-		}
-		if err := domain.ValidatePermissions(g.GitHub.Permissions); err != nil {
-			return err
-		}
-	}
-	return nil
 }

@@ -172,7 +172,7 @@ func (h *STSHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 	auditedScope = req.Scope
 	auditedPermissions = req.Permissions
-	if !h.auth.AllowedGitHub(ctx, ident, req) {
+	if !h.auth.covers(githubGrants{}, principals, req) {
 		outcome = "permission_denied"
 		errorJSON(w, 403, outcome)
 		return

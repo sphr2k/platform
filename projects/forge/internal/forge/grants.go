@@ -3,10 +3,10 @@ package forge
 import (
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"time"
-
-	"github.com/sphr2k/forge/internal/forge/cloudflare"
 )
 
 const (
@@ -21,36 +21,60 @@ type heldGrant struct {
 	Request any    `json:"request,omitempty"`
 }
 
-// heldGrants lists what the principals may exchange, so that a job does not repeat its rights. All
-// Cloudflare API grants fit into one token. Registry access is no exchange and is not listed.
-func (a *Auth) heldGrants(ids []string) []heldGrant {
-	held := []heldGrant{}
-	var api []cloudflare.APIGrant
-	for _, g := range a.grants {
-		if !contains(ids, g.Principal) {
-			continue
-		}
-		switch {
-		case g.Oracle:
-			held = append(held, heldGrant{Type: oracleUsage})
-		case g.Doppler != nil:
-			held = append(held, heldGrant{dopplerUsage, g.Doppler})
-		case g.GitHub != nil:
-			held = append(held, heldGrant{"github", g.GitHub})
-		case g.Cloudflare != nil && g.Cloudflare.API != nil:
-			api = append(api, *g.Cloudflare.API)
-		case g.Cloudflare != nil:
-			for _, r2 := range g.Cloudflare.R2.Grants() {
-				held = append(held, heldGrant{r2Usage, exchangeRequest{
-					Account: a.cloudflare.Account, TTL: seconds(g.Cloudflare.R2.MaxTTL), R2: &r2}})
-			}
+// grantType owns every decision about the grants of one type. The entries it gets are its own, see in.
+type grantType interface {
+	// in reports whether the policy entry holds a grant of this type.
+	in(g GrantConfig) bool
+	// validate checks a grant whose principal has this issuer. a holds the provider sections of the policy.
+	validate(g GrantConfig, issuer IssuerConfig, a *Auth) error
+	// readOnly reports whether a grant can only read, as a pull request may.
+	readOnly(g GrantConfig) bool
+	// covers reports whether the grants together allow the request of this type's exchange.
+	covers(a *Auth, held []GrantConfig, request any) bool
+	// list returns the grants as requests that the exchange accepts.
+	list(a *Auth, held []GrantConfig) []heldGrant
+}
+
+// grantTypes is also the order of the listing.
+var grantTypes = []grantType{ociGrants{}, githubGrants{}, r2Grants{}, dopplerGrants{}, oracleGrants{}, apiGrants{}}
+
+var errGrantUsage = errors.New("grant and principal issuer usage mismatch")
+
+func (g GrantConfig) grantType() (grantType, error) {
+	var found []grantType
+	for _, t := range grantTypes {
+		if t.in(g) {
+			found = append(found, t)
 		}
 	}
-	if len(api) > 0 {
-		held = append(held, heldGrant{apiUsage, exchangeRequest{
-			Account: a.cloudflare.Account, TTL: seconds(a.cloudflare.MaxTTL), API: api}})
+	if len(found) != 1 {
+		return nil, fmt.Errorf("a grant of principal %q must hold exactly one resource", g.Principal)
+	}
+	return found[0], nil
+}
+
+// held returns the grants of one type that these principals hold.
+func (a *Auth) held(t grantType, principals []string) []GrantConfig {
+	var held []GrantConfig
+	for _, g := range a.grants {
+		if t.in(g) && contains(principals, g.Principal) {
+			held = append(held, g)
+		}
 	}
 	return held
+}
+
+func (a *Auth) covers(t grantType, principals []string, request any) bool {
+	return t.covers(a, a.held(t, principals), request)
+}
+
+// heldGrants lists what the principals may exchange, so that a job does not repeat its rights.
+func (a *Auth) heldGrants(principals []string) []heldGrant {
+	listed := []heldGrant{}
+	for _, t := range grantTypes {
+		listed = append(listed, t.list(a, a.held(t, principals))...)
+	}
+	return listed
 }
 
 // seconds leaves out a lifetime that the policy does not set. The default then applies.

@@ -47,6 +47,27 @@ func TestOrganizationPermissionIndependent(t *testing.T) {
 		t.Fatal("independent org grant should authorize")
 	}
 }
+
+// The token can read the metadata of every repository it names, so these must be granted as well.
+func TestOrganizationRequestNamesGrantedRepositories(t *testing.T) {
+	members := PermissionSet{Organization: map[string]string{"members": "read"}}
+	grants := []Grant{{Scope: scope("selected", "homelab", "app-*"), Permissions: members}}
+	for _, tc := range []struct {
+		scope Scope
+		want  bool
+	}{
+		{scope("selected", "homelab", "app-web"), true},
+		{scope("selected", "homelab", "other"), false},
+		{scope("all"), false},
+	} {
+		if got := Covers(grants, request(tc.scope, members)); got != tc.want {
+			t.Errorf("Covers(%+v) = %t, want %t", tc.scope.Repositories, got, tc.want)
+		}
+	}
+	if Covers([]Grant{{Scope: scope("selected", "*"), Permissions: members}}, request(scope("all"), members)) {
+		t.Error("a name pattern covers all repositories")
+	}
+}
 func TestInvalidRequestsDeny(t *testing.T) {
 	cases := []TokenRequest{
 		request(scope("selected"), perms(map[string]string{"contents": "read"})),
