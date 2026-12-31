@@ -12,6 +12,7 @@ import (
 	"math/big"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,7 +23,10 @@ import (
 
 const (
 	smokeRepository = "/v2/sphr2k/test"
-	smokeManifest   = "application/vnd.oci.image.manifest.v1+json"
+	// smokeMountSource holds every blob, so that the test can mount one from there.
+	smokeMountSource = "sphr2k/base"
+	smokeState       = "a/b="
+	smokeManifest    = "application/vnd.oci.image.manifest.v1+json"
 )
 
 func ociDigest(data []byte) string { return fmt.Sprintf("sha256:%x", sha256.Sum256(data)) }
@@ -65,8 +69,9 @@ func newSmokeRegistry(t *testing.T) *smokeRegistry {
 		w.Header().Set("Docker-Distribution-Api-Version", "registry/2.0")
 	})
 	mux.HandleFunc("POST "+smokeRepository+"/blobs/uploads/{$}", registry.startUpload)
-	mux.HandleFunc("PATCH "+smokeRepository+"/blobs/uploads/{session}", registry.appendUpload)
-	mux.HandleFunc("PUT "+smokeRepository+"/blobs/uploads/{session}", registry.finishUpload)
+	mux.HandleFunc("GET "+smokeRepository+"/blobs/upload/{session}", registry.uploadStatus)
+	mux.HandleFunc("PATCH "+smokeRepository+"/blobs/upload/{session}", registry.appendUpload)
+	mux.HandleFunc("PUT "+smokeRepository+"/blobs/upload/{session}", registry.finishUpload)
 	mux.HandleFunc("GET "+smokeRepository+"/blobs/{digest}", registry.blob)
 	mux.HandleFunc("PUT "+smokeRepository+"/manifests/{reference}", registry.putManifest)
 	mux.HandleFunc("GET "+smokeRepository+"/manifests/{reference}", registry.manifest)
@@ -98,36 +103,61 @@ func newSmokeRegistry(t *testing.T) *smokeRegistry {
 	return registry
 }
 
-// session answers with an absolute Location, which Forge has to rewrite.
-func (s *smokeRegistry) session(w http.ResponseWriter, id string) {
-	w.Header().Set("Location", s.URL+smokeRepository+"/blobs/uploads/"+id)
+// session answers with an absolute Location, which Forge has to rewrite. Like GHCR it says blobs/upload, and it
+// adds a state that the client has to return.
+func (s *smokeRegistry) session(w http.ResponseWriter, id string, status int) {
+	w.Header().Set("Location", s.URL+smokeRepository+"/blobs/upload/"+id+"?state="+url.QueryEscape(smokeState))
 	w.Header().Set("Docker-Upload-UUID", id)
-	w.WriteHeader(http.StatusAccepted)
+	w.Header().Set("Range", fmt.Sprintf("0-%d", max(0, len(s.uploads[id])-1)))
+	w.WriteHeader(status)
 }
 
-func (s *smokeRegistry) startUpload(w http.ResponseWriter, _ *http.Request) {
+// upload returns the content that the session of the request has received so far.
+func (s *smokeRegistry) upload(w http.ResponseWriter, r *http.Request) (string, []byte, bool) {
+	id := r.PathValue("session")
+	content, exists := s.uploads[id]
+	if !exists || r.URL.Query().Get("state") != smokeState {
+		http.Error(w, "unknown session", http.StatusNotFound)
+		return "", nil, false
+	}
+	return id, content, true
+}
+
+func (s *smokeRegistry) uploadStatus(w http.ResponseWriter, r *http.Request) {
+	if id, _, ok := s.upload(w, r); ok {
+		s.session(w, id, http.StatusNoContent)
+	}
+}
+
+func (s *smokeRegistry) startUpload(w http.ResponseWriter, r *http.Request) {
+	if mount := r.URL.Query().Get("mount"); mount != "" && r.URL.Query().Get("from") == smokeMountSource && s.blobs[mount] != nil {
+		w.Header().Set("Location", s.URL+smokeRepository+"/blobs/"+mount)
+		w.WriteHeader(http.StatusCreated)
+		return
+	}
 	id := fmt.Sprintf("session-%d", len(s.uploads)+1)
 	s.uploads[id] = []byte{}
-	s.session(w, id)
+	s.session(w, id, http.StatusAccepted)
 }
 
 func (s *smokeRegistry) appendUpload(w http.ResponseWriter, r *http.Request) {
-	id := r.PathValue("session")
-	content, exists := s.uploads[id]
+	id, content, ok := s.upload(w, r)
+	if !ok {
+		return
+	}
 	body, err := io.ReadAll(r.Body)
-	if !exists || err != nil {
-		http.Error(w, "unknown session", http.StatusNotFound)
+	if err != nil {
+		http.Error(w, err.Error(), http.StatusBadRequest)
 		return
 	}
 	s.uploads[id] = append(content, body...)
-	s.session(w, id)
+	s.session(w, id, http.StatusAccepted)
 }
 
 func (s *smokeRegistry) finishUpload(w http.ResponseWriter, r *http.Request) {
-	id, target := r.PathValue("session"), r.URL.Query().Get("digest")
-	content, exists := s.uploads[id]
-	if !exists {
-		http.Error(w, "unknown session", http.StatusNotFound)
+	target := r.URL.Query().Get("digest")
+	id, content, ok := s.upload(w, r)
+	if !ok {
 		return
 	}
 	delete(s.uploads, id)
@@ -284,11 +314,22 @@ grants:
 	digest := ociDigest(blob)
 	t.Run("push and pull a blob", func(t *testing.T) {
 		header, _ := request(t, http.MethodPost, smokeRepository+"/blobs/uploads/", writer, nil, http.StatusAccepted)
-		header, _ = request(t, http.MethodPatch, location(t, header), writer, blob, http.StatusAccepted)
-		header, _ = request(t, http.MethodPut, location(t, header)+"?digest="+digest, writer, nil, http.StatusCreated)
+		header, _ = request(t, http.MethodPatch, location(t, header), writer, blob[:1000], http.StatusAccepted)
+		// The client lost the connection and asks where to go on.
+		header, _ = request(t, http.MethodGet, location(t, header), writer, nil, http.StatusNoContent)
+		if header.Get("Range") != "0-999" {
+			t.Fatalf("Range %q", header.Get("Range"))
+		}
+		header, _ = request(t, http.MethodPatch, location(t, header), writer, blob[1000:], http.StatusAccepted)
+		header, _ = request(t, http.MethodPut, location(t, header)+"&digest="+digest, writer, nil, http.StatusCreated)
 		if _, data := request(t, http.MethodGet, location(t, header), writer, nil, http.StatusOK); !bytes.Equal(data, blob) {
 			t.Fatal("the blob changed")
 		}
+	})
+	t.Run("mount a blob", func(t *testing.T) {
+		uploads := smokeRepository + "/blobs/uploads/?mount=" + digest + "&from="
+		request(t, http.MethodPost, uploads+smokeMountSource, writer, nil, http.StatusCreated)
+		request(t, http.MethodPost, uploads+"another/repo", writer, nil, http.StatusForbidden)
 	})
 	t.Run("push and pull a manifest", func(t *testing.T) {
 		manifest := fmt.Appendf(nil, `{"schemaVersion":2,"mediaType":%q,"config":{"mediaType":"application/vnd.oci.image.config.v1+json","size":0,"digest":%q},"layers":[]}`, smokeManifest, digest)
