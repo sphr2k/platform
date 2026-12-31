@@ -9,6 +9,8 @@ issuers:
     issuer: https://example.invalid/sts
     audiences: [sts-audience]
     usages: [sts]
+    # Its identities are people. An issuer without this field counts as a workload.
+    people: true
 principals:
   - id: ci-read
     issuer: example-oci

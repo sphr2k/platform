@@ -42,22 +42,23 @@ func (a *Auth) heldGrants(ids []string) []heldGrant {
 		case g.Cloudflare != nil:
 			for _, r2 := range g.Cloudflare.R2.Grants() {
 				held = append(held, heldGrant{r2Usage, exchangeRequest{
-					Account: a.cloudflare.Account, TTL: seconds(g.Cloudflare.R2StateMaxTTL), R2: &r2}})
+					Account: a.cloudflare.Account, TTL: seconds(g.Cloudflare.R2.MaxTTL), R2: &r2}})
 			}
 		}
 	}
 	if len(api) > 0 {
 		held = append(held, heldGrant{apiUsage, exchangeRequest{
-			Account: a.cloudflare.Account, TTL: seconds(&a.cloudflare.MaxTTL), API: api}})
+			Account: a.cloudflare.Account, TTL: seconds(a.cloudflare.MaxTTL), API: api}})
 	}
 	return held
 }
 
-func seconds(d *time.Duration) *int64 {
-	if d == nil {
+// seconds leaves out a lifetime that the policy does not set. The default then applies.
+func seconds(d time.Duration) *int64 {
+	if d == 0 {
 		return nil
 	}
-	n := int64(*d / time.Second)
+	n := int64(d / time.Second)
 	return &n
 }
 

@@ -77,7 +77,7 @@ func TestR2InvalidScopes(t *testing.T) {
 	for _, actions := range [][]string{nil, {}, {"*"}, {"Get*"}, {"object-read-only"}, {"getobject"}, {r2TestGet, r2TestGet}, {r2TestGet, "DeleteBucket"}} {
 		reject(R2Grant{valid.Bucket, valid.Prefix, actions})
 	}
-	for _, ttl := range []time.Duration{-time.Second, 0, time.Millisecond, time.Second + 1} {
+	for _, ttl := range []time.Duration{-time.Second, 0, time.Millisecond, time.Second + 1, R2Limit + time.Second} {
 		if got, err := r.Issue(valid, ttl); got != nil || err == nil {
 			t.Error("issued invalid lifetime")
 		}
@@ -157,8 +157,5 @@ func TestR2BucketWideSession(t *testing.T) {
 	}
 	if CoversR2([]R2Grant{{r2TestBucket, r2JobsPrefix, []string{r2TestGet}}}, R2Grant{r2TestBucket, "", []string{r2TestGet}}) {
 		t.Fatal("prefix grant covered a bucket-wide request")
-	}
-	if (R2Grant{r2TestBucket, "", []string{r2TestGet}}).ValidateState() == nil {
-		t.Fatal("state grant without prefix accepted")
 	}
 }

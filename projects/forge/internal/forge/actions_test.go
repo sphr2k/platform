@@ -3,7 +3,6 @@ package forge
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"errors"
@@ -15,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sphr2k/forge/internal/forge/cloudflare"
 )
 
@@ -40,6 +38,7 @@ func TestActionsPolicy(t *testing.T) {
 		{"production/", "*/"}, {"maxTTL: 1h", "maxTTL: 1m"}, {"perMinute: 20", "perMinute: -1"},
 		{"issuer: actions", "issuer: unknown"}, {"issuer: actions", "issuer: actions\n    other: true"},
 		{"usages: [github-actions]", "usages: [github-actions]\n    jwksUri: https://example.org"},
+		{"usages: [github-actions]", "usages: [github-actions]\n    people: true"},
 	} {
 		if _, _, err := ParsePolicy([]byte(strings.Replace(example, pair[0], pair[1], 1))); err == nil {
 			t.Errorf("accepted %q", pair)
@@ -117,11 +116,7 @@ func TestActionsExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
-	for _, aud := range issuers[0].Audiences {
-		c := issuers[0].forAudience(aud)
-		a.issuers = append(a.issuers, verifiedIssuer{config: c, verifier: oidc.NewVerifier(c.Issuer, keys, &oidc.Config{ClientID: aud})})
-	}
+	a.issuers = testIssuers(key, issuers...)
 	var logs bytes.Buffer
 	h := NewSTSHandler(a, &fakeIssuer{}, 2, slog.New(slog.NewJSONHandler(&logs, nil)))
 	t.Setenv("CLOUDFLARE_API_TOKEN", "")

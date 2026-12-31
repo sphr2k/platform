@@ -1,6 +1,7 @@
 package forge
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
@@ -23,7 +24,7 @@ const (
 	// They send a GET with the bare identity token, keep only the path of the URL and refresh before expiry.
 	// https://docs.aws.amazon.com/sdkref/latest/guide/feature-container-credentials.html
 	r2ContainerPrefix = r2Path + "/"
-	// r2ContainerTTL lets running workloads survive a Forge outage. r2MaxTTL can lower it.
+	// r2ContainerTTL lets running workloads survive a Forge outage. The grants or r2MaxTTL can lower it.
 	r2ContainerTTL = 12 * time.Hour
 )
 
@@ -34,22 +35,28 @@ type containerCredentials struct {
 	Expiration      time.Time `json:"Expiration"`
 }
 
-// containerRequest reads the only two parameters an SDK can send. Policy decides the actions.
-func containerRequest(r *http.Request, cfg *CloudflareConfig) (exchangeRequest, time.Duration) {
+// containerRequest reads the only two parameters an SDK can send. Policy decides the actions and the lifetime.
+func containerRequest(r *http.Request, cfg *CloudflareConfig) exchangeRequest {
 	bucket, prefix, _ := strings.Cut(strings.TrimPrefix(r.URL.Path, r2ContainerPrefix), "/")
-	return exchangeRequest{Account: cfg.Account, R2: &cloudflare.R2Grant{Bucket: bucket, Prefix: prefix}},
-		min(r2ContainerTTL, cfg.R2MaxTTL)
+	return exchangeRequest{Account: cfg.Account, R2: &cloudflare.R2Grant{Bucket: bucket, Prefix: prefix}}
 }
 
-// r2Actions returns every action the principals may use on the requested path.
-func (a *Auth) r2Actions(ids []string, requested cloudflare.R2Grant) []string {
+// containerScope returns every action the principals may use on the requested path, and the longest session
+// that all grants behind these actions allow.
+func (a *Auth) containerScope(ids []string, requested cloudflare.R2Grant) ([]string, time.Duration) {
 	var grants []cloudflare.R2Grant
+	ttl := r2ContainerTTL
 	for _, g := range a.grants {
-		if g.Cloudflare != nil && g.Cloudflare.R2 != nil && contains(ids, g.Principal) {
-			grants = append(grants, g.Cloudflare.R2.Grants()...)
+		if g.Cloudflare == nil || g.Cloudflare.R2 == nil || !contains(ids, g.Principal) {
+			continue
+		}
+		held := g.Cloudflare.R2.Grants()
+		if len(cloudflare.CoveredR2Actions(held, requested.Bucket, requested.Prefix)) > 0 {
+			grants = append(grants, held...)
+			ttl = min(ttl, a.cloudflare.r2Lifetime(g.Cloudflare.R2))
 		}
 	}
-	return cloudflare.CoveredR2Actions(grants, requested.Bucket, requested.Prefix)
+	return cloudflare.CoveredR2Actions(grants, requested.Bucket, requested.Prefix), ttl
 }
 
 type CloudflareConfig struct {
@@ -58,7 +65,7 @@ type CloudflareConfig struct {
 	DefaultTTL  time.Duration          `yaml:"defaultTTL"`
 	MaxTTL      time.Duration          `yaml:"maxTTL"`
 	// R2DefaultTTL is the lifetime of an R2 session without ttl_seconds (default five minutes).
-	// R2MaxTTL is the longest ordinary R2 session (default 24 hours, at most Cloudflare's seven days).
+	// R2MaxTTL is the longest R2 session (default 24 hours, at most Cloudflare's seven days). A grant can lower it.
 	R2DefaultTTL    time.Duration `yaml:"r2DefaultTTL"`
 	R2MaxTTL        time.Duration `yaml:"r2MaxTTL"`
 	CleanupInterval time.Duration `yaml:"cleanupInterval"`
@@ -106,21 +113,14 @@ func (c *CloudflareConfig) validate() error {
 	return nil
 }
 
-// r2StateThreshold is the lifetime above which an R2 request needs a state grant opt-in.
-func (c *CloudflareConfig) r2StateThreshold() time.Duration {
-	return max(c.R2MaxTTL, cloudflare.R2DefaultTTL)
+// r2Lifetime is the longest session of a grant.
+func (c *CloudflareConfig) r2Lifetime(p *cloudflare.R2Policy) time.Duration {
+	return cmp.Or(p.MaxTTL, c.R2MaxTTL)
 }
 
 type CloudflareGrant struct {
-	API           *cloudflare.APIGrant `yaml:"api,omitempty"`
-	R2            *cloudflare.R2Policy `yaml:"r2,omitempty"`
-	R2StateMaxTTL *time.Duration       `yaml:"r2StateMaxTTL,omitempty"`
-}
-
-func (g CloudflareGrant) validR2State() bool {
-	return g.R2 != nil && g.R2StateMaxTTL != nil &&
-		*g.R2StateMaxTTL > cloudflare.R2DefaultTTL && *g.R2StateMaxTTL <= cloudflare.R2StateMaxTTL &&
-		*g.R2StateMaxTTL%time.Second == 0 && g.R2.ValidateState() == nil
+	API *cloudflare.APIGrant `yaml:"api,omitempty"`
+	R2  *cloudflare.R2Policy `yaml:"r2,omitempty"`
 }
 
 func (g GrantConfig) validateDomain(issuer IssuerConfig, cfg *CloudflareConfig) error {
@@ -131,15 +131,15 @@ func (g GrantConfig) validateDomain(issuer IssuerConfig, cfg *CloudflareConfig) 
 		if cfg == nil || (cf.API == nil) == (cf.R2 == nil) {
 			return errors.New("expected configured Cloudflare account and one credential type")
 		}
-		if cf.R2StateMaxTTL != nil && !cf.validR2State() {
-			return errors.New("expected a state-only R2 grant with a lifetime above five minutes and at most one hour")
-		}
 		if cf.API != nil && issuer.allows(apiUsage) {
 			return cfg.APIBoundary.Check(*cf.API)
 		}
 		if cf.R2 != nil && issuer.allows(r2Usage) {
-			if (cf.R2.AnyBucket() || cf.R2.AnyKey()) && (issuer.actions() || issuer.JWKSURI != "") {
-				return errors.New("an R2 wildcard or bucket-wide grant requires an identity issuer for people with OIDC discovery")
+			if (cf.R2.AnyBucket() || cf.R2.AnyKey()) && !issuer.People {
+				return errors.New("an R2 wildcard or bucket-wide grant requires an issuer with people: true")
+			}
+			if cf.R2.MaxTTL < 0 || cf.R2.MaxTTL > cfg.R2MaxTTL || cf.R2.MaxTTL%time.Second != 0 {
+				return errors.New("the maxTTL of an R2 grant must be whole seconds and at most r2MaxTTL")
 			}
 			return cf.R2.Validate()
 		}
@@ -224,8 +224,7 @@ func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *Cl
 	}
 	ttl, maxTTL := cfg.DefaultTTL, cfg.MaxTTL
 	if usage == r2Usage {
-		ttl = cfg.R2DefaultTTL
-		maxTTL = max(cfg.R2MaxTTL, cloudflare.R2StateMaxTTL)
+		ttl, maxTTL = cfg.R2DefaultTTL, cfg.R2MaxTTL
 	}
 	if q.TTL != nil {
 		if *q.TTL <= 0 || *q.TTL > int64(maxTTL/time.Second) {
@@ -247,6 +246,7 @@ func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *Cl
 	return ttl, true
 }
 
+// coversCloudflare counts only R2 grants that allow the requested lifetime.
 func (a *Auth) coversCloudflare(ids []string, q exchangeRequest, ttl time.Duration) bool {
 	var api []cloudflare.APIGrant
 	var r2 []cloudflare.R2Grant
@@ -257,19 +257,12 @@ func (a *Auth) coversCloudflare(ids []string, q exchangeRequest, ttl time.Durati
 		if g.Cloudflare.API != nil {
 			api = append(api, *g.Cloudflare.API)
 		}
-		if cf := g.Cloudflare; cf.R2 != nil {
-			if q.R2 != nil && ttl > a.cloudflare.r2StateThreshold() {
-				if cf.validR2State() && ttl <= *cf.R2StateMaxTTL && cf.R2.Prefix == q.R2.Prefix &&
-					cloudflare.CoversR2(cf.R2.Grants(), *q.R2) {
-					return true
-				}
-			} else {
-				r2 = append(r2, cf.R2.Grants()...)
-			}
+		if cf := g.Cloudflare; cf.R2 != nil && ttl <= a.cloudflare.r2Lifetime(cf.R2) {
+			r2 = append(r2, cf.R2.Grants()...)
 		}
 	}
 	if q.R2 != nil {
-		return ttl <= a.cloudflare.R2MaxTTL && cloudflare.CoversR2(r2, *q.R2)
+		return cloudflare.CoversR2(r2, *q.R2)
 	}
 	return cloudflare.CoversAPI(api, q.API)
 }
@@ -323,7 +316,7 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 	var ttl time.Duration
 	valid := true
 	if container {
-		q, ttl = containerRequest(r, h.auth.cloudflare)
+		q = containerRequest(r, h.auth.cloudflare)
 	} else {
 		ttl, valid = q.decode(w, r, h.auth.cloudflare, usage)
 	}
@@ -341,7 +334,7 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 	ctx, expire := context.WithDeadline(ctx, ident.Expires)
 	defer expire()
 	if container {
-		q.R2.Actions = h.auth.r2Actions(ids, *q.R2)
+		q.R2.Actions, ttl = h.auth.containerScope(ids, *q.R2)
 	}
 	if !h.auth.coversCloudflare(ids, q, ttl) {
 		fail(403, "permission_denied")
@@ -368,8 +361,6 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 	var issued any
 	if usage == apiUsage {
 		issued, err = b.api.Issue(ctx, q.API, ttl)
-	} else if ttl > h.auth.cloudflare.r2StateThreshold() {
-		issued, err = b.r2.IssueState(*q.R2, ttl)
 	} else {
 		issued, err = b.r2.Issue(*q.R2, ttl)
 	}

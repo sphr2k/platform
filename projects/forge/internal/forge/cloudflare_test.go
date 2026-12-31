@@ -2,7 +2,6 @@ package forge
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -14,41 +13,36 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sphr2k/forge/internal/forge/cloudflare"
 )
 
-const statePolicyGrant = `r2:
+const lifetimePolicyGrant = `r2:
         buckets: [example-state]
         prefix: production/network/
         actions: [HeadObject, GetObject, PutObject, DeleteObject]
-      r2StateMaxTTL: 45m`
+        maxTTL: 2h`
 
-func statePolicy(t *testing.T, grant string) string {
+func lifetimePolicy(t *testing.T, grant string) string {
 	t.Helper()
 	return strings.Replace(actionsExample(t), "r2: {buckets: [example-state], prefix: production/, actions: [GetObject]}", grant, 1)
 }
 
-func TestCloudflareStatePolicy(t *testing.T) {
+func TestCloudflareR2LifetimePolicy(t *testing.T) {
 	for name, invalid := range map[string]string{
-		"above ceiling": strings.Replace(statePolicyGrant, "45m", "1h1s", 1),
-		"below floor":   strings.Replace(statePolicyGrant, "45m", "5m", 1),
-		"zero":          strings.Replace(statePolicyGrant, "45m", "0s", 1),
-		"fraction":      strings.Replace(statePolicyGrant, "45m", "45m500ms", 1),
-		"listing":       strings.Replace(statePolicyGrant, "HeadObject", "ListObjectsV2", 1),
-		"management":    strings.Replace(statePolicyGrant, "HeadObject", "DeleteBucket", 1),
-		"api grant":     "api: {permissions: [Account Settings Read]}\n      r2StateMaxTTL: 45m",
+		"above r2MaxTTL": strings.Replace(lifetimePolicyGrant, "2h", "24h1s", 1),
+		"negative":       strings.Replace(lifetimePolicyGrant, "2h", "-1s", 1),
+		"fraction":       strings.Replace(lifetimePolicyGrant, "2h", "45m500ms", 1),
 	} {
 		t.Run(name, func(t *testing.T) {
-			if _, _, err := ParsePolicy([]byte(statePolicy(t, invalid))); err == nil {
-				t.Fatal("invalid state policy was accepted")
+			if _, _, err := ParsePolicy([]byte(lifetimePolicy(t, invalid))); err == nil {
+				t.Fatal("invalid lifetime was accepted")
 			}
 		})
 	}
 }
 
-func TestCloudflareR2StateExchange(t *testing.T) {
-	a, issuers, err := ParsePolicy([]byte(statePolicy(t, statePolicyGrant)))
+func TestCloudflareR2LifetimeExchange(t *testing.T) {
+	a, issuers, err := ParsePolicy([]byte(lifetimePolicy(t, lifetimePolicyGrant)))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -56,13 +50,9 @@ func TestCloudflareR2StateExchange(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
-	issuer := issuers[0].forAudience("forge-cloudflare-r2")
-	a.issuers = []verifiedIssuer{{config: issuer, verifier: oidc.NewVerifier(issuer.Issuer, keys, &oidc.Config{ClientID: "forge-cloudflare-r2"})}}
+	a.issuers = testIssuers(key, issuers...)
 	// Use a higher test request budget to exercise the scope checks independently.
 	a.cloudflare.PerMinute = 100
-	// The state grant tests need an ordinary ceiling below the state lifetime.
-	a.cloudflare.R2MaxTTL = cloudflare.R2DefaultTTL
 	var logs bytes.Buffer
 	handler := NewSTSHandler(a, nil, 1, slog.New(slog.NewJSONHandler(&logs, nil)))
 	r2, err := cloudflare.NewR2(a.cloudflare.Account, "test-key", "parent-secret")
@@ -85,20 +75,20 @@ func TestCloudflareR2StateExchange(t *testing.T) {
 		{"default", a.cloudflare.Account, bucket, prefix, actions, "", 200, 300},
 		{"explicit short", a.cloudflare.Account, bucket, prefix, actions, "300", 200, 300},
 		{"narrow short prefix", a.cloudflare.Account, bucket, prefix + "sub/", actions, "300", 200, 300},
-		{"extended", a.cloudflare.Account, bucket, prefix, actions, "2700", 200, 2700},
-		{"above grant", a.cloudflare.Account, bucket, prefix, actions, "2701", 403, 0},
-		{"above ceiling", a.cloudflare.Account, bucket, prefix, actions, "3601", 400, 0},
-		{"other account", strings.Repeat("b", 32), bucket, prefix, actions, "2700", 400, 0},
-		{"other bucket", a.cloudflare.Account, "other-state", prefix, actions, "2700", 403, 0},
-		{"sibling", a.cloudflare.Account, bucket, "production/network-other/", actions, "2700", 403, 0},
-		{"subdirectory", a.cloudflare.Account, bucket, prefix + "sub/", actions, "2700", 403, 0},
-		{"broader", a.cloudflare.Account, bucket, "production/", actions, "2700", 403, 0},
-		{"whole bucket beyond grant", a.cloudflare.Account, bucket, "", actions, "2700", 403, 0},
-		{"encoded", a.cloudflare.Account, bucket, prefix + "%2F/", actions, "2700", 400, 0},
-		{"navigation", a.cloudflare.Account, bucket, prefix + "../", actions, "2700", 400, 0},
-		{"no boundary", a.cloudflare.Account, bucket, strings.TrimSuffix(prefix, "/"), actions, "2700", 400, 0},
-		{"listing", a.cloudflare.Account, bucket, prefix, `["ListObjectsV2"]`, "2700", 403, 0},
-		{"admin", a.cloudflare.Account, bucket, prefix, `["DeleteBucket"]`, "2700", 400, 0},
+		{"whole lifetime", a.cloudflare.Account, bucket, prefix, actions, "7200", 200, 7200},
+		{"whole lifetime, narrow prefix", a.cloudflare.Account, bucket, prefix + "sub/", actions, "7200", 200, 7200},
+		{"above grant", a.cloudflare.Account, bucket, prefix, actions, "7201", 403, 0},
+		{"above r2MaxTTL", a.cloudflare.Account, bucket, prefix, actions, "86401", 400, 0},
+		{"other account", strings.Repeat("b", 32), bucket, prefix, actions, "7200", 400, 0},
+		{"other bucket", a.cloudflare.Account, "other-state", prefix, actions, "7200", 403, 0},
+		{"sibling", a.cloudflare.Account, bucket, "production/network-other/", actions, "7200", 403, 0},
+		{"broader", a.cloudflare.Account, bucket, "production/", actions, "7200", 403, 0},
+		{"whole bucket beyond grant", a.cloudflare.Account, bucket, "", actions, "7200", 403, 0},
+		{"encoded", a.cloudflare.Account, bucket, prefix + "%2F/", actions, "7200", 400, 0},
+		{"navigation", a.cloudflare.Account, bucket, prefix + "../", actions, "7200", 400, 0},
+		{"no boundary", a.cloudflare.Account, bucket, strings.TrimSuffix(prefix, "/"), actions, "7200", 400, 0},
+		{"listing", a.cloudflare.Account, bucket, prefix, `["ListObjectsV2"]`, "7200", 403, 0},
+		{"admin", a.cloudflare.Account, bucket, prefix, `["DeleteBucket"]`, "7200", 400, 0},
 		{"zero", a.cloudflare.Account, bucket, prefix, actions, "0", 400, 0},
 	}
 	send := func(t *testing.T, body string, want int, seconds int64) {
@@ -141,53 +131,37 @@ func TestCloudflareR2StateExchange(t *testing.T) {
 			send(t, body+"}", tc.code, tc.seconds)
 		})
 	}
-	const longBody = `{"account":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","r2":{"bucket":"example-state","prefix":"production/network/","actions":["GetObject"]},"ttl_seconds":3600}`
-	for i := range a.grants {
-		if cf := a.grants[i].Cloudflare; cf != nil && cf.R2 != nil {
-			hour := time.Hour
-			cf.R2StateMaxTTL = &hour
-		}
-	}
-	send(t, longBody, http.StatusOK, 3600)
-	// A second grant cannot lend actions to the grant carrying a longer lifetime.
-	for i := range a.grants {
-		if cf := a.grants[i].Cloudflare; cf != nil && cf.R2 != nil {
-			ordinary := *a.grants[i].Cloudflare.R2
-			ordinary.Actions = []string{"PutObject"}
-			cf.R2.Actions = []string{"GetObject"}
-			a.grants = append(a.grants, GrantConfig{
-				Principal:  a.grants[i].Principal,
-				Cloudflare: &CloudflareGrant{R2: &ordinary},
-			})
+	const longBody = `{"account":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa","r2":{"bucket":"example-state","prefix":"production/network/","actions":["GetObject"]},"ttl_seconds":7200}`
+	// A second grant cannot lend its actions beyond its own lifetime.
+	var held *cloudflare.R2Policy
+	for _, g := range a.grants {
+		if g.Cloudflare != nil && g.Cloudflare.R2 != nil {
+			held = g.Cloudflare.R2
+			short := *held
+			short.Actions, short.MaxTTL = []string{"PutObject"}, 5*time.Minute
+			held.Actions = []string{"GetObject"}
+			a.grants = append(a.grants, GrantConfig{Principal: g.Principal, Cloudflare: &CloudflareGrant{R2: &short}})
 			break
 		}
 	}
 	combined := strings.Replace(longBody, `"GetObject"`, `"GetObject","PutObject"`, 1)
+	send(t, longBody, http.StatusOK, 7200)
 	send(t, combined, http.StatusForbidden, 0)
-	send(t, strings.Replace(combined, "3600", "300", 1), http.StatusOK, 300)
-	// Lack of an opt-in cannot be inferred from a longer legacy maxTTL.
-	for i := range a.grants {
-		if a.grants[i].Cloudflare != nil {
-			a.grants[i].Cloudflare.R2StateMaxTTL = nil
-		}
-	}
-	send(t, longBody, http.StatusForbidden, 0)
-	// A runtime ceiling above the requested lifetime covers ordinary grants without an opt-in.
-	a.cloudflare.R2MaxTTL = 2 * time.Hour
-	send(t, longBody, http.StatusOK, 3600)
-	a.cloudflare.R2MaxTTL = cloudflare.R2DefaultTTL
-	send(t, longBody, http.StatusForbidden, 0)
+	send(t, strings.Replace(combined, "7200", "300", 1), http.StatusOK, 300)
+	// Without its own lifetime, a grant lasts up to r2MaxTTL.
+	held.MaxTTL = 0
+	send(t, strings.Replace(longBody, "7200", "86400", 1), http.StatusOK, 86400)
 	if strings.Contains(logs.String(), raw) || strings.Contains(logs.String(), "parent-secret") ||
-		strings.Contains(logs.String(), "other-state") || !strings.Contains(logs.String(), `"ttl_seconds":2700`) {
+		strings.Contains(logs.String(), "other-state") || !strings.Contains(logs.String(), `"ttl_seconds":7200`) {
 		t.Fatal("audit scope, lifetime or redaction mismatch")
 	}
 }
 
-// An R2 wildcard names every bucket of the account for one exact directory and actions. Only an identity
-// issuer for people may hold it, and it may not share a grant with named buckets.
+// An R2 wildcard names every bucket of the account for one exact directory and actions. Only an
+// issuer with people: true may hold it, and it may not share a grant with named buckets.
 func TestCloudflareR2Wildcard(t *testing.T) {
 	cfg := &CloudflareConfig{Account: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
-	people := IssuerConfig{ID: "people", Issuer: "https://people.test", Audiences: []string{"r2-only"}, Usages: []string{"cloudflare-r2"}}
+	people := IssuerConfig{ID: "people", Issuer: "https://people.test", Audiences: []string{"r2-only"}, Usages: []string{"cloudflare-r2"}, People: true}
 	actions := IssuerConfig{ID: "actions", Issuer: actionsIssuer, Audiences: []string{"forge-cloudflare-r2"}, Usages: []string{actionsUsage}}
 	grant := func(buckets ...string) GrantConfig {
 		return GrantConfig{Principal: "owner", Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{Buckets: buckets, Prefix: "data/", Actions: []string{"GetObject"}}}}
@@ -201,10 +175,10 @@ func TestCloudflareR2Wildcard(t *testing.T) {
 	if err := grant("*", "a-bucket").validateDomain(people, cfg); err == nil {
 		t.Fatal("wildcard shared a grant with a named bucket")
 	}
-	static := people
-	static.JWKSURI = "https://people.test/keys"
-	if err := grant("*").validateDomain(static, cfg); err == nil {
-		t.Fatal("issuer with a static JWKS accepted an R2 wildcard")
+	workload := people
+	workload.People = false
+	if err := grant("*").validateDomain(workload, cfg); err == nil {
+		t.Fatal("issuer without people: true accepted an R2 wildcard")
 	}
 	whole := GrantConfig{Principal: "owner", Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{Buckets: []string{"*"}, Actions: []string{"GetObject", "DeleteObject"}}}}
 	if err := whole.validateDomain(people, cfg); err != nil {
@@ -226,13 +200,13 @@ func TestCloudflareR2Wildcard(t *testing.T) {
 	}
 }
 
-// One identity issuer for people may hold grants of several credential types: one R2 grant per bucket,
+// One issuer for people may hold grants of several credential types: one R2 grant per bucket,
 // or the R2 wildcard as its only bucket.
 func TestCloudflareR2IdentityIssuer(t *testing.T) {
 	const policy = `apiVersion: forge/v1
 cloudflare: {account: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, defaultTTL: 5m, maxTTL: 5m, cleanupInterval: 1m, tokenBudget: 10, concurrent: 2, perMinute: 100}
 issuers:
-  - {id: people, issuer: https://people.test, audiences: [r2-only], usages: [sts, cloudflare-r2]}
+  - {id: people, issuer: https://people.test, audiences: [r2-only], usages: [sts, cloudflare-r2], people: true}
 principals:
   - {id: owner, issuer: people, condition: "claims.email == 'owner@example.test'"}
   - {id: operator, issuer: people, condition: "claims.email == 'operator@example.test'"}
@@ -275,8 +249,7 @@ grants:
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
-	a.issuers = []verifiedIssuer{{config: issuers[0], verifier: oidc.NewVerifier(issuers[0].Issuer, keys, &oidc.Config{ClientID: "r2-only"})}}
+	a.issuers = testIssuers(key, issuers...)
 	handler := NewSTSHandler(a, nil, 1, slog.New(slog.NewJSONHandler(new(bytes.Buffer), nil)))
 	r2, err := cloudflare.NewR2(a.cloudflare.Account, "test-key", "parent-secret")
 	if err != nil {

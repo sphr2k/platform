@@ -2,7 +2,6 @@ package forge
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/base64"
@@ -15,7 +14,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sphr2k/forge/internal/forge/cloudflare"
 )
 
@@ -37,6 +35,9 @@ grants:
   - principal: neon
     cloudflare:
       r2: {buckets: [neon], prefix: home/pageserver/, actions: [DeleteObjects]}
+  - principal: neon
+    cloudflare:
+      r2: {buckets: [neon], prefix: home/short/, actions: [HeadObject], maxTTL: 1h}
 `
 
 func TestR2ContainerCredentials(t *testing.T) {
@@ -48,8 +49,10 @@ func TestR2ContainerCredentials(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
-	a.issuers = []verifiedIssuer{{config: issuers[0], verifier: oidc.NewVerifier(issuers[0].Issuer, keys, &oidc.Config{ClientID: "forge"})}}
+	a.issuers = testIssuers(key, issuers...)
+	if _, _, err := ParsePolicy([]byte(strings.Replace(clusterPolicy, "    usages:", "    people: true\n    usages:", 1))); err == nil {
+		t.Fatal("issuer with jwksUri accepted people: true")
+	}
 	var logs bytes.Buffer
 	log := slog.New(slog.NewJSONHandler(&logs, nil))
 	sts := NewSTSHandler(a, nil, 1, log)
@@ -77,6 +80,7 @@ func TestR2ContainerCredentials(t *testing.T) {
 	}{
 		{"grant", http.MethodGet, "neon/home/", neon, 200, []string{"GetObject", "PutObject"}},
 		{"narrower prefix adds its grant", http.MethodGet, "neon/home/pageserver/", neon, 200, []string{"GetObject", "PutObject", "DeleteObjects"}},
+		{"shortest grant decides", http.MethodGet, "neon/home/short/", neon, 200, []string{"GetObject", "PutObject", "HeadObject"}},
 		{"sibling prefix", http.MethodGet, "neon/home2/", neon, 403, nil},
 		{"wider prefix", http.MethodGet, "neon/", neon, 403, nil},
 		{"no directory boundary", http.MethodGet, "neon/home/pageserver", neon, 403, nil},
@@ -111,7 +115,11 @@ func TestR2ContainerCredentials(t *testing.T) {
 			if err := d.Decode(&got); err != nil {
 				t.Fatal(err)
 			}
-			if left := time.Until(got.Expiration); got.AccessKeyID == "" || got.SecretAccessKey == "" || left > r2ContainerTTL || left < r2ContainerTTL-time.Minute {
+			ttl := r2ContainerTTL
+			if slices.Contains(tc.actions, "HeadObject") {
+				ttl = time.Hour
+			}
+			if left := time.Until(got.Expiration); got.AccessKeyID == "" || got.SecretAccessKey == "" || left > ttl || left < ttl-time.Minute {
 				t.Fatalf("incomplete credentials or unexpected expiration %s", got.Expiration)
 			}
 			session, err := base64.StdEncoding.DecodeString(got.Token)

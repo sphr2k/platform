@@ -27,6 +27,8 @@ stackDefaults:
   reusable: example/ci/.github/workflows/shared.yml@refs/heads/main
   stateBucket: example-state
   dopplerProject: infra
+  # How long a job may use its state. Covers the longest OpenTofu run, at most cloudflare.r2MaxTTL.
+  stateMaxTTL: 2h
 stacks:
   web-app:
     dispatch: true
@@ -45,4 +47,5 @@ stacks:
     repositoryId: "789"
     repository: example/hosts
     dopplerProject: hosts
+    stateMaxTTL: 3h
     oracle: true

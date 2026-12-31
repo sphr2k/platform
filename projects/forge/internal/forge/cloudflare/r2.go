@@ -24,6 +24,8 @@ type R2Policy struct {
 	Buckets []string `yaml:"buckets"`
 	Prefix  string   `yaml:"prefix"`
 	Actions []string `yaml:"actions"`
+	// MaxTTL is the longest session of this grant. Without it, the ceiling of the runtime config applies.
+	MaxTTL time.Duration `yaml:"maxTTL,omitempty"`
 }
 
 // Grants expands the policy entry into one grant per bucket.
@@ -36,7 +38,7 @@ func (p R2Policy) Grants() []R2Grant {
 }
 
 // R2AnyBucket names every bucket of the account. It must be the only bucket of its grant, and only an
-// identity issuer for people may hold it.
+// issuer with people: true may hold it.
 const R2AnyBucket = "*"
 
 // AnyKey reports whether the policy entry covers every key of its buckets.
@@ -70,21 +72,11 @@ func (p R2Policy) Validate() error {
 	return nil
 }
 
-// ValidateState requires one bucket: a state directory is reserved for one stack.
-func (p R2Policy) ValidateState() error {
-	if len(p.Buckets) != 1 {
-		return errors.New("an R2 state grant names one bucket")
-	}
-	return p.Grants()[0].ValidateState()
-}
-
 const (
 	// R2DefaultTTL is the lifetime of an R2 session when the request does not set one.
 	R2DefaultTTL = 5 * time.Minute
-	// R2DefaultMaxTTL is the longest ordinary R2 session unless the runtime config sets another ceiling.
+	// R2DefaultMaxTTL is the longest R2 session unless the runtime config sets another ceiling.
 	R2DefaultMaxTTL = 24 * time.Hour
-	// R2StateMaxTTL bounds the opt-in lifetime of a state grant.
-	R2StateMaxTTL = time.Hour
 	// R2Limit is Cloudflare's ceiling for temporary R2 credentials (seven days).
 	R2Limit = 7 * 24 * time.Hour
 )
@@ -132,25 +124,6 @@ func (g R2Grant) validateScope() error {
 		}
 		if slices.Contains(g.Actions[:i], action) {
 			return errors.New("duplicate R2 action")
-		}
-	}
-	return nil
-}
-
-// ValidateState restricts extended sessions to the object operations used for
-// state and its S3 lock file. Each operation has one prefix-scoped object key.
-func (g R2Grant) ValidateState() error {
-	if err := g.Validate(); err != nil {
-		return err
-	}
-	if g.Prefix == "" {
-		return errors.New("an R2 state grant needs a prefix")
-	}
-	for _, action := range g.Actions {
-		switch action {
-		case "HeadObject", "GetObject", "PutObject", "DeleteObject":
-		default:
-			return errors.New("invalid R2 state action")
 		}
 	}
 	return nil
@@ -215,32 +188,13 @@ type R2Credentials struct {
 // Issue signs an already authorized request for the global R2 endpoint.
 // https://developers.cloudflare.com/r2/examples/authenticate-r2-temp-credentials/
 func (r *R2) Issue(requested R2Grant, ttl time.Duration) (any, error) {
-	if ttl > R2Limit {
-		return nil, errors.New("invalid R2 lifetime")
-	}
-	return r.issue(requested, ttl)
-}
-
-// IssueState requires prior authorization for the request's exact bucket,
-// prefix, actions and lifetime under a single state grant.
-func (r *R2) IssueState(requested R2Grant, ttl time.Duration) (any, error) {
-	if ttl <= R2DefaultTTL || ttl > R2StateMaxTTL {
-		return nil, errors.New("invalid R2 state lifetime")
-	}
-	if err := requested.ValidateState(); err != nil {
-		return nil, err
-	}
-	return r.issue(requested, ttl)
-}
-
-func (r *R2) issue(requested R2Grant, ttl time.Duration) (any, error) {
 	if r == nil || r.now == nil {
 		return nil, errors.New("R2 issuer unavailable")
 	}
 	if err := requested.Validate(); err != nil {
 		return nil, err
 	}
-	if ttl < time.Second || ttl%time.Second != 0 {
+	if ttl < time.Second || ttl > R2Limit || ttl%time.Second != 0 {
 		return nil, errors.New("invalid R2 lifetime")
 	}
 	now := r.now().UTC().Truncate(time.Second)
