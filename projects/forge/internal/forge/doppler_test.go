@@ -120,7 +120,7 @@ func TestDopplerExchange(t *testing.T) {
 	send(body, 401)
 	claims[expiryClaim] = time.Now().Add(time.Minute).Unix()
 	send(strings.Replace(body, "sample", "denied-project", 1), 403)
-	if !strings.Contains(logs.String(), `"requested":{"project":"denied-project","config":"dev"}`) {
+	if !strings.Contains(logs.String(), `"requested":{"config":"dev","project":"denied-project"}`) {
 		t.Fatal("the audit event does not say what was denied")
 	}
 	send(strings.Replace(body, "dev", "prd", 1), 403)
