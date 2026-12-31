@@ -36,6 +36,9 @@ type IssuerConfig struct {
 	// cloudflare-r2, cloudflare-api, doppler or github-actions. oci and github-actions stand alone.
 	// Only GitHub Actions identities can hold oracle grants.
 	Usages []string `yaml:"usages"`
+	// People marks an issuer whose identities are people. Only they may hold wildcard and bucket-wide R2 grants
+	// and use an ID token past its expiry together with the access token of the same login.
+	People bool `yaml:"people,omitempty"`
 }
 type PrincipalConfig struct {
 	Actions   *ActionsBinding `yaml:"actions,omitempty"`
@@ -85,7 +88,7 @@ type verifiedIssuer struct {
 	config   IssuerConfig
 	verifier *oidc.IDTokenVerifier
 	// session and access verify an ID token past its expiry together with the access token of the
-	// same login. Only people's issuers with OIDC discovery have them.
+	// same login. Only issuers with people: true have them.
 	session *oidc.IDTokenVerifier
 	access  *oidc.IDTokenVerifier
 }
@@ -216,37 +219,43 @@ func NewAuth(ctx context.Context, file string) (*Auth, error) {
 		return nil, err
 	}
 	for _, c := range issuers {
-		var provider *oidc.Provider
-		var keySet oidc.KeySet
 		if c.JWKSURI != "" {
 			// Kubernetes' JWT issuer is cluster-internal, while the read-only
 			// JWKS is exposed at a separate public HTTPS URL.
-			keySet = oidc.NewRemoteKeySet(ctx, c.JWKSURI)
-		} else {
-			tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
-			provider, err = oidc.NewProvider(tctx, c.Issuer)
-			cancel()
-			if err != nil {
-				return nil, fmt.Errorf("OIDC discovery %s: %w", c.ID, err)
-			}
+			a.issuers = append(a.issuers, c.verified(keySetVerifier(c.Issuer, oidc.NewRemoteKeySet(ctx, c.JWKSURI)))...)
+			continue
 		}
-		for _, aud := range c.Audiences {
-			vcfg := c.forAudience(aud)
-			vi := verifiedIssuer{config: vcfg}
-			if provider != nil {
-				vi.verifier = provider.Verifier(&oidc.Config{ClientID: aud})
-				if !c.actions() {
-					vi.session = provider.Verifier(&oidc.Config{ClientID: aud, SkipExpiryCheck: true})
-					vi.access = provider.Verifier(&oidc.Config{SkipClientIDCheck: true})
-				}
-			} else {
-				vi.verifier = oidc.NewVerifier(c.Issuer, keySet, &oidc.Config{ClientID: aud})
-			}
-			a.issuers = append(a.issuers, vi)
+		tctx, cancel := context.WithTimeout(ctx, 10*time.Second)
+		provider, err := oidc.NewProvider(tctx, c.Issuer)
+		cancel()
+		if err != nil {
+			return nil, fmt.Errorf("OIDC discovery %s: %w", c.ID, err)
 		}
+		a.issuers = append(a.issuers, c.verified(provider.Verifier)...)
 	}
 	return a, nil
 }
+
+type newVerifier func(*oidc.Config) *oidc.IDTokenVerifier
+
+func keySetVerifier(issuer string, keys oidc.KeySet) newVerifier {
+	return func(cfg *oidc.Config) *oidc.IDTokenVerifier { return oidc.NewVerifier(issuer, keys, cfg) }
+}
+
+// verified builds the verifiers of an issuer, one entry per audience.
+func (c IssuerConfig) verified(verifier newVerifier) []verifiedIssuer {
+	var result []verifiedIssuer
+	for _, aud := range c.Audiences {
+		vi := verifiedIssuer{config: c.forAudience(aud), verifier: verifier(&oidc.Config{ClientID: aud})}
+		if c.People {
+			vi.session = verifier(&oidc.Config{ClientID: aud, SkipExpiryCheck: true})
+			vi.access = verifier(&oidc.Config{SkipClientIDCheck: true})
+		}
+		result = append(result, vi)
+	}
+	return result
+}
+
 func (a *Auth) VerifyFor(ctx context.Context, raw, usage string) (*VerifiedIdentity, error) {
 	if strings.Count(raw, ".") != 2 {
 		return nil, errors.New("invalid OIDC JWT")
@@ -456,6 +465,9 @@ func validateIssuers(issuers []IssuerConfig) (map[string]IssuerConfig, error) {
 	for _, c := range issuers {
 		if (c.Issuer == actionsIssuer) != c.actions() || (c.actions() && c.JWKSURI != "") {
 			return nil, errors.New("GitHub Actions requires dedicated usage and issuer discovery")
+		}
+		if c.People && (c.actions() || c.JWKSURI != "") {
+			return nil, errors.New("people: true excludes GitHub Actions and jwksUri")
 		}
 		if c.ID == "" || c.Issuer == "" || len(c.Audiences) == 0 || !c.validUsage() {
 			return nil, errors.New("invalid issuer configuration")

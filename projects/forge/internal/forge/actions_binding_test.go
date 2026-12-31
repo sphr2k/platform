@@ -2,7 +2,6 @@ package forge
 
 import (
 	"bytes"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sphr2k/forge/internal/forge/githubapp"
 )
 
@@ -76,11 +74,7 @@ func newActionsGitHubFixture(t *testing.T, policy string) *actionsGitHubFixture 
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
-	for _, aud := range issuers[0].Audiences {
-		cfg := issuers[0].forAudience(aud)
-		a.issuers = append(a.issuers, verifiedIssuer{config: cfg, verifier: oidc.NewVerifier(cfg.Issuer, keys, &oidc.Config{ClientID: aud})})
-	}
+	a.issuers = testIssuers(key, issuers...)
 	f := &actionsGitHubFixture{key: key, issuer: &fakeIssuer{}, api: &apiFixture{}}
 	f.h = NewSTSHandler(a, f.issuer, 1, slog.New(slog.NewJSONHandler(&f.logs, nil)))
 	f.h.cf = &cloudflareBroker{api: f.api, capacity: make(chan struct{}, 1)}

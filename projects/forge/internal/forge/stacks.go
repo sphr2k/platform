@@ -13,9 +13,6 @@ import (
 	"github.com/sphr2k/forge/internal/forge/cloudflare"
 )
 
-// stackStateTTL covers one OpenTofu run.
-const stackStateTTL = 30 * time.Minute
-
 // stackHeader names the stack a job runs for. The stacks of a repository share one caller workflow, so GitHub's
 // token does not tell them apart. The header only selects among principals bound to the calling workflow.
 const stackHeader = "Forge-Stack"
@@ -32,6 +29,8 @@ type StackDefaults struct {
 	Reusable       string `yaml:"reusable"`
 	StateBucket    string `yaml:"stateBucket"`
 	DopplerProject string `yaml:"dopplerProject"`
+	// StateMaxTTL is how long a job may use the state. It has to cover the longest OpenTofu run.
+	StateMaxTTL time.Duration `yaml:"stateMaxTTL"`
 }
 
 // StackConfig lists what one stack needs beyond its state and its Doppler config.
@@ -68,6 +67,7 @@ func (d StackDefaults) over(defaults StackDefaults) (StackDefaults, error) {
 		Reusable:       cmp.Or(d.Reusable, defaults.Reusable),
 		StateBucket:    cmp.Or(d.StateBucket, defaults.StateBucket),
 		DopplerProject: cmp.Or(d.DopplerProject, defaults.DopplerProject),
+		StateMaxTTL:    cmp.Or(d.StateMaxTTL, defaults.StateMaxTTL),
 	}, nil
 }
 
@@ -117,9 +117,8 @@ func (cfg *PolicyConfig) addStackRole(name string, stack StackConfig, shared Sta
 		g.Principal = id
 		cfg.Grants = append(cfg.Grants, g)
 	}
-	ttl := stackStateTTL
-	add(GrantConfig{Cloudflare: &CloudflareGrant{R2StateMaxTTL: &ttl, R2: &cloudflare.R2Policy{
-		Buckets: []string{shared.StateBucket}, Prefix: name + "/", Actions: actions}}})
+	add(GrantConfig{Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{
+		Buckets: []string{shared.StateBucket}, Prefix: name + "/", Actions: actions, MaxTTL: shared.StateMaxTTL}}})
 	if writing {
 		// An apply adds copies of its state but can neither read nor change them.
 		add(GrantConfig{Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{

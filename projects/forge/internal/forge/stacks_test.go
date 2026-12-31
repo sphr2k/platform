@@ -3,7 +3,6 @@ package forge
 import (
 	"bytes"
 	"cmp"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"encoding/json"
@@ -15,8 +14,8 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -38,6 +37,7 @@ func TestStackPolicy(t *testing.T) {
 		{"read: [DNS Read]", "read: []"},
 		{"write: [DNS Write]", "write: [Zone Write]"},
 		{"stateBucket: example-state", "stateBucket: ''"},
+		{"stateMaxTTL: 2h", "stateMaxTTL: 25h"},
 		{"prefix: index/", "prefix: index"},
 		{"dopplerProject: infra", "dopplerProject: ''"},
 		// Half an identity would mix two repositories.
@@ -106,9 +106,7 @@ func TestStackGrantsList(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	c := issuers[0].forAudience("forge-grants")
-	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
-	a.issuers = []verifiedIssuer{{config: c, verifier: oidc.NewVerifier(c.Issuer, keys, &oidc.Config{ClientID: c.Audiences[0]})}}
+	a.issuers = testIssuers(key, issuers...)
 	logger := slog.New(slog.DiscardHandler)
 	handler := NewHTTPHandler(a, &Upstream{}, NewSTSHandler(a, nil, 1, logger), "https://example.org", logger)
 	send := func(method, stack, event string, overrides map[string]any, status int) string {
@@ -139,9 +137,9 @@ func TestStackGrantsList(t *testing.T) {
 	}
 	const account = `"account":"aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"`
 	const secrets = `{"type":"doppler","request":{"project":"infra","config":"prd_web_app"}}`
-	plan := `{"grants":[{"type":"cloudflare-r2","request":{` + account + `,"ttl_seconds":1800,"r2":{"bucket":"example-state","prefix":"web-app/","actions":["HeadObject","GetObject"]}}},` +
+	plan := `{"grants":[{"type":"cloudflare-r2","request":{` + account + `,"ttl_seconds":7200,"r2":{"bucket":"example-state","prefix":"web-app/","actions":["HeadObject","GetObject"]}}},` +
 		secrets + `,{"type":"cloudflare-api","request":{` + account + `,"ttl_seconds":1800,"api":[{"permissions":["Workers Scripts Read"]},{"zone":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","permissions":["DNS Read"]}]}}]}`
-	apply := `{"grants":[{"type":"cloudflare-r2","request":{` + account + `,"ttl_seconds":1800,"r2":{"bucket":"example-state","prefix":"web-app/","actions":["HeadObject","GetObject","PutObject","DeleteObject"]}}},` +
+	apply := `{"grants":[{"type":"cloudflare-r2","request":{` + account + `,"ttl_seconds":7200,"r2":{"bucket":"example-state","prefix":"web-app/","actions":["HeadObject","GetObject","PutObject","DeleteObject"]}}},` +
 		`{"type":"cloudflare-r2","request":{` + account + `,"r2":{"bucket":"example-state","prefix":"_backup/web-app/","actions":["PutObject"]}}},` +
 		`{"type":"cloudflare-r2","request":{` + account + `,"r2":{"bucket":"example-data","prefix":"index/","actions":["GetObject","PutObject"]}}},` +
 		secrets + `,{"type":"cloudflare-api","request":{` + account + `,"ttl_seconds":1800,"api":[{"permissions":["Workers Scripts Read","Workers Scripts Write"]},{"zone":"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb","permissions":["DNS Read","DNS Write"]}]}}]}`
@@ -172,7 +170,7 @@ func TestStackGrantsList(t *testing.T) {
 	}
 	for _, event := range []string{pullRequestEvent, pushAction} {
 		if got := send(http.MethodGet, "vm-worker", event, hosts(event), http.StatusOK); !strings.Contains(got, `"prefix":"vm-worker/"`) ||
-			!strings.Contains(got, `{"project":"hosts","config":"prd_vm_worker"}},{"type":"oracle"}]`) {
+			!strings.Contains(got, `"ttl_seconds":10800`) || !strings.Contains(got, `{"project":"hosts","config":"prd_vm_worker"}},{"type":"oracle"}]`) {
 			t.Errorf("unexpected grants %s", got)
 		}
 		send(http.MethodGet, "vm-worker", event, nil, http.StatusForbidden)
@@ -182,16 +180,23 @@ func TestStackGrantsList(t *testing.T) {
 	send(http.MethodGet, "web-app", pushAction, map[string]any{audClaim: "forge-doppler"}, http.StatusUnauthorized)
 	send(http.MethodPost, "web-app", pushAction, nil, http.StatusNotFound)
 
-	// Every listed request must pass the decoder and the check of its own exchange.
-	for _, g := range a.heldGrants([]string{"web-app-apply"}) {
-		if q, ok := g.Request.(exchangeRequest); ok {
+	// Every listed request must pass the decoder and the check of its own exchange, but no longer state session.
+	for _, id := range []string{"web-app-plan", "web-app-apply"} {
+		for _, g := range a.heldGrants([]string{id}) {
+			q, ok := g.Request.(exchangeRequest)
+			if !ok {
+				continue
+			}
 			body, _ := json.Marshal(q)
 			r := httptest.NewRequest(http.MethodPost, r2Path, bytes.NewReader(body))
 			r.Header.Set("Content-Type", "application/json")
 			var decoded exchangeRequest
 			ttl, valid := decoded.decode(httptest.NewRecorder(), r, a.cloudflare, g.Type)
-			if !valid || !a.coversCloudflare([]string{"web-app-apply"}, decoded, ttl) {
-				t.Errorf("listed request is refused: %s", body)
+			if !valid || !a.coversCloudflare([]string{id}, decoded, ttl) {
+				t.Errorf("%s: listed request is refused: %s", id, body)
+			}
+			if q.R2 != nil && q.R2.Prefix == "web-app/" && a.coversCloudflare([]string{id}, decoded, ttl+time.Second) {
+				t.Errorf("%s: state session outlasts its grant", id)
 			}
 		}
 	}

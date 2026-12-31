@@ -3,7 +3,6 @@ package forge
 import (
 	"bytes"
 	"context"
-	"crypto"
 	"crypto/rand"
 	"crypto/rsa"
 	"fmt"
@@ -14,7 +13,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/coreos/go-oidc/v3/oidc"
 	"github.com/sphr2k/forge/internal/forge/cloudflare"
 )
 
@@ -27,7 +25,7 @@ func TestSessionPair(t *testing.T) {
 		policy   = `apiVersion: forge/v1
 cloudflare: {account: aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa, defaultTTL: 5m, maxTTL: 5m, cleanupInterval: 1m, tokenBudget: 10, concurrent: 2, perMinute: 100}
 issuers:
-  - {id: people, issuer: https://people.test/oidc/app, audiences: [app-client], usages: [sts, cloudflare-r2]}
+  - {id: people, issuer: https://people.test/oidc/app, audiences: [app-client], usages: [sts, cloudflare-r2], people: true}
 principals:
   - {id: admins, issuer: people, condition: "has(claims.groups) && 'homelab-admins' in claims.groups"}
 grants:
@@ -48,13 +46,7 @@ grants:
 	if err != nil {
 		t.Fatal(err)
 	}
-	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
-	a.issuers = []verifiedIssuer{{
-		config:   issuers[0],
-		verifier: oidc.NewVerifier(iss, keys, &oidc.Config{ClientID: client}),
-		session:  oidc.NewVerifier(iss, keys, &oidc.Config{ClientID: client, SkipExpiryCheck: true}),
-		access:   oidc.NewVerifier(iss, keys, &oidc.Config{SkipClientIDCheck: true}),
-	}}
+	a.issuers = testIssuers(key, issuers...)
 
 	login := time.Now().Add(-2 * time.Hour)
 	idToken := func(k *rsa.PrivateKey, mutate func(map[string]any)) string {
@@ -108,12 +100,16 @@ grants:
 	if _, err := a.VerifyPair(ctx, idToken(key, nil), accessToken(key, nil), "oci"); err == nil {
 		t.Fatal("pair accepted for a usage the issuer does not list")
 	}
-	session, access := a.issuers[0].session, a.issuers[0].access
-	a.issuers[0].session, a.issuers[0].access = nil, nil
-	if _, err := a.VerifyPair(ctx, idToken(key, nil), accessToken(key, nil), r2Usage); err == nil {
-		t.Fatal("issuer without pair verifiers accepted a pair")
+	if _, _, err := ParsePolicy([]byte(strings.Replace(policy, ", people: true", "", 1))); err == nil {
+		t.Fatal("issuer without people: true accepted an R2 wildcard")
 	}
-	a.issuers[0].session, a.issuers[0].access = session, access
+	workload := issuers[0]
+	workload.People = false
+	a.issuers = testIssuers(key, workload)
+	if _, err := a.VerifyPair(ctx, idToken(key, nil), accessToken(key, nil), r2Usage); err == nil {
+		t.Fatal("issuer without people: true accepted a pair")
+	}
+	a.issuers = testIssuers(key, issuers...)
 
 	handler := NewSTSHandler(a, nil, 1, slog.New(slog.NewJSONHandler(new(bytes.Buffer), nil)))
 	r2, err := cloudflare.NewR2(a.cloudflare.Account, "test-key", "parent-secret")

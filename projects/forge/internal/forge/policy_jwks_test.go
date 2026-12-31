@@ -20,6 +20,16 @@ import (
 	"github.com/coreos/go-oidc/v3/oidc"
 )
 
+// testIssuers verifies like NewAuth, but with a fixed key instead of discovery.
+func testIssuers(key *rsa.PrivateKey, issuers ...IssuerConfig) []verifiedIssuer {
+	keys := &oidc.StaticKeySet{PublicKeys: []crypto.PublicKey{&key.PublicKey}}
+	var result []verifiedIssuer
+	for _, c := range issuers {
+		result = append(result, c.verified(keySetVerifier(c.Issuer, keys))...)
+	}
+	return result
+}
+
 func signKubernetesTestJWT(t *testing.T, key *rsa.PrivateKey, issuer, audience, subject string) string {
 	t.Helper()
 	header := encodePart(map[string]any{"alg": "RS256", "typ": "JWT", "kid": "fixture"})

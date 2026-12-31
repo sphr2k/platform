@@ -26,7 +26,7 @@ func TestStateCredentialAtFakeR2(t *testing.T) {
 	r2.now = func() time.Time { return started }
 	const prefix = "production/network/"
 	grant := R2Grant{r2TestBucket, prefix, []string{"HeadObject", "GetObject", "PutObject", "DeleteObject"}}
-	issued, err := r2.IssueState(grant, time.Hour)
+	issued, err := r2.Issue(grant, time.Hour)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -138,29 +138,4 @@ func TestStateCredentialAtFakeR2(t *testing.T) {
 		t.Fatal("wrong expiration")
 	}
 	call(http.MethodGet, state, "", false, 403, "")
-}
-
-func TestStateIssuerRefusesUnenforceableRequest(t *testing.T) {
-	r2, err := NewR2(r2TestAccount, r2TestKeyID, r2TestSecret)
-	if err != nil {
-		t.Fatal(err)
-	}
-	g := R2Grant{r2TestBucket, r2JobPrefix, []string{r2TestGet}}
-	if got, err := r2.Issue(g, R2Limit+time.Second); got != nil || err == nil {
-		t.Fatal("ordinary issuer accepted a lifetime above Cloudflare's limit")
-	}
-	for _, request := range []struct {
-		grant R2Grant
-		ttl   time.Duration
-	}{
-		{g, time.Hour + time.Second},
-		{g, time.Hour - time.Millisecond},
-		{R2Grant{r2TestBucket, "", g.Actions}, time.Hour},
-		{R2Grant{r2TestBucket, r2JobPrefix, []string{"ListObjectsV2"}}, time.Hour},
-		{R2Grant{r2TestBucket, r2JobPrefix, []string{"DeleteBucket"}}, time.Hour},
-	} {
-		if got, err := r2.IssueState(request.grant, request.ttl); got != nil || err == nil {
-			t.Fatal("state issuer returned credentials for an unenforceable scope or expiry")
-		}
-	}
 }
