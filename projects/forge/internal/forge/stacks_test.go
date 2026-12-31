@@ -1,7 +1,6 @@
 package forge
 
 import (
-	"bytes"
 	"cmp"
 	"crypto/rand"
 	"crypto/rsa"
@@ -11,11 +10,14 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"os"
+	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sphr2k/forge/internal/forge/cloudflare"
+	"github.com/sphr2k/forge/internal/forge/doppler"
 	"go.yaml.in/yaml/v4"
 )
 
@@ -179,25 +181,91 @@ func TestStackGrantsList(t *testing.T) {
 	}
 	send(http.MethodGet, "web-app", pushAction, map[string]any{audClaim: "forge-doppler"}, http.StatusUnauthorized)
 	send(http.MethodPost, "web-app", pushAction, nil, http.StatusNotFound)
+}
 
-	// Every listed request must pass the decoder and the check of its own exchange, but no longer state session.
-	for _, id := range []string{"web-app-plan", "web-app-apply"} {
-		for _, g := range a.heldGrants([]string{id}) {
-			q, ok := g.Request.(exchangeRequest)
-			if !ok {
-				continue
+// TestListedRequestsAreAccepted sends every listed request to its own exchange.
+func TestListedRequestsAreAccepted(t *testing.T) {
+	policy := stacksExample(t) + `
+grants:
+  - principal: web-app-apply
+    github:
+      scope: {owner: example, repositories: {selection: selected, names: [target, "app-*"]}}
+      permissions: {repository: {contents: write}, organization: {members: read}}
+  - principal: web-app-apply
+    github:
+      scope: {owner: example, repositories: {selection: selected, names: ["app-*"]}}
+      permissions: {repository: {issues: write}}
+  - principal: web-app-apply
+    github:
+      scope: {owner: other, repositories: {selection: all}}
+      permissions: {repository: {contents: read}}
+`
+	for _, pair := range [][2]string{
+		{"audiences: [forge-grants,", "audiences: [forge-grants, forge-github,"},
+		{"    dispatch: true\n", "    dispatch: true\n    doppler: {project: sample, config: dev}\n"},
+	} {
+		policy = strings.Replace(policy, pair[0], pair[1], 1)
+	}
+	f := newActionsGitHubFixture(t, policy)
+	r2, err := cloudflare.NewR2(f.h.auth.cloudflare.Account, "test-key", "parent-secret")
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.h.cf.r2 = r2
+	f.h.doppler = &fakeDoppler{credential: doppler.Credential{Token: "test-token", ExpiresAt: time.Now().Add(time.Minute)}}
+	claims := actionsClaims()
+	maps.Copy(claims, map[string]any{
+		"workflow_ref":     "example/infra/.github/workflows/stacks.yml@refs/heads/main",
+		"job_workflow_ref": testReusableRef, "job_workflow_sha": testReusableSHA,
+	})
+	send := func(method, path, audience, body string) *httptest.ResponseRecorder {
+		claims[audClaim] = audience
+		r := httptest.NewRequest(method, path, strings.NewReader(body))
+		r.Header.Set("Authorization", "Bearer "+signClaims(t, f.key, claims))
+		r.Header.Set("Content-Type", "application/json")
+		r.Header.Set(stackHeader, "web-app")
+		w := httptest.NewRecorder()
+		f.h.ServeHTTP(w, r)
+		return w
+	}
+	var listing struct {
+		Grants []struct {
+			Type    string
+			Request json.RawMessage
+		}
+	}
+	if err := json.Unmarshal(send(http.MethodGet, grantsPath, "forge-grants", "").Body.Bytes(), &listing); err != nil {
+		t.Fatal(err)
+	}
+	paths := map[string]string{"github": testGitHubPath, r2Usage: r2Path, apiUsage: apiPath, dopplerUsage: dopplerPath}
+	accepted := map[string]int{}
+	for _, g := range listing.Grants {
+		body := string(g.Request)
+		if w := send(http.MethodPost, paths[g.Type], "forge-"+g.Type, body); w.Code != http.StatusOK {
+			t.Errorf("%s refuses the listed request %s: %d %s", g.Type, body, w.Code, w.Body)
+			continue
+		}
+		accepted[g.Type]++
+		// The policy gives the state a lifetime of its own.
+		if longer := strings.Replace(body, `"ttl_seconds":7200`, `"ttl_seconds":7201`, 1); longer != body {
+			if w := send(http.MethodPost, paths[g.Type], "forge-"+g.Type, longer); w.Code != http.StatusForbidden {
+				t.Errorf("state session outlasts its grant: %d", w.Code)
 			}
-			body, _ := json.Marshal(q)
-			r := httptest.NewRequest(http.MethodPost, r2Path, bytes.NewReader(body))
-			r.Header.Set("Content-Type", "application/json")
-			var decoded exchangeRequest
-			ttl, valid := decoded.decode(httptest.NewRecorder(), r, a.cloudflare, g.Type)
-			if !valid || !a.coversCloudflare([]string{id}, decoded, ttl) {
-				t.Errorf("%s: listed request is refused: %s", id, body)
-			}
-			if q.R2 != nil && q.R2.Prefix == "web-app/" && a.coversCloudflare([]string{id}, decoded, ttl+time.Second) {
-				t.Errorf("%s: state session outlasts its grant", id)
-			}
+		}
+	}
+	if want := map[string]int{"github": 2, r2Usage: 3, apiUsage: 1, dopplerUsage: 1}; !maps.Equal(accepted, want) {
+		t.Errorf("accepted %v, want %v", accepted, want)
+	}
+}
+
+func TestExamplePolicies(t *testing.T) {
+	files, err := filepath.Glob("../../config/forge/*.example.yaml")
+	if err != nil || len(files) == 0 {
+		t.Fatalf("no example policies: %v", err)
+	}
+	for _, file := range files {
+		if err := ValidatePolicyFile(file); err != nil {
+			t.Errorf("%s: %v", file, err)
 		}
 	}
 }

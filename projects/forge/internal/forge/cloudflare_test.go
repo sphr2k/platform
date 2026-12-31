@@ -160,35 +160,36 @@ func TestCloudflareR2LifetimeExchange(t *testing.T) {
 // An R2 wildcard names every bucket of the account for one exact directory and actions. Only an
 // issuer with people: true may hold it, and it may not share a grant with named buckets.
 func TestCloudflareR2Wildcard(t *testing.T) {
-	cfg := &CloudflareConfig{Account: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}
+	a := &Auth{cloudflare: &CloudflareConfig{Account: "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa"}}
+	var r2 r2Grants
 	people := IssuerConfig{ID: "people", Issuer: "https://people.test", Audiences: []string{"r2-only"}, Usages: []string{"cloudflare-r2"}, People: true}
 	actions := IssuerConfig{ID: "actions", Issuer: actionsIssuer, Audiences: []string{"forge-cloudflare-r2"}, Usages: []string{actionsUsage}}
 	grant := func(buckets ...string) GrantConfig {
 		return GrantConfig{Principal: "owner", Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{Buckets: buckets, Prefix: "data/", Actions: []string{"GetObject"}}}}
 	}
-	if err := grant("*").validateDomain(people, cfg); err != nil {
+	if err := r2.validate(grant("*"), people, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := grant("*").validateDomain(actions, cfg); err == nil {
+	if err := r2.validate(grant("*"), actions, a); err == nil {
 		t.Fatal("GitHub Actions issuer accepted an R2 wildcard")
 	}
-	if err := grant("*", "a-bucket").validateDomain(people, cfg); err == nil {
+	if err := r2.validate(grant("*", "a-bucket"), people, a); err == nil {
 		t.Fatal("wildcard shared a grant with a named bucket")
 	}
 	workload := people
 	workload.People = false
-	if err := grant("*").validateDomain(workload, cfg); err == nil {
+	if err := r2.validate(grant("*"), workload, a); err == nil {
 		t.Fatal("issuer without people: true accepted an R2 wildcard")
 	}
 	whole := GrantConfig{Principal: "owner", Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{Buckets: []string{"*"}, Actions: []string{"GetObject", "DeleteObject"}}}}
-	if err := whole.validateDomain(people, cfg); err != nil {
+	if err := r2.validate(whole, people, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := whole.validateDomain(actions, cfg); err == nil {
+	if err := r2.validate(whole, actions, a); err == nil {
 		t.Fatal("GitHub Actions issuer accepted a bucket-wide grant")
 	}
 	named := GrantConfig{Principal: "owner", Cloudflare: &CloudflareGrant{R2: &cloudflare.R2Policy{Buckets: []string{"a-bucket"}, Actions: []string{"GetObject"}}}}
-	if err := named.validateDomain(actions, cfg); err == nil {
+	if err := r2.validate(named, actions, a); err == nil {
 		t.Fatal("GitHub Actions issuer accepted a grant without prefix")
 	}
 	covering := []cloudflare.R2Grant{{Bucket: "*", Prefix: "data/", Actions: []string{"GetObject"}}}

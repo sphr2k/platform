@@ -10,6 +10,7 @@ import (
 	"net/http"
 	"os"
 	"regexp"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -46,10 +47,7 @@ func containerRequest(r *http.Request, cfg *CloudflareConfig) exchangeRequest {
 func (a *Auth) containerScope(ids []string, requested cloudflare.R2Grant) ([]string, time.Duration) {
 	var grants []cloudflare.R2Grant
 	ttl := r2ContainerTTL
-	for _, g := range a.grants {
-		if g.Cloudflare == nil || g.Cloudflare.R2 == nil || !contains(ids, g.Principal) {
-			continue
-		}
+	for _, g := range a.held(r2Grants{}, ids) {
 		held := g.Cloudflare.R2.Grants()
 		if len(cloudflare.CoveredR2Actions(held, requested.Bucket, requested.Prefix)) > 0 {
 			grants = append(grants, held...)
@@ -123,30 +121,95 @@ type CloudflareGrant struct {
 	R2  *cloudflare.R2Policy `yaml:"r2,omitempty"`
 }
 
-func (g GrantConfig) validateDomain(issuer IssuerConfig, cfg *CloudflareConfig) error {
-	if issuer.ID == "" || g.Cloudflare != nil && (g.GitHub != nil || g.OCI != nil) {
-		return errors.New("grant requires declared principal and exactly one typed resource domain")
+// apiGrants allow Cloudflare API tokens.
+type apiGrants struct{}
+
+func (apiGrants) in(g GrantConfig) bool { return g.Cloudflare != nil && g.Cloudflare.API != nil }
+
+func (apiGrants) validate(g GrantConfig, issuer IssuerConfig, a *Auth) error {
+	if a.cloudflare == nil || !issuer.allows(apiUsage) {
+		return errGrantUsage
 	}
-	if cf := g.Cloudflare; cf != nil {
-		if cfg == nil || (cf.API == nil) == (cf.R2 == nil) {
-			return errors.New("expected configured Cloudflare account and one credential type")
-		}
-		if cf.API != nil && issuer.allows(apiUsage) {
-			return cfg.APIBoundary.Check(*cf.API)
-		}
-		if cf.R2 != nil && issuer.allows(r2Usage) {
-			if (cf.R2.AnyBucket() || cf.R2.AnyKey()) && !issuer.People {
-				return errors.New("an R2 wildcard or bucket-wide grant requires an issuer with people: true")
-			}
-			if cf.R2.MaxTTL < 0 || cf.R2.MaxTTL > cfg.R2MaxTTL || cf.R2.MaxTTL%time.Second != 0 {
-				return errors.New("the maxTTL of an R2 grant must be whole seconds and at most r2MaxTTL")
-			}
-			return cf.R2.Validate()
-		}
-	} else if (g.OCI != nil) != (g.GitHub != nil) && (g.OCI != nil && issuer.allows("oci") || g.GitHub != nil && issuer.allows(githubUsage)) {
+	return a.cloudflare.APIBoundary.Check(*g.Cloudflare.API)
+}
+
+func (apiGrants) readOnly(g GrantConfig) bool {
+	return !slices.ContainsFunc(g.Cloudflare.API.Permissions, func(permission string) bool { return !strings.HasSuffix(permission, " Read") })
+}
+
+func (apiGrants) covers(_ *Auth, held []GrantConfig, request any) bool {
+	q, ok := request.(exchangeRequest)
+	return ok && cloudflare.CoversAPI(heldAPI(held), q.API)
+}
+
+// list puts all grants into one request, because they fit into one token.
+func (apiGrants) list(a *Auth, held []GrantConfig) []heldGrant {
+	if len(held) == 0 {
 		return nil
 	}
-	return errors.New("grant and principal issuer usage mismatch")
+	return []heldGrant{{apiUsage, exchangeRequest{Account: a.cloudflare.Account, TTL: seconds(a.cloudflare.MaxTTL), API: heldAPI(held)}}}
+}
+
+func heldAPI(held []GrantConfig) []cloudflare.APIGrant {
+	grants := make([]cloudflare.APIGrant, len(held))
+	for i, g := range held {
+		grants[i] = *g.Cloudflare.API
+	}
+	return grants
+}
+
+// r2Grants allow temporary R2 credentials.
+type r2Grants struct{}
+
+func (r2Grants) in(g GrantConfig) bool { return g.Cloudflare != nil && g.Cloudflare.R2 != nil }
+
+func (r2Grants) validate(g GrantConfig, issuer IssuerConfig, a *Auth) error {
+	r2 := g.Cloudflare.R2
+	if a.cloudflare == nil || !issuer.allows(r2Usage) {
+		return errGrantUsage
+	}
+	if (r2.AnyBucket() || r2.AnyKey()) && !issuer.People {
+		return errors.New("an R2 wildcard or bucket-wide grant requires an issuer with people: true")
+	}
+	if r2.MaxTTL < 0 || r2.MaxTTL > a.cloudflare.R2MaxTTL || r2.MaxTTL%time.Second != 0 {
+		return errors.New("the maxTTL of an R2 grant must be whole seconds and at most r2MaxTTL")
+	}
+	return r2.Validate()
+}
+
+func (r2Grants) readOnly(g GrantConfig) bool {
+	return !slices.ContainsFunc(g.Cloudflare.R2.Actions, func(action string) bool {
+		return action != "GetObject" && action != "HeadObject" && action != "ListObjectsV2"
+	})
+}
+
+// covers counts only grants that allow the requested lifetime.
+func (r2Grants) covers(a *Auth, held []GrantConfig, request any) bool {
+	q, ok := request.(exchangeRequest)
+	if !ok || q.R2 == nil || q.TTL == nil {
+		return false
+	}
+	var grants []cloudflare.R2Grant
+	for _, g := range held {
+		if *q.TTL <= int64(a.cloudflare.r2Lifetime(g.Cloudflare.R2)/time.Second) {
+			grants = append(grants, g.Cloudflare.R2.Grants()...)
+		}
+	}
+	return cloudflare.CoversR2(grants, *q.R2)
+}
+
+// list leaves out the wildcard, because a request names its bucket.
+func (r2Grants) list(a *Auth, held []GrantConfig) []heldGrant {
+	var listed []heldGrant
+	for _, g := range held {
+		if g.Cloudflare.R2.AnyBucket() {
+			continue
+		}
+		for _, r2 := range g.Cloudflare.R2.Grants() {
+			listed = append(listed, heldGrant{r2Usage, exchangeRequest{Account: a.cloudflare.Account, TTL: seconds(g.Cloudflare.R2.MaxTTL), R2: &r2}})
+		}
+	}
+	return listed
 }
 
 type apiIssuer interface {
@@ -175,13 +238,10 @@ func (h *STSHandler) ConfigureCloudflare(ctx context.Context) error {
 		return err
 	}
 	b := &cloudflareBroker{r2: r2, capacity: make(chan struct{}, cfg.Concurrent)}
-	for _, g := range h.auth.grants {
-		if g.Cloudflare != nil && g.Cloudflare.API != nil {
-			b.api, err = cloudflare.NewAPI(ctx, cfg.APIBoundary, cfg.Account, token, cfg.TokenBudget, cfg.CleanupInterval, h.log)
-			if err != nil {
-				return err
-			}
-			break
+	if slices.ContainsFunc(h.auth.grants, apiGrants{}.in) {
+		b.api, err = cloudflare.NewAPI(ctx, cfg.APIBoundary, cfg.Account, token, cfg.TokenBudget, cfg.CleanupInterval, h.log)
+		if err != nil {
+			return err
 		}
 	}
 	h.cf = b
@@ -247,37 +307,16 @@ func (q *exchangeRequest) decode(w http.ResponseWriter, r *http.Request, cfg *Cl
 	return ttl, true
 }
 
-// coversCloudflare counts only R2 grants that allow the requested lifetime.
-func (a *Auth) coversCloudflare(ids []string, q exchangeRequest, ttl time.Duration) bool {
-	var api []cloudflare.APIGrant
-	var r2 []cloudflare.R2Grant
-	for _, g := range a.grants {
-		if g.Cloudflare == nil || !contains(ids, g.Principal) {
-			continue
-		}
-		if g.Cloudflare.API != nil {
-			api = append(api, *g.Cloudflare.API)
-		}
-		if cf := g.Cloudflare; cf.R2 != nil && ttl <= a.cloudflare.r2Lifetime(cf.R2) {
-			r2 = append(r2, cf.R2.Grants()...)
-		}
-	}
-	if q.R2 != nil {
-		return cloudflare.CoversR2(r2, *q.R2)
-	}
-	return cloudflare.CoversAPI(api, q.API)
-}
-
 func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) {
 	b := h.cf
-	usage := apiUsage
+	usage, grants := apiUsage, grantType(apiGrants{})
 	container := strings.HasPrefix(r.URL.Path, r2ContainerPrefix)
 	method := http.MethodPost
 	if container {
 		method = http.MethodGet
 	}
 	if r.URL.Path == r2Path || container {
-		usage = r2Usage
+		usage, grants = r2Usage, r2Grants{}
 	}
 	if r.Method != method || b == nil || usage == apiUsage && b.api == nil || usage == r2Usage && b.r2 == nil {
 		errorJSON(w, 404, "invalid_request")
@@ -337,12 +376,12 @@ func (h *STSHandler) exchangeCloudflare(w http.ResponseWriter, r *http.Request) 
 	if container {
 		q.R2.Actions, ttl = h.auth.containerScope(ids, *q.R2)
 	}
-	if !h.auth.coversCloudflare(ids, q, ttl) {
+	effectiveSeconds := int64(ttl / time.Second)
+	q.TTL = &effectiveSeconds
+	if !h.auth.covers(grants, ids, q) {
 		fail(403, "permission_denied")
 		return
 	}
-	effectiveSeconds := int64(ttl / time.Second)
-	q.TTL = &effectiveSeconds
 	authorized = &q
 	select {
 	case b.capacity <- struct{}{}:

@@ -41,21 +41,29 @@ func (c OracleConfig) validate() error {
 	return nil
 }
 
-func (g GrantConfig) validateOracle(issuer IssuerConfig, cfg *OracleConfig) error {
-	if cfg == nil || !issuer.actions() || !issuer.allows(oracleUsage) ||
-		g.Doppler != nil || g.Cloudflare != nil || g.OCI != nil || g.GitHub != nil {
-		return errors.New("an Oracle grant requires a configured Oracle domain, a GitHub Actions issuer and no other resource")
+// oracleGrants allow the exchange. Oracle's own policies decide what the token may do.
+type oracleGrants struct{}
+
+func (oracleGrants) in(g GrantConfig) bool { return g.Oracle }
+
+func (oracleGrants) validate(_ GrantConfig, issuer IssuerConfig, a *Auth) error {
+	if a.oracle == nil || !issuer.actions() || !issuer.allows(oracleUsage) {
+		return errors.New("an Oracle grant requires a configured Oracle domain and a GitHub Actions issuer")
 	}
 	return nil
 }
 
-func (a *Auth) coversOracle(ids []string) bool {
-	for _, g := range a.grants {
-		if g.Oracle && contains(ids, g.Principal) {
-			return true
-		}
+// readOnly is true because Oracle grants by the signed event name, and a pull request gets read rights there.
+func (oracleGrants) readOnly(GrantConfig) bool { return true }
+
+func (oracleGrants) covers(_ *Auth, held []GrantConfig, _ any) bool { return len(held) > 0 }
+
+// list has no request, because only the job has the key that belongs in it.
+func (oracleGrants) list(_ *Auth, held []GrantConfig) []heldGrant {
+	if len(held) == 0 {
+		return nil
 	}
-	return false
+	return []heldGrant{{Type: oracleUsage}}
 }
 
 type oracleIssuer interface {
@@ -150,7 +158,7 @@ func (h *STSHandler) exchangeOracle(w http.ResponseWriter, r *http.Request) {
 	}
 	ident.Stack = r.Header.Get(stackHeader)
 	ids = h.auth.PrincipalIDs(ctx, ident)
-	if !h.auth.coversOracle(ids) {
+	if !h.auth.covers(oracleGrants{}, ids, req) {
 		fail(http.StatusForbidden, "permission_denied")
 		return
 	}
