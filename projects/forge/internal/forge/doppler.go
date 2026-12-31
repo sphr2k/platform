@@ -2,14 +2,10 @@ package forge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
-	"io"
-	"mime"
 	"net/http"
 	"os"
 	"slices"
-	"strconv"
 	"time"
 
 	"github.com/sphr2k/forge/internal/forge/doppler"
@@ -82,96 +78,41 @@ func (h *STSHandler) ConfigureDoppler() error {
 	return nil
 }
 
-func (h *STSHandler) exchangeDoppler(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || h.doppler == nil {
-		errorJSON(w, 404, "invalid_request")
-		return
+func (h *STSHandler) dopplerExchange() *exchange {
+	if h.doppler == nil {
+		return nil
 	}
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	var ids []string
-	var authorized *DopplerGrant
-	outcome := "delivery_failed"
-	defer func() {
-		h.log.Info("audit", "event", "forge.doppler.exchange", "request_id", requestID(), "principals", ids, "authorized", authorized, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
-	}()
-	fail := func(status int, code string) {
-		outcome = code
-		errorJSON(w, status, code)
-	}
-	raw, access, ok := credentialsFromHeader(r.Header)
-	if !ok {
-		fail(401, "invalid_identity")
-		return
-	}
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" || len(r.Header.Values("Content-Type")) != 1 {
-		fail(400, "invalid_request")
-		return
-	}
-	controller := http.NewResponseController(w)
-	if err := controller.SetReadDeadline(started.Add(20 * time.Second)); err == nil {
-		defer func() { _ = controller.SetReadDeadline(time.Time{}) }()
-	}
-	var scope DopplerGrant
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 4096))
-	d.DisallowUnknownFields()
-	if d.Decode(&scope) != nil || d.Decode(new(any)) != io.EOF || !doppler.ValidScope(scope.Project, scope.Config) {
-		fail(400, "invalid_request")
-		return
-	}
-	ident, err := h.auth.VerifyPair(ctx, raw, access, dopplerUsage)
-	if err != nil {
-		fail(401, "invalid_identity")
-		return
-	}
-	ident.Stack = r.Header.Get(stackHeader)
-	ids = h.auth.PrincipalIDs(ctx, ident)
-	if !h.auth.covers(dopplerGrants{}, ids, scope) {
-		fail(403, "permission_denied")
-		return
-	}
-	authorized = &scope
-	ctx, expire := context.WithDeadline(ctx, ident.Expires)
-	defer expire()
-	select {
-	case h.capacity <- struct{}{}:
-		defer func() { <-h.capacity }()
-	default:
-		w.Header().Set("Retry-After", "1")
-		fail(429, "rate_limited")
-		return
-	}
-	if ctx.Err() != nil {
-		fail(401, "invalid_identity")
-		return
-	}
-	ttl := h.auth.doppler.TTL
-	issued, err := h.doppler.Issue(ctx, scope.Project, scope.Config, ttl)
-	if err != nil {
-		switch {
-		case errors.Is(err, doppler.ErrCapacity), errors.Is(err, doppler.ErrQuota), errors.Is(err, doppler.ErrRateLimited):
-			delay := doppler.RetryAfter(err)
-			if delay <= 0 {
-				delay = time.Minute
+	return &exchange{
+		endpoint: endpoint{event: "forge.doppler.exchange", usage: dopplerUsage},
+		grants:   dopplerGrants{}, capacity: h.capacity,
+		read: func(decode func(any) bool, _ *caller) (any, issueFunc, *refusal) {
+			var scope DopplerGrant
+			if !decode(&scope) || !doppler.ValidScope(scope.Project, scope.Config) {
+				return nil, nil, invalidRequest
 			}
-			w.Header().Set("Retry-After", strconv.FormatInt(max(1, int64((delay-1)/time.Second)+1), 10))
-			fail(429, "rate_limited")
-		case errors.Is(err, doppler.ErrState):
-			fail(503, "doppler_unavailable")
-		default:
-			fail(502, "doppler_upstream_error")
-		}
-		return
+			return scope, func(ctx context.Context) (any, string, *refusal) {
+				ttl := h.auth.doppler.TTL
+				issued, err := h.doppler.Issue(ctx, scope.Project, scope.Config, ttl)
+				if err != nil {
+					return nil, "", refusedDoppler(err)
+				}
+				now := time.Now()
+				if issued.Token == "" || !issued.ExpiresAt.After(now) || issued.ExpiresAt.After(now.Add(ttl)) {
+					return nil, "", refusedDoppler(nil)
+				}
+				return issued, "", nil
+			}, nil
+		},
 	}
-	now := time.Now()
-	if issued.Token == "" || !issued.ExpiresAt.After(now) || issued.ExpiresAt.After(now.Add(ttl)) {
-		fail(502, "doppler_upstream_error")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if json.NewEncoder(w).Encode(issued) == nil {
-		outcome = "allowed"
+}
+
+func refusedDoppler(err error) *refusal {
+	switch {
+	case errors.Is(err, doppler.ErrCapacity), errors.Is(err, doppler.ErrQuota), errors.Is(err, doppler.ErrRateLimited):
+		return &refusal{status: http.StatusTooManyRequests, code: "rate_limited", retryAfter: doppler.RetryAfter(err)}
+	case errors.Is(err, doppler.ErrState):
+		return &refusal{status: http.StatusServiceUnavailable, code: "doppler_unavailable"}
+	default:
+		return &refusal{status: http.StatusBadGateway, code: "doppler_upstream_error"}
 	}
 }

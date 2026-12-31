@@ -2,7 +2,6 @@ package forge
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"fmt"
 	"net/http"
@@ -91,36 +90,10 @@ func (h *STSHandler) listGrants(w http.ResponseWriter, r *http.Request) {
 		errorJSON(w, http.StatusNotFound, "invalid_request")
 		return
 	}
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	var ids []string
-	outcome := "delivery_failed"
-	defer func() {
-		h.log.Info("audit", "event", "forge.grants.list", "request_id", requestID(), "principals", ids, "outcome", outcome, "duration_ms", time.Since(started).Milliseconds())
-	}()
-	fail := func(status int, code string) {
-		outcome = code
-		errorJSON(w, status, code)
-	}
-	raw, ok := tokenFromHeader(r.Header)
-	if !ok {
-		fail(http.StatusUnauthorized, "invalid_identity")
-		return
-	}
-	ident, err := h.auth.VerifyFor(ctx, raw, grantsUsage)
-	if err != nil {
-		fail(http.StatusUnauthorized, "invalid_identity")
-		return
-	}
-	ident.Stack = r.Header.Get(stackHeader)
-	ids = h.auth.PrincipalIDs(ctx, ident)
-	if len(ids) == 0 {
-		fail(http.StatusForbidden, "permission_denied")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if json.NewEncoder(w).Encode(map[string]any{"grants": h.auth.heldGrants(ids)}) == nil {
-		outcome = "allowed"
-	}
+	h.serve(w, r, endpoint{event: "forge.grants.list", usage: grantsUsage}, func(_ context.Context, c *caller) (any, *refusal) {
+		if len(c.principals) == 0 {
+			return nil, permissionDenied
+		}
+		return map[string]any{"grants": h.auth.heldGrants(c.principals)}, nil
+	})
 }

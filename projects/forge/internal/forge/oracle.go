@@ -5,15 +5,12 @@ import (
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/base64"
-	"encoding/json"
 	"errors"
-	"io"
-	"mime"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
-	"time"
 
 	"github.com/sphr2k/forge/internal/forge/oracle"
 )
@@ -91,6 +88,9 @@ type oracleRequest struct {
 	PublicKey string `json:"public_key"`
 }
 
+// LogValue keeps the token out of the audit event. The request says nothing else about the rights.
+func (oracleRequest) LogValue() slog.Value { return slog.AnyValue(nil) }
+
 func (r oracleRequest) valid() bool {
 	der, err := base64.StdEncoding.DecodeString(r.PublicKey)
 	if err != nil {
@@ -116,68 +116,28 @@ func sameJob(authorized map[string]any, subjectToken string) bool {
 	return claims["run_id"] != nil
 }
 
-func (h *STSHandler) exchangeOracle(w http.ResponseWriter, r *http.Request) {
-	if r.Method != http.MethodPost || h.oracle == nil {
-		errorJSON(w, http.StatusNotFound, "invalid_request")
-		return
+func (h *STSHandler) oracleExchange() *exchange {
+	if h.oracle == nil {
+		return nil
 	}
-	started := time.Now()
-	ctx, cancel := context.WithTimeout(r.Context(), 20*time.Second)
-	defer cancel()
-	var ids []string
-	var upstream error
-	outcome := "delivery_failed"
-	defer func() {
-		h.log.Info("audit", "event", "forge.oracle.exchange", "request_id", requestID(), "principals", ids, "outcome", outcome, "upstream_error", upstream, "duration_ms", time.Since(started).Milliseconds())
-	}()
-	fail := func(status int, code string) {
-		outcome = code
-		errorJSON(w, status, code)
-	}
-	raw, ok := tokenFromHeader(r.Header)
-	if !ok {
-		fail(http.StatusUnauthorized, "invalid_identity")
-		return
-	}
-	media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
-	if err != nil || media != "application/json" {
-		fail(http.StatusBadRequest, "invalid_request")
-		return
-	}
-	var req oracleRequest
-	d := json.NewDecoder(http.MaxBytesReader(w, r.Body, 32<<10))
-	d.DisallowUnknownFields()
-	if d.Decode(&req) != nil || d.Decode(new(any)) != io.EOF || !req.valid() {
-		fail(http.StatusBadRequest, "invalid_request")
-		return
-	}
-	ident, err := h.auth.VerifyFor(ctx, raw, oracleUsage)
-	if err != nil || !sameJob(ident.Claims, req.SubjectToken) {
-		fail(http.StatusUnauthorized, "invalid_identity")
-		return
-	}
-	ident.Stack = r.Header.Get(stackHeader)
-	ids = h.auth.PrincipalIDs(ctx, ident)
-	if !h.auth.covers(oracleGrants{}, ids, req) {
-		fail(http.StatusForbidden, "permission_denied")
-		return
-	}
-	select {
-	case h.capacity <- struct{}{}:
-		defer func() { <-h.capacity }()
-	default:
-		w.Header().Set("Retry-After", "1")
-		fail(http.StatusTooManyRequests, "rate_limited")
-		return
-	}
-	issued, err := h.oracle.Exchange(ctx, req.SubjectToken, req.PublicKey)
-	if err != nil {
-		upstream = err
-		fail(http.StatusBadGateway, "oracle_upstream_error")
-		return
-	}
-	w.Header().Set("Content-Type", "application/json")
-	if json.NewEncoder(w).Encode(issued) == nil {
-		outcome = "allowed"
+	return &exchange{
+		endpoint: endpoint{event: "forge.oracle.exchange", usage: oracleUsage},
+		grants:   oracleGrants{}, capacity: h.capacity,
+		read: func(decode func(any) bool, c *caller) (any, issueFunc, *refusal) {
+			var req oracleRequest
+			if !decode(&req) || !req.valid() {
+				return nil, nil, invalidRequest
+			}
+			if !sameJob(c.identity.Claims, req.SubjectToken) {
+				return nil, nil, invalidIdentity
+			}
+			return req, func(ctx context.Context) (any, string, *refusal) {
+				issued, err := h.oracle.Exchange(ctx, req.SubjectToken, req.PublicKey)
+				if err != nil {
+					return nil, "", &refusal{status: http.StatusBadGateway, code: "oracle_upstream_error", cause: err}
+				}
+				return issued, "", nil
+			}, nil
+		},
 	}
 }

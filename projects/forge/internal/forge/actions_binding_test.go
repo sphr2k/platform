@@ -284,7 +284,7 @@ func TestScheduledActionsExchange(t *testing.T) {
 		t.Fatal("exchange did not issue exactly one token within the requested installation scope")
 	}
 	audit := f.logs.String()
-	if !strings.Contains(audit, `"outcome":"allowed"`) || !strings.Contains(audit, `"principal":"automation"`) ||
+	if !strings.Contains(audit, `"outcome":"allowed"`) || !strings.Contains(audit, `"principals":["automation"]`) ||
 		strings.Contains(audit, "test-subject-marker") || strings.Contains(audit, issued.Value) {
 		t.Fatal("incorrect or unredacted schedule audit")
 	}

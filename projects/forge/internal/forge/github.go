@@ -1,11 +1,16 @@
 package forge
 
 import (
+	"context"
 	"errors"
 	"fmt"
+	"net/http"
 
+	"github.com/google/go-github/v94/github"
 	"github.com/sphr2k/forge/internal/forge/domain"
 )
+
+const githubPath = "/v1/sts/github/token"
 
 // githubGrants allow installation tokens of the GitHub App.
 type githubGrants struct{}
@@ -56,4 +61,58 @@ func (githubGrants) list(_ *Auth, held []GrantConfig) []heldGrant {
 		}
 	}
 	return listed
+}
+
+func (h *STSHandler) githubExchange() *exchange {
+	if h.issuer == nil {
+		return nil
+	}
+	return &exchange{
+		endpoint: endpoint{event: "forge.sts.exchange", usage: githubUsage},
+		grants:   githubGrants{}, capacity: h.capacity,
+		read: func(decode func(any) bool, _ *caller) (any, issueFunc, *refusal) {
+			var req domain.TokenRequest
+			if !decode(&req) || domain.ValidateRequest(req) != nil {
+				return nil, nil, invalidRequest
+			}
+			return req, func(ctx context.Context) (any, string, *refusal) {
+				issued, err := h.issuer.Issue(ctx, req)
+				if err != nil {
+					return nil, "", refusedGitHub(err)
+				}
+				if issued.Value == "" || issued.ExpiresAt.IsZero() {
+					return nil, "", githubUpstream
+				}
+				return issued, "", nil
+			}, nil
+		},
+	}
+}
+
+var (
+	githubUpstream    = &refusal{status: http.StatusBadGateway, code: "github_upstream_error"}
+	githubUnavailable = &refusal{status: http.StatusServiceUnavailable, code: "github_unavailable"}
+)
+
+func refusedGitHub(err error) *refusal {
+	var rate *github.RateLimitError
+	var abuse *github.AbuseRateLimitError
+	if errors.As(err, &rate) || errors.As(err, &abuse) {
+		return rateLimited
+	}
+	var api *github.ErrorResponse
+	if errors.As(err, &api) && api.Response != nil {
+		switch api.Response.StatusCode {
+		case http.StatusNotFound:
+			return &refusal{status: http.StatusNotFound, code: "repository_not_found"}
+		case http.StatusTooManyRequests:
+			return rateLimited
+		case http.StatusInternalServerError, http.StatusBadGateway, http.StatusServiceUnavailable, http.StatusGatewayTimeout:
+			return githubUnavailable
+		}
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled) {
+		return githubUnavailable
+	}
+	return githubUpstream
 }
