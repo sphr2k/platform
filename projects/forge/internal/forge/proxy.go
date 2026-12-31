@@ -10,10 +10,10 @@ import (
 	"strings"
 )
 
-// NewHTTPHandler is the sole public Forge HTTP listener. Registry operations
-// are authenticated/authorized before any bytes reach GHCR; bodies are streamed
-// by Go's ReverseProxy and are never collected in the auth process.
-func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL string, log *slog.Logger) http.Handler {
+// registryProxy authenticates and authorizes registry operations before any
+// bytes reach GHCR; bodies are streamed by Go's ReverseProxy and are never
+// collected in the auth process.
+func registryProxy(auth *Auth, upstream *Upstream, publicURL string, log *slog.Logger) http.Handler {
 	registry := upstream.registry.RegistryStr()
 	base := &url.URL{Scheme: httpsScheme, Host: registry}
 	origin, _ := url.Parse(publicURL)
@@ -43,7 +43,7 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 	// The request bearer must not be cloned into the reverse proxy before
 	// authentication; the handler below explicitly replaces it after the
 	// upstream token exchange.
-	oci := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		op, err := ParseOperation(r.Method, r.URL.EscapedPath()+rawQuerySuffix(r.URL.RawQuery))
 		if err != nil {
 			http.Error(w, "unsupported OCI request", http.StatusForbidden)
@@ -86,6 +86,15 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 		clean.Header.Del("X-Forwarded-Proto")
 		reverse.ServeHTTP(w, clean)
 	})
+}
+
+// NewHTTPHandler is the sole public Forge HTTP listener. Without an upstream
+// there is no registry proxy and /v2/ does not exist.
+func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL string, log *slog.Logger) http.Handler {
+	var oci http.Handler
+	if upstream != nil {
+		oci = registryProxy(auth, upstream, publicURL, log)
+	}
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch {
 		case r.URL.Path == "/health/live" || r.URL.Path == "/health/ready":
@@ -97,7 +106,7 @@ func NewHTTPHandler(auth *Auth, upstream *Upstream, sts http.Handler, publicURL 
 			_, _ = w.Write([]byte("{\"status\":\"ok\"}\n"))
 		case r.URL.Path == "/v1/sts/github/token" || r.URL.Path == apiPath || r.URL.Path == r2Path || strings.HasPrefix(r.URL.Path, r2ContainerPrefix) || r.URL.Path == dopplerPath || r.URL.Path == oraclePath || r.URL.Path == grantsPath:
 			sts.ServeHTTP(w, r)
-		case strings.HasPrefix(r.URL.Path, "/v2/"):
+		case oci != nil && strings.HasPrefix(r.URL.Path, "/v2/"):
 			oci.ServeHTTP(w, r)
 		default:
 			http.NotFound(w, r)

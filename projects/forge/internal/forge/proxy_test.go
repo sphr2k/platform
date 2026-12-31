@@ -1,7 +1,9 @@
 package forge
 
 import (
+	"log/slog"
 	"net/http"
+	"net/http/httptest"
 	"net/url"
 	"strings"
 	"testing"
@@ -47,5 +49,46 @@ func TestDecodeOCIIdentity(t *testing.T) {
 	}
 	if strings.Contains(normalizeRegistryURL("https://pkg-containers.githubusercontent.com/b?sig=abc", "ghcr.io", nil), "/v2/") {
 		t.Fatal("CDN unexpectedly changed")
+	}
+}
+
+func TestRegistryProxyFollowsPolicy(t *testing.T) {
+	const policy = `apiVersion: forge/v1
+issuers:
+  - {id: oci, issuer: https://oci.test, audiences: [oci], usages: [oci]}
+  - {id: sts, issuer: https://sts.test, audiences: [sts], usages: [sts]}
+principals:
+  - {id: puller, issuer: oci, condition: 'true'}
+  - {id: reader, issuer: sts, condition: 'true'}
+grants:
+  - principal: reader
+    github:
+      scope: {owner: sphr2k, repositories: {selection: all}}
+      permissions: {repository: {contents: read}}
+`
+	for _, tc := range []struct {
+		name, policy string
+		enabled      bool
+	}{
+		{"no OCI grant", policy, false},
+		{"OCI grant", policy + "  - principal: puller\n    oci: {repositories: ['sphr2k/*'], actions: [pull]}\n", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			auth, _, err := ParsePolicy([]byte(tc.policy))
+			if err != nil {
+				t.Fatal(err)
+			}
+			if auth.HasOCI() != tc.enabled {
+				t.Fatalf("HasOCI is %t, want %t", !tc.enabled, tc.enabled)
+			}
+		})
+	}
+	handler := NewHTTPHandler(nil, nil, http.NotFoundHandler(), "https://forge.test", slog.New(slog.DiscardHandler))
+	for path, want := range map[string]int{"/v2/": 404, "/v2/sphr2k/test/manifests/latest": 404, "/health/ready": 200} {
+		w := httptest.NewRecorder()
+		handler.ServeHTTP(w, httptest.NewRequest(http.MethodGet, path, nil))
+		if w.Code != want {
+			t.Fatalf("%s returned %d without a registry proxy, want %d", path, w.Code, want)
+		}
 	}
 }
