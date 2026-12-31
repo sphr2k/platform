@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
 	"log/slog"
 	"net/http"
 	"os"
@@ -13,6 +14,7 @@ import (
 	"time"
 
 	"github.com/sphr2k/forge/internal/forge"
+	"github.com/sphr2k/forge/internal/forge/auditlog"
 	"github.com/sphr2k/forge/internal/forge/githubapp"
 )
 
@@ -55,6 +57,17 @@ func main() {
 		logger.Error("POLICY_FILE is required")
 		os.Exit(1)
 	}
+	var audit *auditlog.Loki
+	if address := os.Getenv("AUDIT_LOKI_URL"); address != "" {
+		user, token := os.Getenv("AUDIT_LOKI_USER"), os.Getenv("AUDIT_LOKI_TOKEN")
+		if user == "" || token == "" {
+			logger.Error("AUDIT_LOKI_URL needs AUDIT_LOKI_USER and AUDIT_LOKI_TOKEN")
+			os.Exit(1)
+		}
+		audit = auditlog.Start(address, user, token, http.DefaultClient, logger)
+		logger = slog.New(slog.NewJSONHandler(io.MultiWriter(os.Stdout, audit), nil))
+		slog.SetDefault(logger)
+	}
 	auth, err := forge.NewAuth(ctx, policy)
 	fatal(logger, "policy/oidc initialization", err)
 	var upstream *forge.Upstream
@@ -86,7 +99,7 @@ func main() {
 		ReadHeaderTimeout: 5 * time.Second, IdleTimeout: 30 * time.Second}
 	errCh := make(chan error, 1)
 	go func() { errCh <- httpServer.ListenAndServe() }()
-	logger.Info("forge started", "http_addr", httpServer.Addr, "registry_proxy", upstream != nil)
+	logger.Info("forge started", "http_addr", httpServer.Addr, "registry_proxy", upstream != nil, "audit_loki", audit != nil)
 	select {
 	case <-ctx.Done():
 	case err := <-errCh:
@@ -96,6 +109,9 @@ func main() {
 	stopCtx, stop := context.WithTimeout(context.Background(), 25*time.Second)
 	defer stop()
 	_ = httpServer.Shutdown(stopCtx)
+	if audit != nil {
+		audit.Close(stopCtx)
+	}
 	logger.Info("forge stopped")
 }
 func fatal(l *slog.Logger, msg string, err error) {
